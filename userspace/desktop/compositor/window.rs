@@ -978,7 +978,8 @@ impl Windows {
 
     fn switch_to(&mut self, document: usize) {
         // Only the most recent task of this application represents a
-        // return to its tool. Other documents are explicit selections.
+        // return to its tool. Selecting a minimized document must restore
+        // it even if a sibling keeps the tool visible.
         let application = self.windows[document].as_ref().unwrap().application;
         let recent = self
             .recent
@@ -986,6 +987,7 @@ impl Windows {
             .copied()
             .find(|&i| self.windows[i].as_ref().unwrap().application == application);
         if recent == Some(document)
+            && self.visible(document)
             && let Some(&tool) = self.order[..self.count].iter().find(|&&i| {
                 let w = self.windows[i].as_ref().unwrap();
                 w.application == application
@@ -2130,6 +2132,30 @@ mod tests {
         assert!(w.grab.is_none());
         assert!(!w.visible(3));
         assert_eq!(w.active, Some(0));
+    }
+
+    #[test]
+    fn switcher_restores_minimized_document_despite_focused_tool() {
+        let mut w = with_slots(4);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create(0, title, 248, 148);
+        w.create(1, title, 248, 148);
+        for index in [2, 3] {
+            let flags = CONNECTION_SERIAL | if index == 3 { GROUP_TOOL } else { 0 };
+            w.create_with_options(index, title, 248, 148, flags, None);
+            w.join_application(index, w.document_application(1).unwrap());
+            w.publish(index);
+        }
+        w.minimize(2);
+        assert_eq!(w.active, Some(3));
+        assert!(w.visible(1) && !w.visible(2));
+        w.focus(Some(0));
+        assert!(w.switch_key(15, true, true, false, false));
+        assert_eq!(w.switch_order[w.switch_selected], 2);
+        assert!(w.switch_key(56, false, false, false, false));
+        assert!(w.visible(2) && w.visible(3));
+        assert_eq!(w.active, Some(2));
     }
 
     #[test]
