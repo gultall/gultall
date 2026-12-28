@@ -12,6 +12,9 @@ echo 'Hello, two words' > expected
 echo 'stream 65' >> expected
 cmp expected output && grep 'child stderr' diagnostic || exit 6
 echo 'console pipeline passed'
+mv Pipe/build preserved && ln -s ../preserved Pipe/build || exit 36
+rad clean Pipe && exit 37
+test -f preserved/Pipe || exit 38
 mkdir Projects && rad new 'Projects/My Blank' || exit 7
 cd 'Projects/My Blank' || exit 8
 folder-action list . > actions || exit 9
