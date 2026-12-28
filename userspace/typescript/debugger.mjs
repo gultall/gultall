@@ -101,24 +101,36 @@ export function enter(async, path, locations) {
 export function suspend(frame, value) {
     current = frame.parent;
     frame.parent = undefined;
+    frame.suspended = true;
     if (!paused) host.capture(current?.site);
     return value;
 }
 
 export function resume(frame, value) {
+    // A synchronous generator may be resumed by a different caller each
+    // time. Rejected awaits and iterator.throw/return skip the resume call.
+    if (frame.suspended) {
+        frame.suspended = false;
+        if (!frame.async) frame.caller = frame.parent = current;
+    }
     current = frame;
     if (!paused) host.capture(frame.site);
     return value;
 }
 
 export function leave(frame) {
+    if (frame.suspended) resume(frame);
     current = frame.parent;
+    if (!paused && current && !frame.async && frame.failure)
+        current.failure = frame.failure;
     if (step?.frame === frame) step.frame = frame.caller;
     if (!paused) host.capture(frame.failure ?? current?.site);
 }
 
 export function point(frame, location, handled, evaluate) {
-    current = frame; // Also reached directly on a rejected await.
+    if (frame.suspended) resume(frame);
+    current = frame;
+    frame.failure = undefined;
     if (paused) return;
     const site = frame.site = {frame, location, handled, evaluate};
     host.capture(site);
@@ -128,29 +140,63 @@ export function point(frame, location, handled, evaluate) {
         stop(step.op, site);
 }
 
-// A synchronous catch in any live caller prevents an exception stop. An
-// async boundary hands off to the runner's per-promise rejection tracker.
-// Carry the first scope through outer guards even if cleanup runs probes.
+// A finally block can return, break or throw a replacement exception.
+// Only restore the original propagation record if cleanup falls through.
+export function cleanup(frame) {
+    if (frame.suspended) resume(frame);
+    const pending = frame.failure;
+    frame.failure = undefined;
+    return pending;
+}
+
+export function cleaned(frame, pending) {
+    frame.failure = pending;
+}
+
+// Pass the record to the next guard only as each frame actually unwinds.
+// An async boundary hands off to the runner's per-promise rejection tracker.
 export function failure(frame, error) {
+    if (frame.suspended) resume(frame);
     current = frame;
     if (paused) return;
     if (frame.failure && Object.is(frame.failure.error, error)) {
         host.capture(frame.failure);
         return;
     }
-    const failed = {...frame.site, error};
+    frame.failure = undefined;
     for (let f = frame; f; f = f.parent) {
         if (f.site?.handled) return;
         if (f.async) {
-            f.failure = failed;
-            host.capture(failed);
+            host.capture(frame.failure = {...frame.site, error});
             return;
         }
     }
-    failed.reported = true;
-    for (let f = frame; f; f = f.parent) f.failure = failed;
-    stop("exception", failed, error);
+    frame.failure = {...frame.site, error, reported: true};
+    stop("exception", frame.failure, error);
 }
+
+// Attaching .then retires a pending rejection from QuickJS's tracker.
+// Remember its scope by promise identity before that happens. For a
+// missing handler, carry it through the ordinary thrower reaction, even
+// when another .then has already been attached to the result.
+const origins = new WeakMap();
+const then = Promise.prototype.then;
+const apply = Reflect.apply;
+Promise.prototype.then = {
+    then(fulfilled, rejected) {
+        const origin = host.origin(this);
+        if (origin) origins.set(this, origin);
+        if (typeof rejected === "function") return apply(then, this, arguments);
+        const forwarding = current?.site;
+        const result = apply(then, this, [fulfilled, error => {
+            const site = origins.get(this) ?? forwarding;
+            if (site) origins.set(result, site);
+            host.capture(site);
+            throw error;
+        }]);
+        return result;
+    },
+}.then;
 
 host.onFailure((site, error) => {
     if (site?.reported && Object.is(site.error, error)) return;

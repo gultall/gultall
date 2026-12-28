@@ -163,6 +163,48 @@ int main(void) {
     command("continue", "");
     finish(1);
 
+    launch("propagation");
+    command("continue", "");
+    expect("output", "handled");
+    expect("output", "injected");
+    stopped("exception", 93);
+    command("continue", "");
+    stopped("exception", 96);
+    command("continue", "");
+    finish(1);
+
+    launch("forward");
+    command("continue", "");
+    expect("output", "done");
+    expect("output", "handled");
+    stopped("rejection", 100);
+    command("eval", "originalScope");
+    expect("result", "91");
+    command("continue", "");
+    finish(1);
+
+    launch("handled");
+    command("continue", "");
+    expect("output", "first");
+    expect("output", "second");
+    finish(0);
+
+    launch("pending");
+    command("continue", "");
+    stopped("rejection", 115);
+    command("eval", "local");
+    expect("result", "forwarding");
+    command("continue", "");
+    finish(1);
+
+    launch("replace");
+    command("continue", "");
+    stopped("exception", 120);
+    command("continue", "");
+    stopped("exception", 121);
+    command("continue", "");
+    finish(1);
+
     launch("pause");
     command("continue", "");
     expect("output", "ticking");

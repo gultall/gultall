@@ -91,6 +91,10 @@ static JSValue capture(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     return JS_UNDEFINED;
 }
 
+static JSValue origin(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    return JS_DupValue(ctx, qjs_app_rejection_site(ctx, argv[0]));
+}
+
 static JSValue job(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     return JS_NewBool(ctx, state.job);
 }
@@ -100,6 +104,7 @@ QJSAppDebug *qjs_debug_start(JSContext *ctx) {
         JS_CFUNC_DEF("read", 1, receive),
         JS_CFUNC_DEF("send", 1, emit),
         JS_CFUNC_DEF("job", 0, job),
+        JS_CFUNC_DEF("origin", 1, origin),
         JS_CFUNC_MAGIC_DEF("capture", 1, capture, 0),
         JS_CFUNC_MAGIC_DEF("onFailure", 1, capture, 1),
     };
