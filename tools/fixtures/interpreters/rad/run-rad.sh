@@ -46,6 +46,25 @@ rad clean 'Projects/My Blank' || exit 30
 test -f 'Projects/My Blank/build/My Blank' && exit 31
 test -f 'Projects/My Blank/build/keep' && test -f 'portable result' || exit 32
 cmp 'Projects/My Blank/forms/Document.ts' 'Projects/My Blank/saved' || exit 33
-rad new --console Browse || exit 34
+rad new --console Foreign || exit 34
+mkdir Foreign/build || exit 39
+cp preserved/Pipe Foreign/build/Foreign || exit 40
+rad clean Foreign && exit 41
+cmp preserved/Pipe Foreign/build/Foreign || exit 42
+rad new Other || exit 43
+cmp Other/forms/Document.form.json 'Projects/My Blank/forms/Document.form.json' && exit 44
+cp 'portable result' 'Projects/My Blank/build/My Blank' || exit 45
+rad clean 'Projects/My Blank' && exit 46
+cmp 'portable result' 'Projects/My Blank/build/My Blank' || exit 47
+echo 'print((await import("./hello.js")).name)' > Foreign/main.ts
+echo 'export const name="hello";' > Foreign/hello.ts
+rad build Foreign --output unexpected 2> dynamic && exit 48
+grep 'main.ts:1:14: dynamic imports' dynamic || exit 49
+test -f unexpected && exit 50
+echo 'import {DocumentForm} from "./Document.generated.js";' > Other/forms/Document.ts
+echo 'export default class Document extends DocumentForm { closeButton_click(i:string) {} }' >> Other/forms/Document.ts
+rad check Other 2> signature && exit 51
+grep 'forms/Document.ts:2:' signature && grep 'TS2322' signature || exit 52
+rad new --console Browse || exit 53
 mkdir BrowsePolicy && mv Browse BrowsePolicy/Folder || exit 35
 echo 'Rad PASS'

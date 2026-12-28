@@ -26,12 +26,8 @@ function json(value) {
     return JSON.stringify(value, null, 2) + "\n";
 }
 
-// These UUIDs identify projects and designer objects. They grant no access.
-function id() {
-    return freshId(Uint8Array.from({length:16}, () => Math.floor(Math.random() * 256)));
-}
-
-export function starter(name, console) {
+export function starter(name, console, randomIdBytes) {
+    const id = () => freshId(new Uint8Array(randomIdBytes()));
     const files = new Map([
         ["project.json", json({
             format:1, id:id(), name, version:"1.0.0", type:console ? "console" : "graphical",

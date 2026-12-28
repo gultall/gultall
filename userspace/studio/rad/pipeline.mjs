@@ -40,11 +40,11 @@ function reachable(entry, outputs, imports) {
     return modules;
 }
 
-function pack(host, project, inputs, assets, output, release, imports) {
+function pack(host, project, inputs, assets, output, release, imports, custom) {
     const {id, name, version, type, runtimeApi, entry} = project.manifest;
     filename(name);
     const files = [], chunks = [];
-    const index = {producer:"rad", manifest:{id,name,version,type,runtimeApi},
+    const index = {producer:"rad", custom, manifest:{id,name,version,type,runtimeApi},
                    entry:entry.replace(/\.ts$/, ".js"), files};
     let offset = 0;
     function append(path, kind, value, metadata = {}) {
@@ -84,13 +84,13 @@ function pack(host, project, inputs, assets, output, release, imports) {
 
 // Callers may present diagnostics structurally. All source text, handler
 // discovery, generated members and emitted modules belong to one snapshot.
-export async function compile(host, files, assets, release = false) {
+export async function compile(host, files, assets, release = false, custom = false) {
     const events = registry(palette);
     const project = checked(parseProject(files, events));
     const inputs = new Map([...project.modules].map(path => [path,files.get(path)]));
     generate(project, palette, inputs);
     const {openSnapshot, staticImports} = await import("../typescript/compiler.mjs");
-    const compiler = openSnapshot(inputs);
+    const compiler = openSnapshot(inputs, false, {appPackage:true});
     try {
         const handlers = path => compiler.request({op:"handlers", revision:0, path}).handlers ?? undefined;
         checked(openProject(files, {events, handlers}));
@@ -98,7 +98,7 @@ export async function compile(host, files, assets, release = false) {
         if (diagnostics.length) throw Object.assign(Error("compiler errors"), {diagnostics});
         const output = new Map(outputs.map(({path,text}) => [path,text]));
         return {manifest:project.manifest,
-                chunks:pack(host, project, inputs, assets, output, release, staticImports)};
+                chunks:pack(host, project, inputs, assets, output, release, staticImports, custom)};
     } finally {
         compiler.dispose();
     }
@@ -107,7 +107,7 @@ export async function compile(host, files, assets, release = false) {
 export async function execute(host, {operation, root = ".", console, release, output, args = []}) {
     if (operation === "new") {
         const name = filename(root.split("/").at(-1));
-        return host.create(root, [...starter(name, console)]);
+        return host.create(root, [...starter(name, console, host.randomIdBytes)]);
     }
     const files = new Map(), assets = new Map();
     host.scan(root, (path, value) => {
@@ -124,11 +124,11 @@ export async function execute(host, {operation, root = ".", console, release, ou
         return;
     }
     if (!["check","build","run"].includes(operation)) throw Error("unknown operation");
-    const {manifest, chunks} = await compile(host, files, assets, release);
+    const {manifest, chunks} = await compile(host, files, assets, release, output !== undefined);
     if (operation === "check") return;
     const path = output ?? root + "/build/" + manifest.name;
     if (output === undefined) host.directory(root + "/build", true);
-    host.publish(path, manifest.id, chunks);
+    host.publish(path, manifest.id, chunks, output !== undefined);
     if (operation === "run") return host.launch(path, args);
     return path;
 }

@@ -46,6 +46,31 @@ function location(d) {
     return result;
 }
 
+// Assignments to event slots live in virtual form modules. Point a bad
+// signature at the controller method that supplies the right-hand side.
+function handlerLocation(program, diagnostic) {
+    if (diagnostic.code !== 2322 || !diagnostic.file?.fileName.endsWith(".generated.ts"))
+        return diagnostic;
+    let node = ts.getTokenAtPosition(diagnostic.file, diagnostic.start);
+    while (node && !ts.isBinaryExpression(node)) node = node.parent;
+    if (!node || !ts.isPropertyAccessExpression(node.right)) return diagnostic;
+    const method = program.getTypeChecker().getSymbolAtLocation(node.right.name)?.valueDeclaration;
+    if (!method || !ts.isMethodDeclaration(method)) return diagnostic;
+    return {...diagnostic, file:method.getSourceFile(), start:method.name.getStart(),
+            length:method.name.getWidth()};
+}
+
+function checkStaticImports(file, diagnostics) {
+    function visit(node) {
+        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            diagnostics.push(location({file, start:node.expression.getStart(file),
+                length:node.expression.getWidth(file), messageText:"dynamic imports are not supported in packages"}));
+        }
+        ts.forEachChild(node, visit);
+    }
+    visit(file);
+}
+
 export function openProject(paths, declaration = false) {
     const sources = new Map();
     for (const name of paths) {
@@ -57,7 +82,7 @@ export function openProject(paths, declaration = false) {
 }
 
 // Rad holds the saved contents (including virtual form modules) in memory.
-export function openSnapshot(inputs, declaration = false) {
+export function openSnapshot(inputs, declaration = false, {appPackage = false} = {}) {
     // The caller enumerates the graph. Never let module resolution open arbitrary files.
     const files = new Map();
     for (const [name, text] of inputs) {
@@ -134,7 +159,11 @@ export function openSnapshot(inputs, declaration = false) {
         const debug = op === "debug";
         if (!debug && op !== "check" && op !== "emit") throw Error("unknown operation");
         const program = service.getProgram();
-        const diagnostics = ts.getPreEmitDiagnostics(program).map(location);
+        const diagnostics = ts.getPreEmitDiagnostics(program).map(d =>
+            location(appPackage ? handlerLocation(program, d) : d));
+        if (appPackage) {
+            for (const path of files.keys()) checkStaticImports(program.getSourceFile(path), diagnostics);
+        }
         const outputs = [];
         const probes = [];
         if ((debug || op === "emit") && !diagnostics.length) {
