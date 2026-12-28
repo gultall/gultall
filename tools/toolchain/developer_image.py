@@ -23,6 +23,7 @@ from toolchain.native_toolchain import command, verify_elf
 
 CONFIG = gultall.ROOT / "config/toolchains/developer"
 SOURCES = CONFIG / "sources.json"
+TYPESCRIPT = gultall.ROOT / "userspace/typescript"
 
 
 def digest(path):
@@ -190,6 +191,18 @@ def add_flex(sources, work, cc, cxx, stage, jobs):
     shutil.copyfile(flex / "src/FlexLexer.h", stage / "usr/include/FlexLexer.h")
 
 
+def install_typescript(package, root):
+    sdk = root / "usr/share/typescript"
+    sdk.mkdir()
+    lib = package / "lib"
+    for path in (lib / "typescript.js", *lib.glob("lib.*.d.ts"), *TYPESCRIPT.glob("*.mjs")):
+        shutil.copyfile(path, sdk / path.name)
+    licenses = root / "usr/share/licenses/developer/typescript"
+    licenses.mkdir()
+    for name in ("LICENSE.txt", "ThirdPartyNoticeText.txt"):
+        shutil.copyfile(package / name, licenses / name)
+
+
 def build_tools(sysroot, jobs):
     """Build the standard system tools under the caller's image build lock."""
     sources_dir = gultall.BUILD / "developer-sources"
@@ -207,7 +220,7 @@ def build_tools(sysroot, jobs):
         "userspace/commands/hosted/line_input.c", "-o", lines])
     lock = hashlib.sha256(str(llvm).encode())
     for path in (Path(__file__), SOURCES, console, lines, *quickjs_port.INPUTS,
-                 *micropython_port.INPUTS, *sorted(CONFIG.glob("*.patch"))):
+                 *micropython_port.INPUTS, *sorted(TYPESCRIPT.glob("*.mjs")), *sorted(CONFIG.glob("*.patch"))):
         lock.update(path.read_bytes())
     work = gultall.BUILD / "developer-tools" / lock.hexdigest()
     work.mkdir(parents=True, exist_ok=True)
@@ -235,6 +248,7 @@ def build_tools(sysroot, jobs):
                 add_flex(sources, work, cc, cxx, root, jobs)
                 licenses = root / "usr/share/licenses/developer"
                 licenses.mkdir()
+                install_typescript(sources["typescript"], root)
                 for name, filename in (("quickjs", "LICENSE"), ("micropython", "LICENSE"),
                                        ("samurai", "LICENSE"), ("lua", "doc/readme.html"),
                                        ("byacc", "LICENSE"), ("lemon", "LICENSE.md"),

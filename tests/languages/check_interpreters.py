@@ -11,12 +11,11 @@ import expected_version
 import disk_layout
 import gultall
 from tests.desktop.check_launcher_helper import launcher
-from tests.desktop.check_desktop_regression import launch
 from tests.kernel.check_keyboard_line import Guest
 from tests.boot.check_startup import label_pixels
 from tests.desktop.check_terminal import type_text
 from tests.accounts.check_session_accounts import debugfs, read
-from tests.desktop.check_launcher import replace_partition
+from tests.desktop.check_launcher import opaque_points, replace_partition
 from tests.desktop.check_desktop_shell import close_welcome
 from tests.accounts.check_runas_administrator import command, wait_file
 from tests.accounts.check_runas_corrections import account_ids
@@ -27,6 +26,7 @@ from tests.applications.check_highlighting import KEYWORD
 
 HOME = "/home/user"
 CASES = {"lua": b"M48a Lua PASS", "quickjs": b"M48a QuickJS PASS",
+         "typescript": b"TypeScript PASS",
          "micropython": b"M48a MicroPython PASS", "format": b"format_probe: PASS"}
 
 
@@ -89,7 +89,8 @@ def exercise(guest, disk, out, cases):
     guest.wait("init: automatic login admitted account=1000", timeout=120)
     screen = launcher(guest)
     close_welcome(guest, screen, "welcome")
-    launch(screen, "terminal")
+    row = screen.search("terminal", opaque_points(gultall.ROOT / "assets/icons/terminal.png"))
+    screen.click(260, row + 12)
     active_application(screen, (512, 308), "terminal")
     time.sleep(.5)  # Terminal creates its window before the shell starts.
     verify_version(guest, disk, out, HOME, expected_version.LABEL, expected_version.RELEASE)

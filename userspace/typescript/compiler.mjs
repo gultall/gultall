@@ -1,0 +1,107 @@
+// The only executable input to the compiler is the SDK beside this module.
+// Project sources and declarations are snapshots, never imports on this host.
+import * as std from "std";
+
+const sdk = import.meta.url.replace(/^file:\/\//, "").replace(/[^/]*$/, "");
+
+function load(path) {
+    const text = std.loadFile(path);
+    if (text == null) throw Error("cannot read " + path);
+    return text;
+}
+
+const ts = std.evalScript(load(sdk + "typescript.js") + "\nts;");
+if (ts.version !== "6.0.3") throw Error("unexpected TypeScript version " + ts.version);
+
+const options = {
+    strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    noEmitOnError: true, sourceMap: true, inlineSources: true,
+    rootDir: "/project", types: [], newLine: ts.NewLineKind.LineFeed,
+    noUncheckedSideEffectImports: true,
+};
+
+function projectPath(name) {
+    if (typeof name !== "string" || !name.endsWith(".ts") || /[\\:\0]/.test(name) ||
+        name.split("/").some(part => !part || part === "." || part === ".."))
+        throw Error("invalid TypeScript input " + name);
+    return "/project/" + name;
+}
+
+function location(d) {
+    const result = {code: d.code, message: ts.flattenDiagnosticMessageText(d.messageText, "\n")};
+    if (d.file) {
+        result.path = d.file.fileName.replace(/^\/project\//, "");
+        if (d.start != null) {
+            const {line, character} = d.file.getLineAndCharacterOfPosition(d.start);
+            Object.assign(result, {line, column: character, offset: d.start, length: d.length});
+        }
+    }
+    return result;
+}
+
+export function openProject(paths) {
+    // The caller enumerates the graph. Never let module resolution open arbitrary files.
+    const files = new Map();
+    for (const name of paths) {
+        const path = projectPath(name);
+        if (files.has(path)) throw Error("duplicate input " + name);
+        files.set(path, {text: load(name), version: 0});
+    }
+    if (!files.size) throw Error("expected at least one input");
+    let revision = 0;
+    const libraries = new Map();
+    function readFile(path) {
+        // Require explicit ESM import extensions without consulting any npm metadata.
+        if (path === "/project/package.json") return '{"type":"module"}';
+        if (files.has(path)) return files.get(path).text;
+        if (!/^\/sdk\/lib\.[a-z0-9.]+\.d\.ts$/.test(path)) return undefined;
+        if (!libraries.has(path))
+            libraries.set(path, std.loadFile(sdk + path.slice(5)) ?? undefined);
+        return libraries.get(path);
+    }
+    const service = ts.createLanguageService({
+        getCompilationSettings: () => options,
+        getScriptFileNames: () => [...files.keys()],
+        getScriptVersion: path => String(files.get(path)?.version ?? 0),
+        getScriptSnapshot(path) {
+            const text = readFile(path);
+            return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
+        },
+        getCurrentDirectory: () => "/project",
+        getDefaultLibFileName: () => "/sdk/lib.es2022.d.ts",
+        fileExists: path => readFile(path) !== undefined,
+        readFile,
+    });
+
+    function request({op, revision: expected, path, text, offset}) {
+        if (expected !== revision) throw Error("stale revision");
+        if (op === "edit" || op === "complete") {
+            const key = projectPath(path);
+            const file = files.get(key);
+            if (!file) throw Error("unknown input " + path);
+            if (op === "edit") {
+                if (typeof text !== "string") throw Error("expected source text");
+                files.set(key, {text, version: ++revision});
+                return {revision};
+            }
+            if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.text.length)
+                throw Error("invalid completion offset");
+            const result = service.getCompletionsAtPosition(key, offset, {});
+            return {revision, entries: result?.entries.map(e => e.name) ?? []};
+        }
+        if (op !== "check" && op !== "emit") throw Error("unknown operation");
+        const program = service.getProgram();
+        const diagnostics = ts.getPreEmitDiagnostics(program).map(location);
+        const outputs = [];
+        if (op === "emit" && !diagnostics.length) {
+            const result = program.emit(undefined, (name, text) => {
+                if (!name.startsWith("/project/")) throw Error("unexpected output " + name);
+                outputs.push({path: name.slice(9), text});
+            });
+            if (result.emitSkipped) throw Error("emit failed");
+        }
+        return {revision, diagnostics, outputs};
+    }
+    return {request, dispose: () => service.dispose()};
+}
