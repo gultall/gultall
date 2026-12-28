@@ -64,7 +64,7 @@ module filename when compiling, including for imported modules. A result
 of -1 leaves a pending exception for the caller to format before context
 destruction. The shell prints the original JS stack including the filename
 and line of a throwing handler. Mapping emitted JS back to TypeScript
-belongs to the compiler and package integration.
+uses the release line table in [App Studio packages](studio-packages.md).
 
 The UI thread runs up to 32 promise jobs per turn, polls a bounded batch
 of native events and visits each of 256 work slots at most once. This gives

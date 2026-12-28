@@ -1935,6 +1935,11 @@ participate in boot, service, explicit login, installer or broker witness
 selection. A process started through Run As can use ordinary spawn with
 its effective account.
 
+Boot seeds one removable rule mapping the eight bytes `GULTAPP!` to
+`/bin/rad-runner` for [App Studio executables](../development/studio-packages.md).
+This uses ordinary lookup and admission. Removal lasts until reinstallation
+or reboot.
+
 **Call 75** installs or removes a rule for this boot across all accounts.
 Only an effective Administrator principal may change the registry (EACCES
 before reading arguments). RDI points to seven consecutive u64 words.

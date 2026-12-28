@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "default": "rad-runner",
+  "commands": [
+    {
+      "id": "rad-runner",
+      "summary": "Launch a registered App Studio package",
+      "kind": "program",
+      "parser": "documentation-only",
+      "prose": [
+        {
+          "heading": "DESCRIPTION",
+          "path": "rad-runner.md"
+        }
+      ]
+    }
+  ]
+}

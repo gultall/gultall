@@ -296,7 +296,9 @@ Define and review the async failure boundary before claiming full support.
 
 ## Package and compatibility
 
-Proposed v1 uses an eight-byte ASCII magic `GULTAPP!`, little-endian u32
+The [v1 runtime contract](../development/studio-packages.md) specifies
+the index fields, limits, source line table and API 1 compatibility.
+Version 1 uses an eight-byte ASCII magic `GULTAPP!`, little-endian u32
 format version and u32 UTF-8 JSON index length, followed by the index and
 payload. Include manifest, entry, minimum system API, GUI/console type and
 a table of canonical names, kinds, payload-relative byte offsets and lengths.
@@ -308,7 +310,7 @@ snapshot. Defer compression choices until measured. No required suffix.
 Validate version, index size, integer ranges, duplicate paths, overlap,
 truncation and all references before executing initializers. Publish only a
 complete validated executable. The magic identifies a format, never trust.
-Register a system-owned native ELF launcher (`rad-runner` proposed) through
+Register a system-owned native ELF launcher (`/bin/rad-runner`) through
 [registered formats](../architecture/syscalls.md#calls-7576-and-registered-executable-formats-m48a).
 Use call 76 to read the matched snapshot. Never reopen the display path for
 execution. Preserve caller permissions, arguments, working directory, streams
