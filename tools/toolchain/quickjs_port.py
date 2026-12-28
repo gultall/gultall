@@ -8,7 +8,10 @@ from toolchain.native_toolchain import command
 
 SHELL = Path(__file__).resolve().parents[2] / "userspace/commands/hosted/qjs.c"
 APP = SHELL.parents[2] / "libraries/qjs_app.c"
-INPUTS = (Path(__file__), SHELL, APP, APP.with_suffix(".h"))
+WINDOW = APP.with_name("qjs_window.c")
+CANVAS = APP.with_name("qjs_canvas.c")
+INPUTS = (Path(__file__), SHELL, APP, APP.with_suffix(".h"), APP.with_name("ui.h"),
+          WINDOW, WINDOW.with_suffix(".h"), CANVAS, CANVAS.with_suffix(".h"))
 
 
 def build(source, work, cc, root, console, lines, install_binary):
@@ -29,9 +32,16 @@ def build(source, work, cc, root, console, lines, install_binary):
     command([*flags, "-c", APP, "-o", host])
     command(["llvm-ar", "rcs", root / "usr/lib/libqjs_app.a", host])
     shutil.copyfile(APP.with_suffix(".h"), root / "usr/include/qjs_app.h")
+    window, canvas = work / "qjs_window.o", work / "qjs_canvas.o"
+    for unit, obj in ((WINDOW, window), (CANVAS, canvas)):
+        command([*flags, "-DGULTALL_CONSOLE_APP", "-c", unit, "-o", obj])
+    command(["llvm-ar", "rcs", root / "usr/lib/libqjs_window.a", window, canvas])
+    shutil.copyfile(WINDOW.with_suffix(".h"), root / "usr/include/qjs_window.h")
+    ui = work.parent.parent / "libgultall_ui.so.1.elf"
+    native = [window, canvas, host, library, ui]
     target = work / "qjs"
     # Keep the upstream shell's 1 MiB recursion budget and reserve equal
     # space for native callbacks and startup on a demand-paged stack.
     command([*flags, "-Wl,-z,stack-size=2097152", source / "quickjs-libc.c",
-             "-I", APP.parent, SHELL, console, lines, host, library, "-o", target])
+             "-I", APP.parent, SHELL, console, lines, *native, "-o", target])
     install_binary(target, root, "qjs")

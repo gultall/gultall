@@ -34,7 +34,7 @@ def assemble(compiler, kernel, legacy_desktop, sysroot, system):
     system_files = {"/etc/version.jsonc": BUILD / "version.jsonc"}
     if UI_SONAME in PAYLOAD_INVENTORY:
         system_files["/usr/include/gultall/ui.h"] = ROOT / "userspace/libraries/ui.h"
-        for name in ("form.c", "lanterns.c", "controls.c", "windows.c", "README.txt"):
+        for name in ("form.c", "lanterns.c", "controls.c", "windows.c", "canvas.ts", "README.txt"):
             system_files[f"/usr/share/examples/{name}"] = ROOT / "userspace/examples" / name
     if system:
         for header in ("gultall.h", "gultall_format.h"):

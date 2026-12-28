@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include "quickjs-libc.h"
 #include "qjs_app.h"
+#include "qjs_window.h"
 
 extern void hosted_line_input(void);
 
@@ -24,6 +25,15 @@ static void display(void *out, const char *bytes, size_t length) {
     fwrite(bytes, 1, length, out);
 }
 
+static JSModuleDef *app_loader(JSContext *ctx, const char *name, void *opaque,
+                               JSValueConst attributes) {
+    if (!strcmp(name, "gultall/ui"))
+        name = "/usr/share/gultall/ui.js";
+    else if (!strcmp(name, "gultall/graphics"))
+        name = "/usr/share/gultall/graphics.js";
+    return js_module_loader(ctx, name, opaque, attributes);
+}
+
 static int evaluate(JSContext *ctx, const char *name, const char *code, size_t length,
                     bool module, bool file, bool repl, bool app) {
     JSValue result;
@@ -34,7 +44,8 @@ static int evaluate(JSContext *ctx, const char *name, const char *code, size_t l
                 JS_FreeValue(ctx, result);
                 result = JS_EXCEPTION;
             } else if (app) {
-                int status = qjs_app_run(ctx, result, NULL);
+                QJSAppHooks hooks = {.poll = qjs_window_poll};
+                int status = qjs_app_run(ctx, result, &hooks);
                 if (status >= 0)
                     return status;
                 result = JS_EXCEPTION;
@@ -166,10 +177,16 @@ int main(int argc, char **argv) {
     JSContext *ctx = JS_NewContext(rt);
     int status = 1;
     if (ctx && js_init_module_std(ctx, "std")) {
-        JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes, NULL);
+        JS_SetModuleLoaderFunc2(rt, NULL, app ? app_loader : js_module_loader, js_module_check_attributes, NULL);
         JS_SetHostPromiseRejectionTracker(rt, js_std_promise_rejection_tracker, NULL);
         js_std_add_helpers(ctx, argc - i, argv + i);
-        status = run(ctx, expr, argv[i], module, app);
+        if (app && qjs_window_init(ctx) < 0)
+            js_std_dump_error(ctx);
+        else {
+            status = run(ctx, expr, argv[i], module, app);
+            if (app)
+                qjs_window_destroy(ctx);
+        }
     } else {
         fprintf(stderr, "qjs: cannot initialize context\n");
     }

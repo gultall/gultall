@@ -223,6 +223,37 @@ int64_t gultall_ui_v1_run(gultall_ui_span_v1 title, uint32_t width, uint32_t hei
     const gultall_ui_control_v1 *controls, size_t count,
     gultall_ui_form_event_v1 event, void *context);
 
+/* Canvas controls require a v2 descriptor with a canvas callback. Coordinates
+ * are in control-local pixels. Keys and buttons use native input codes.
+ * Return zero or a negative errno. The event is borrowed for this call only.
+ * Capture is automatic during a drag and ends on release or cancellation. */
+enum { PUI_CANVAS = 9 };
+enum { PUI_PAINT, PUI_POINTER_DOWN, PUI_POINTER_UP, PUI_POINTER_MOVE,
+       PUI_POINTER_CANCEL, PUI_KEY_DOWN, PUI_KEY_UP };
+typedef struct {
+    uint32_t type, width, height, focused, code, shift, ctrl, repeat;
+    int32_t x, y;
+    uint64_t paint;
+} gultall_ui_canvas_event_v2;
+typedef int64_t (*gultall_ui_canvas_v2)(void *, uint64_t window, uint64_t id,
+                                      const gultall_ui_canvas_event_v2 *);
+
+/* Only valid synchronously during PUI_PAINT on the UI thread. A retired
+ * paint returns -116. The clip intersects the control and surface bounds.
+ * RGB is 0xRRGGBB. Image data is tightly packed RGBA8. Text uses UTF-8,
+ * a baseline origin and 15px UI font. Measure returns advance in pixels.
+ * Line uses width,height as signed endpoint coordinates. */
+enum { PUI_FILL, PUI_LINE, PUI_IMAGE, PUI_DRAW_TEXT, PUI_MEASURE };
+typedef struct {
+    uint32_t op, rgb;
+    int32_t x, y, width, height;
+    int32_t clip_x, clip_y, clip_width, clip_height;
+    gultall_ui_span_v1 data;
+} gultall_ui_draw_v2;
+int64_t gultall_ui_v2_draw(uint64_t paint, const gultall_ui_draw_v2 *command);
+int64_t gultall_ui_v2_focus(uint64_t window, uint64_t id);
+int64_t gultall_ui_v2_capture_pointer(uint64_t window, uint64_t id, uint32_t enabled);
+
 /* Independently pumped forms. Use one UI thread for the entire process.
  * A v2 session starts with the first successful open and ends after the
  * last disposal. Do not overlap it with v1_run, v1_run_menus or v1_crash.
@@ -238,7 +269,11 @@ int64_t gultall_ui_v1_run(gultall_ui_span_v1 title, uint32_t width, uint32_t hei
  * Closing the first document leaves its siblings live. Dispose tools when
  * done with them, including those hidden after their last document closes.
  */
-enum { PUI_TOOL = 1 };
+/* PUI_MODAL uses group as a mapped owner. Close children before their
+ * owner. PUI_DEFER_CLOSE delivers title-bar/menu close (also Escape in a
+ * modal window) to event with control_id=0 and value=CHOICE_CANCEL.
+ * Return zero and decide after pump, including to veto closure. */
+enum { PUI_TOOL = 1, PUI_MODAL = 2, PUI_DEFER_CLOSE = 4 };
 typedef int64_t (*gultall_ui_form_event_v2)(void *context, uint64_t window,
     uint64_t control_id, uint32_t value, gultall_ui_span_v1 text);
 typedef struct {
@@ -252,6 +287,7 @@ typedef struct {
     uint32_t flags, reserved;
     gultall_ui_form_event_v2 event;
     void *context;
+    gultall_ui_canvas_v2 canvas;
 } gultall_ui_form_v2;
 
 /* Open returns 0 and a process-unique handle, or negative errno and zero.
@@ -264,6 +300,13 @@ typedef struct {
  * Both return 0 on success. Unknown or retired handles return -116, as
  * does pump with no session. Outputs must be writable and unaliased. */
 int64_t gultall_ui_v2_open(const gultall_ui_form_v2 *config, uint64_t *window);
+/* Owned stock message. Retain strings until close. event receives ID
+ * zero and a CHOICE value. Dismissal always reports CHOICE_CANCEL. */
+int64_t gultall_ui_v2_message(uint64_t owner, const gultall_ui_message_config_v1 *,
+    gultall_ui_form_event_v2 event, void *context, uint64_t *window);
+/* Refresh dirty windows. Synchronous presentation may enqueue input into
+ * the client's native callbacks. Defer script dispatch until pump returns. */
+int64_t gultall_ui_v2_update_display(void);
 int64_t gultall_ui_v2_pump(uint64_t *closed);
 int64_t gultall_ui_v2_close(uint64_t window);
 int64_t gultall_ui_v2_invalidate(uint64_t window);

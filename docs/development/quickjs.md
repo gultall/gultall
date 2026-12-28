@@ -104,3 +104,62 @@ copy and free. The shell delivers `ENOTSUP` asynchronously because Gultall
 has no socket service. The [native fixture](../../tools/fixtures/interpreters/quickjs/qjs-app-native.c)
 exercises the adapter with a delayed in-process response and checks stale
 window events. It does not contact a network or require a compositor.
+
+## Desktop forms
+
+Use `qjs --app` with `gultall/ui` and `gultall/graphics`. The installed
+TypeScript sources, declarations and JS live under `/usr/share/gultall`.
+Each form owns its controls from open to disposal. Construct fresh forms
+and controls for each document. `show()` and `new Application().run(form)`
+open independent windows. The last independent close exits with status 0.
+
+```js
+import {Application, Form, Button, MessageBox} from "gultall/ui";
+
+class Document extends Form {
+    constructor(title) {
+        const close = new Button(1, 8, 8, 100, 28, "Close");
+        super(title, 320, 160, [close]);
+        close.onClick = this.requestClose;
+    }
+    async requestClose(event) {
+        const result = await MessageBox.showAsync(event.form, "Close this document?",
+            {buttons:"yesNo", icon:"question", defaultChoice:"no"});
+        if (this.visible && result === "yes") this.close();
+    }
+}
+new Application().run(new Document("First"));
+new Document("Second").show();
+```
+
+A method receives its form as `this` and `event.form`, and its control as
+`event.source`. During a handler, repeated delivery of that event type to
+that control is dropped until the method returns or its promise settles.
+Other events and controls remain eligible. Rejection releases the guard.
+Unhandled rejections still fail the application. After suspension or nested
+dispatch, check `form.visible` before accessing native controls. Schedule
+work against `form.peer` to cancel it on disposal.
+
+`showModal(owner)` pumps until dismissal. `showModalAsync(owner)` returns a
+promise for the same string result. Call `close(result)` to supply a result.
+Open nested dialogs against the current child. The compositor blocks owner
+input, keeps unrelated windows usable and restores eligible focus. Escape,
+title-bar close and owner teardown return `"cancel"`. `MessageBox.show` and
+`showAsync` use native buttons and icons. Supply up to eight lines and a
+default choice from the requested button set. Escape cannot select a
+destructive default.
+
+Set `event.cancel = true` in a synchronous `onClosing` method to veto close.
+The host checks the entire affected tree before disposing children first.
+`Application.exit(status)` checks every window and returns false on a veto.
+`Application.updateDisplay()` repaints dirty windows without delivering
+queued script input, timers or promise jobs. `Application.processEvents()`
+runs one bounded application turn. Both are unavailable inside paint.
+
+A native host links `-lqjs_window -lqjs_app -lquickjs /lib/libgultall_ui.so.1`.
+See [qjs_window.h](../../userspace/libraries/qjs_window.h) for initialization.
+The single UI thread retains each descriptor and its strings through close.
+The bridge limits forms to 4096 controls to bound duplicate-ID checks, and
+dispatches up to 64 queued events per turn before yielding to timers. It
+checks the window generation on each dequeue, including after nested calls.
+A synchronous paint borrows the frame only until the callback returns.

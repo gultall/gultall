@@ -244,6 +244,16 @@ static JSValue app_exit(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     return JS_UNDEFINED;
 }
 
+enum { MAIN, PROCESS, WAIT };
+static int pump(JSContext *ctx, App *app, JSValue entry, int mode);
+
+static JSValue process_events(JSContext *ctx, JSValueConst self, int argc,
+                              JSValueConst *argv, int mode) {
+    App *app = JS_GetContextOpaque(ctx);
+    int result = pump(ctx, app, JS_UNDEFINED, mode);
+    return result < 0 ? JS_EXCEPTION : JS_NewBool(ctx, !app->exiting);
+}
+
 static const JSCFunctionListEntry methods[] = {
     JS_CFUNC_DEF("peer", 1, peer),
     JS_CFUNC_MAGIC_DEF("timer", 3, schedule, TIMER),
@@ -252,6 +262,8 @@ static const JSCFunctionListEntry methods[] = {
     JS_CFUNC_MAGIC_DEF("cancel", 1, cancel, 0),
     JS_CFUNC_MAGIC_DEF("dispose", 1, cancel, 1),
     JS_CFUNC_DEF("exit", 1, app_exit),
+    JS_CFUNC_MAGIC_DEF("processEvents", 0, process_events, PROCESS),
+    JS_CFUNC_MAGIC_DEF("_wait", 0, process_events, WAIT),
 };
 
 int qjs_app_dispatch(JSContext *ctx, int32_t id, JSValueConst callback,
@@ -313,7 +325,7 @@ static void rejection(JSContext *ctx, JSValueConst promise, JSValueConst reason,
     }
 }
 
-static int pump(JSContext *ctx, App *app, JSValue entry) {
+static int pump(JSContext *ctx, App *app, JSValue entry, int mode) {
     JSRuntime *rt = JS_GetRuntime(ctx);
     for (;;) {
         for (int i = 0; !app->exiting && i < JOB_BATCH; ++i) {
@@ -323,7 +335,7 @@ static int pump(JSContext *ctx, App *app, JSValue entry) {
             if (!ran)
                 break;
         }
-        if (JS_PromiseState(ctx, entry) == JS_PROMISE_REJECTED) {
+        if (mode == MAIN && JS_PromiseState(ctx, entry) == JS_PROMISE_REJECTED) {
             JS_Throw(ctx, JS_PromiseResult(ctx, entry));
             return -1;
         }
@@ -331,7 +343,7 @@ static int pump(JSContext *ctx, App *app, JSValue entry) {
             JS_ThrowOutOfMemory(ctx);
             return -1;
         }
-        if (app->rejections && (!JS_IsJobPending(rt) || app->exiting)) {
+        if (mode == MAIN && app->rejections && (!JS_IsJobPending(rt) || app->exiting)) {
             JS_Throw(ctx, JS_DupValue(ctx, app->rejections->reason));
             return -1;
         }
@@ -375,9 +387,14 @@ static int pump(JSContext *ctx, App *app, JSValue entry) {
                 return -1;
             progressed = true;
         }
+        /* A nested turn returns to the caller for a fresh liveness check.
+         * Only the outermost turn decides entry state and unhandled errors. */
+        if (mode == PROCESS || (mode == WAIT &&
+            (progressed || !windows || app->exiting || JS_IsJobPending(rt))))
+            return 0;
         /* A final UI poll can reject a promise without queuing a job. */
         if (progressed || app->exiting || JS_IsJobPending(rt)
-            || app->rejections || app->lost_rejection)
+            || (mode == MAIN && app->rejections) || app->lost_rejection)
             continue;
         if (!windows && !pending) {
             if (JS_PromiseState(ctx, entry) != JS_PROMISE_PENDING)
@@ -390,6 +407,8 @@ static int pump(JSContext *ctx, App *app, JSValue entry) {
             JS_ThrowInternalError(ctx, "application wait failed");
             return -1;
         }
+        if (mode == WAIT)
+            return 0;
     }
 }
 
@@ -410,7 +429,7 @@ int qjs_app_run(JSContext *ctx, JSValue module, const QJSAppHooks *hooks) {
     } else {
         JSValue entry = JS_EvalFunction(ctx, module);
         if (!JS_IsException(entry))
-            status = pump(ctx, &app, entry);
+            status = pump(ctx, &app, entry, MAIN);
         JS_FreeValue(ctx, entry);
     }
     JS_FreeValue(ctx, global);

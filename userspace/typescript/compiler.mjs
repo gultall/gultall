@@ -16,6 +16,11 @@ if (ts.version !== "6.0.3") throw Error("unexpected TypeScript version " + ts.ve
 const options = {
     strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.NodeNext,
     moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    paths: {
+        "gultall/ui": ["/sdk/gultall/ui.d.ts"],
+        "gultall/graphics": ["/sdk/gultall/graphics.d.ts"],
+        "gultall/services": ["/sdk/gultall/services.d.ts"],
+    },
     noEmitOnError: true, sourceMap: true, inlineSources: true,
     rootDir: "/project", types: [], newLine: ts.NewLineKind.LineFeed,
     noUncheckedSideEffectImports: true,
@@ -40,7 +45,7 @@ function location(d) {
     return result;
 }
 
-export function openProject(paths) {
+export function openProject(paths, declaration = false) {
     // The caller enumerates the graph. Never let module resolution open arbitrary files.
     const files = new Map();
     for (const name of paths) {
@@ -53,15 +58,20 @@ export function openProject(paths) {
     const libraries = new Map();
     function readFile(path) {
         // Require explicit ESM import extensions without consulting any npm metadata.
-        if (path === "/project/package.json") return '{"type":"module"}';
+        if (path === "/project/package.json" || path === "/sdk/gultall/package.json") return '{"type":"module"}';
         if (files.has(path)) return files.get(path).text;
+        if (/^\/sdk\/gultall\/[a-z]+\.d\.ts$/.test(path)) {
+            if (!libraries.has(path))
+                libraries.set(path, std.loadFile(sdk + "../" + path.slice(5)) ?? undefined);
+            return libraries.get(path);
+        }
         if (!/^\/sdk\/lib\.[a-z0-9.]+\.d\.ts$/.test(path)) return undefined;
         if (!libraries.has(path))
             libraries.set(path, std.loadFile(sdk + path.slice(5)) ?? undefined);
         return libraries.get(path);
     }
     const service = ts.createLanguageService({
-        getCompilationSettings: () => options,
+        getCompilationSettings: () => ({...options, declaration}),
         getScriptFileNames: () => [...files.keys()],
         getScriptVersion: path => String(files.get(path)?.version ?? 0),
         getScriptSnapshot(path) {
