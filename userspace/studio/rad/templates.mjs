@@ -1,4 +1,4 @@
-import {freshId} from "./project.js";
+import {freshId, projectActions} from "./project.js";
 
 const main = `import {Application} from "gultall/ui";
 import Document from "./forms/Document.js";
@@ -15,13 +15,6 @@ export default class Document extends DocumentForm {
 }
 `;
 
-const folder = {folder:true};
-const actions = [
-    {name:"Open in App Studio", command:"/bin/rad", args:["open", folder], default:true},
-    {name:"Run Project", command:"/bin/rad", args:["run", folder]},
-    {name:"Build Project", command:"/bin/rad", args:["build", folder]},
-];
-
 function json(value) {
     return JSON.stringify(value, null, 2) + "\n";
 }
@@ -33,7 +26,7 @@ export function starter(name, console, randomIdBytes) {
             format:1, id:id(), name, version:"1.0.0", type:console ? "console" : "graphical",
             entry:"main.ts", runtimeApi:1, dependencies:{},
         })],
-        [".folder.jsonc", json({actions})],
+        [".folder.jsonc", json({actions:projectActions})],
         ["main.ts", console ? 'print("Hello,", scriptArgs[1] ?? "world");\n' : main],
     ]);
     if (!console) {

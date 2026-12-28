@@ -296,3 +296,10 @@ export function serialize(project: Project): Map<string, string> {
     }
     return writes;
 }
+
+const folder = {folder:true};
+export const projectActions = [
+    {name:"Open in App Studio", command:"/bin/rad", args:["open", folder], default:true},
+    {name:"Run Project", command:"/bin/rad", args:["run", folder]},
+    {name:"Build Project", command:"/bin/rad", args:["build", folder]},
+];

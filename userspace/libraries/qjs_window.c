@@ -5,6 +5,7 @@
 #include "qjs_canvas.h"
 #include "ui.h"
 #include <errno.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -238,7 +239,8 @@ static int controls(Window *w, JSValue array, uint32_t count) {
     return 0;
 }
 
-/* open(title,width,height,owner,controls,callback)
+/* open(title,width,height,owner,controls,callback[,tool])
+ * An explicit boolean joins a modeless group, omitting it keeps owner modality.
  * message(title,icon,buttons,owner,lines,callback,defaultChoice) */
 static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args, int message) {
     uint32_t a, b, parent, count, choice;
@@ -250,6 +252,11 @@ static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
            eight body lines plus an optional custom caption. */
         || count > (message ? 9 : 4096))
         return failure(ctx, -22);
+    bool grouped = !message && argc == 7;
+    if (!message && (argc > 7 || (grouped && (!parent || !JS_IsBool(args[6])))))
+        return failure(ctx, -22);
+    uint32_t flags = grouped ? (JS_ToBool(ctx, args[6]) ? PUI_TOOL : 0)
+                             : (parent ? PUI_MODAL : 0);
     Window *w = calloc(1, sizeof(*w));
     if (!w)
         return JS_ThrowOutOfMemory(ctx);
@@ -276,7 +283,7 @@ static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
         gultall_ui_form_v2 form = {
             .size = sizeof(form), .title = w->title, .width = a, .height = b,
             .controls = w->controls, .ids = w->ids, .count = count, .group = parent,
-            .flags = PUI_DEFER_CLOSE | (parent ? PUI_MODAL : 0),
+            .flags = PUI_DEFER_CLOSE | flags,
             .event = dismiss, .context = w, .canvas = qjs_canvas_event
         };
         result = gultall_ui_v2_open(&form, &w->handle);
