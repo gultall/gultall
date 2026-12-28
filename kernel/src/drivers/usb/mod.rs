@@ -123,6 +123,9 @@ impl Drop for Pending {
 }
 
 #[cfg(not(feature = "qualification"))]
+// Descriptor and controller construction uses several KiB of temporaries.
+// Release this frame before the BSP descends into the USB root scan.
+#[inline(never)]
 pub(crate) fn prepare(dma: &mut dma::Platform<'_>) -> Option<Owned<Pending>> {
     let mut head = None;
     for function in
