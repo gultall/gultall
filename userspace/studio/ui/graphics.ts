@@ -21,6 +21,16 @@ export class Graphics {
         return new Graphics(this.draw,left,top,Math.max(0,right-left),Math.max(0,bottom-top));
     }
 
+    // A nested painter sees local coordinates but cannot escape the parent
+    // clip or retain its drawing generation beyond this paint callback.
+    viewport(x:number,y:number,width:number,height:number):Graphics {
+        const clip = this.clip(x,y,width,height);
+        return new Graphics((op,color,left,top,w,h,cx,cy,cw,ch,data)=>
+            this.draw(op,color,x+left,y+top,op===1?w+x:w,op===1?h+y:h,
+                      x+cx,y+cy,cw,ch,data),
+            clip.left-x,clip.top-y,clip.width,clip.height);
+    }
+
     private submit(op:number, color:number, x:number, y:number, w:number, h:number,
                    data?:string | ArrayBuffer):number {
         return this.draw(op,color,x,y,w,h,this.left,this.top,this.width,this.height,data);
