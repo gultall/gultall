@@ -767,7 +767,8 @@ impl Windows {
         }
         window.published = true;
         self.layout += 1;
-        let (owner, root, tool) = (window.owner, window.root, window.tool);
+        let (owner, root, tool, application) =
+            (window.owner, window.root, window.tool, window.application);
         let at = if owner.is_some() {
             self.group(root).end
         } else {
@@ -780,20 +781,21 @@ impl Windows {
         if owner.is_none() && !tool {
             self.recent.push(index);
         }
-        // Opening a dialog for a background app must not steal focus. If
-        // an owner click is still held, invalidate that grab at the boundary.
-        let family_active = self
-            .active
-            .is_some_and(|i| self.windows[i].as_ref().unwrap().root == root);
-        if owner.is_some() && family_active {
-            self.cancel_held_input();
-        }
-        if (owner.is_some() && family_active)
-            || (owner.is_none()
-                && !tool
-                && self.grab.is_none()
-                && !self.keyboard_captured()
-                && self.switch_order.is_empty())
+        // A foreground document or tool can request a dialog owned by a
+        // sibling. Raise that family, but never steal another app's focus.
+        if let Some(owner) = owner {
+            if self
+                .active
+                .is_some_and(|i| self.windows[i].as_ref().unwrap().application == application)
+                && self.live(owner)
+            {
+                self.cancel_held_input();
+                self.activate(index);
+            }
+        } else if !tool
+            && self.grab.is_none()
+            && !self.keyboard_captured()
+            && self.switch_order.is_empty()
         {
             self.focus(Some(index));
         }
@@ -868,8 +870,12 @@ impl Windows {
             .and_then(|index| {
                 let target = self.windows[index].as_ref().unwrap();
                 let root = target.root;
-                // Stable partition keeps modal families contiguous. Raise every
-                // sibling, then the requested family, keeping tools above documents.
+                let top = self.order[..self.count].iter().rev().copied().find(|&i| {
+                    self.windows[i].as_ref().unwrap().root == root && self.visible_with(i, active)
+                });
+                // Keep modal families contiguous. Float tools above documents
+                // unless they would obscure the active family's dialog.
+                let modal = top.is_some_and(|i| i != root.index);
                 // Scratch storage was funded at slot admission, outside dispatch.
                 self.stacking.clear();
                 for rank in 0..=4 {
@@ -877,6 +883,8 @@ impl Windows {
                         let w = self.windows[i].as_ref().unwrap();
                         let layer = if w.application != target.application {
                             0
+                        } else if modal && w.root == root {
+                            4
                         } else {
                             1 + 2 * u8::from(w.tool) + u8::from(w.root == root)
                         };
@@ -889,9 +897,6 @@ impl Windows {
                     self.order[..self.count].copy_from_slice(&self.stacking);
                     self.layout += 1;
                 }
-                let top = self.order[..self.count].iter().rev().copied().find(|&i| {
-                    self.windows[i].as_ref().unwrap().root == root && self.visible_with(i, active)
-                });
                 if let Some(at) = self.recent.iter().position(|&i| {
                     if target.tool {
                         self.windows[i].as_ref().unwrap().application == target.application
@@ -2294,6 +2299,44 @@ mod tests {
         assert!(w.grab.is_none());
         assert!(!w.visible(3));
         assert_eq!(w.active, Some(0));
+    }
+
+    #[test]
+    fn grouped_dialog_raises_its_family_and_takes_the_next_key() {
+        let mut w = with_slots(5);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create(0, title, 248, 148);
+        for index in [1, 2] {
+            let flags = CONNECTION_SERIAL | if index == 2 { GROUP_TOOL } else { 0 };
+            w.create_with_options(index, title, 248, 148, flags, None);
+            w.join_application(index, w.document_application(0).unwrap());
+            w.publish(index);
+        }
+        let owner = w.window_key(0);
+        for sibling in [1, 2] {
+            w.focus(Some(sibling));
+            assert_eq!(w.active, Some(sibling));
+            w.create_with_options(3, title, 248, 148, 0, owner);
+            assert_eq!(w.active, Some(3));
+            assert_eq!(w.top_visible(), Some(3));
+            w.key(28, 1);
+            w.key(28, 0);
+            assert!(drained(&mut w, 3).contains(&Event(WINDOW_KEY, 28, 1)));
+            assert!(!drained(&mut w, sibling).contains(&Event(WINDOW_KEY, 28, 1)));
+            w.remove(3);
+            assert_eq!(w.active, Some(0));
+            assert_eq!(w.top_visible(), Some(2));
+        }
+        // An asynchronous result arriving after switching applications
+        // still waits for the user to return to the owner.
+        w.create(4, title, 248, 148);
+        w.create_with_options(3, title, 248, 148, 0, owner);
+        assert_eq!(w.active, Some(4));
+        assert_eq!(w.top_visible(), Some(4));
+        w.activate(0);
+        assert_eq!(w.active, Some(3));
+        assert_eq!(w.top_visible(), Some(3));
     }
 
     #[test]
