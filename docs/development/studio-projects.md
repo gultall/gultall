@@ -22,7 +22,8 @@ module and asset sets exclude generated build files.
 * Use the same buffer revision in the compiler worker. Request
   `{"op":"handlers","path":"forms/Document.ts","revision":0}` and cache
   the returned public instance method names for `symbols.handlers(path)`.
-  Convert null to undefined for a missing default class. This checks
+  Convert null to undefined for a missing default class, including a
+  type-only export. This checks
   membership without evaluating code. Checking event signatures against
   generated declarations belongs to the build pipeline.
 * On failure the first diagnostic in `error` has a path, message and
@@ -38,9 +39,11 @@ Write the entry source once during creation. Keep the project UUID when
 renaming or copying a project. A UUID grants no authority.
 
 Each forms/*.form.json or controls/*.control.json owns a module relative
-to its directory. Both use the same design structure. Names of local
-control definitions can be used as child types. Recursive containment is
-invalid. Child order sets stacking while tabIndex is independent. Optional
+to its directory. For example, a module named Document.ts in
+forms/nested/Document.form.json resolves to forms/nested/Document.ts.
+Both use the same design structure. Names of local control definitions
+can be used as child types. Cycle checks follow both children and
+components. Child order sets stacking while tabIndex is independent. Optional
 components hold nonvisual items such as
 `{"id":"a1","name":"clear","type":"Action","properties":{"text":"Clear"}}`.
 A visual child's optional action field references that ID. Bind execute on
