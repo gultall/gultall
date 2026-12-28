@@ -77,6 +77,70 @@ for (let flags=0;flags<16;flags++) {
     }
 }
 
+// Deliver adjacent events without a paint between them. Use the real window
+// and font for drawing, and the form listener to control queue ordering.
+function checkRouting() {
+    const pane=new ui.Panel(1,0,0,80,30);
+    const button=new ui.Button(2,50,0,100,30);
+    let clicks=0;
+    button.onClick=()=>clicks++;
+    pane.children=[button];
+    const tabs=new ui.TabControl(3,150,0,140,80);
+    tabs.tabIndex=-1;
+    tabs.items=["a","b"];
+    const hidden=new ui.Button(4,0,0,100,20);
+    const shown=new ui.Button(5,0,0,100,20);
+    shown.page=1;
+    tabs.children=[hidden,shown];
+    const radio=new ui.RadioButton(6,0,30,100,20);
+    const next=new ui.RadioButton(7,0,50,100,20);
+    radio.checked=true;
+    radio.visible=false;
+    const text=new ui.TextBox(8,0,80,300,30);
+    text.text="a".repeat(30);
+    let retained,end,expired=false;
+    pane.onPaint=e=>{ retained=e.graphics.clip(0,0,5,5); };
+    const paint=button.onPaint;
+    button.onPaint=e=>{
+        paint(e);
+        end=e.graphics.measureText(text.text,text.fontSize);
+        try { retained.fillRect(0,0,1,1,0); }
+        catch (error) { expired=error instanceof ReferenceError; }
+    };
+    const combo=new ui.ComboBox(9,0,115,100,25);
+    const list=new ui.ListBox(10,0,140,100,120);
+    combo.items=list.items=Array.from({length:25},(_,i)=>String(i));
+    const probe=new ui.Form("Routing",300,284,[pane,tabs,radio,next,text,combo,list]);
+    const send=(type,code,x=0,y=0)=>probe.listener(1,{type,code,x,y,width:300,height:260,
+                                                        shift:false,ctrl:false,repeat:false});
+    const click=(x,y)=>{ send("pointerDown",272,x,y); send("pointerUp",272,x,y); };
+    probe.show();
+    ui.Application.updateDisplay();
+    check(expired,"paint borrowed by sibling");
+    send("keyDown",106);
+    send("keyDown",15);
+    check(probe.activeControl===shown,"queued tab");
+    send("pointerDown",272,60,10);
+    send("pointerUp",272,105,10);
+    send("pointerDown",272,60,10);
+    pane.enabled=false;
+    send("pointerUp",272,60,10);
+    check(clicks===0,"ineligible release");
+    pane.enabled=true;
+    click(60,10);
+    check(clicks===1,"capture recovery");
+    click(10,55);
+    radio.visible=true;
+    check(!radio.checked && next.checked,"hidden radio");
+    check(end>0 && end<295,"test text width");
+    click(5+end,95);
+    check(text.selectionStart===30,"text prefix hit");
+    click(10,125);
+    send("wheel",-3,10,155);
+    check(combo.topIndex===3 && list.topIndex===0,"combo wheel");
+    probe.close();
+}
+
 const panel = new ui.GroupBox(11,8,6,404,260);
 panel.text = "Preferences";
 panel.anchors = ["left","right","top","bottom"];
@@ -127,6 +191,7 @@ done.onClick = () => {
     check(tabs.selectedIndex===1 && flag.checked,"tabs");
     check(split.position===84,"splitter");
     check(panel.bounds.width===404 && done.bounds.x===296,"restore");
+    checkRouting();
     print("palette passed");
     form.close();
 };

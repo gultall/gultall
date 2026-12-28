@@ -109,6 +109,10 @@ unrelated keyboard input, refresh isolation, close veto and shutdown.
 Pass `--palette` with a fresh output directory to exercise the Standard and
 Containers families, native font sizing, repeated layouts at tiny and large
 sizes, window resize, selection, keyboard traversal, scrolling and grouping.
+The fixture also delivers adjacent events through a second form's listener
+to check tab and capture changes without an intervening paint. It verifies
+graphics lifetime across siblings, text hit testing against native widths,
+hidden radio membership and wheel delivery over an open combo list.
 
 ### App Studio Canvas
 
