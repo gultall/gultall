@@ -5,7 +5,7 @@ echo 23 > expected && cmp expected status || exit 2
 echo 'console ✓' > expected && cmp expected got || exit 3
 echo diagnostic > expected && cmp expected diagnostic || exit 4
 ./release 2> failure && exit 5
-grep 'deps/error.ts:12' failure || exit 6
+grep 'deps/error (1).ts:12' failure || exit 6
 ./future 2> failure && exit 7
 grep 'requires package format 2, available 1' failure || exit 8
 ./api 2> failure && exit 9

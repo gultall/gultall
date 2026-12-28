@@ -23,6 +23,13 @@ def package(code, graphical=False, *, extras=(), api=1, version=1, mutate=None):
     return struct.pack("<8sII", b"GULTAPP!", version, len(text)) + text + payload
 
 
+def form(name, module, identity, bindings=()):
+    return (name + ".form.json", "form", json.dumps({
+        "format": 1, "id": identity, "name": name, "module": module,
+        "size": [300, 200], "children": [], "bindings": bindings,
+    }))
+
+
 def fixtures(out):
     canary = 'print("BAD INITIALIZER");'
     good = package('''import * as std from "std";
@@ -43,10 +50,19 @@ print(Package.resource("saved")[0]);''', extras=[("saved", "asset", b"Q")])
     mark = package('''import * as std from "std";
 const f = std.open("/home/user/opened", "w");
 f.puts("opened"); f.close();''', graphical=True)
+    first = form("First", "main.ts", "first")
+    pair = 'import "./other";' + canary
+    other = ("other.js", "module", "export const x = 1;")
+    binding = {"id": "load", "source": "first", "event": "load", "handler": "onLoad"}
     items = {
+        "sameid": package(pair, extras=[other, first, form("Second", "other.ts", "first")]),
+        "projectid": package(canary, extras=[form("First", "main.ts",
+                                                  "a19c26c1-3f22-4a6e-98ac-130cbe1d5484")]),
+        "crossform": package(pair, extras=[other, first,
+                                           form("Second", "other.ts", "second", [binding])]),
         "earlier": good, "on-disk": moved, "launch": mark,
-        "release": package('import "./deps/error.js";',
-                           extras=[("deps/error.js", "module", '\nthrow Error("mapped");')]),
+        "release": package('import "./deps/error (1).js";',
+                           extras=[("deps/error (1).js", "module", '\nthrow Error("mapped");')]),
         "future": package(canary, version=2), "api": package(canary, api=2),
         "short": good[:-1], "extra": good + b"X",
         "missing": package(canary + 'import "./missing.js";'),

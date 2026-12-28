@@ -86,28 +86,32 @@
                 "source snapshot " + file.source);
         }
     }
+    const ids = new Set([id]);
     for (const [key, form] of designs) {
         path(form.module);
         require(form.format === 1 && sources.has(key.slice(0, key.lastIndexOf("/") + 1) + form.module),
             "form module " + key);
-        const ids = new Set();
+        const peers = new Set();
         function add(id) {
             require(typeof id === "string" && id && !ids.has(id), "form id " + key);
             ids.add(id);
         }
-        add(form.id);
+        function peer(id) {
+            add(id);
+            peers.add(id);
+        }
+        peer(form.id);
         const actions = new Set();
         for (const item of form.components ?? []) {
-            add(item.id);
-            if (item.type === "Action") actions.add(item.id);
+            peer(item.id);
+            if (item.type === "Action") actions.peer(item.id);
         }
         const queue = [...form.children];
         for (const child of queue) {
-            add(child.id);
+            peer(child.id);
             if (child.action !== undefined) require(actions.has(child.action), "action reference");
             for (const nested of child.children ?? []) queue.push(nested);
         }
-        const peers = new Set(ids);
         for (const binding of form.bindings) {
             add(binding.id);
             require(peers.has(binding.source) && typeof binding.event === "string" && binding.event
@@ -125,11 +129,15 @@
     return {entry, modules, count: Object.keys(modules).length,
         diagnose(error) {
             const stack = String(error?.stack ?? "");
-            return String(error) + "\n" + stack.replace(/(\(| at )([^()\n:]+):(\d+)(?::\d+)?/g,
-                (original, prefix, key, line) => {
-                    const file = byPath.get(key);
+            return String(error) + "\n" + stack.replace(/ at ([^\n:]+):(\d+)(?::\d+)?(\)?)/g,
+                (original, frame, line, close) => {
+                    // QuickJS prints either path:line or function (path:line).
+                    // Parentheses inside the path belong to the module name.
+                    const start = close ? frame.indexOf("(") + 1 : 0;
+                    const file = byPath.get(frame.slice(start));
                     const mapped = file?.lines?.[line - 1];
-                    return mapped ? prefix + file.source + ":" + mapped : original;
+                    if (!mapped) return original;
+                    return " at " + frame.slice(0, start) + file.source + ":" + mapped + close;
                 });
         }
     };
