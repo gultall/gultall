@@ -93,6 +93,7 @@ function checkRouting() {
     shown.page=1;
     tabs.children=[hidden,shown];
     const radio=new ui.RadioButton(6,0,30,100,20);
+    const clipped=new ui.RadioButton(11,310,30,100,20);
     const next=new ui.RadioButton(7,0,50,100,20);
     radio.checked=true;
     radio.visible=false;
@@ -110,7 +111,7 @@ function checkRouting() {
     const combo=new ui.ComboBox(9,0,115,100,25);
     const list=new ui.ListBox(10,0,140,100,120);
     combo.items=list.items=Array.from({length:25},(_,i)=>String(i));
-    const probe=new ui.Form("Routing",300,284,[pane,tabs,radio,next,text,combo,list]);
+    const probe=new ui.Form("Routing",300,284,[pane,tabs,radio,clipped,next,text,combo,list]);
     const send=(type,code,x=0,y=0)=>probe.listener(1,{type,code,x,y,width:300,height:260,
                                                         shift:false,ctrl:false,repeat:false});
     const click=(x,y)=>{ send("pointerDown",272,x,y); send("pointerUp",272,x,y); };
@@ -135,6 +136,8 @@ function checkRouting() {
     click(10,55);
     radio.visible=true;
     check(!radio.checked && next.checked,"hidden radio");
+    send("keyDown",105);
+    check(probe.activeControl===radio && radio.checked && !clipped.checked,"clipped radio");
     check(end>0 && end<295,"test text width");
     click(5+end,95);
     check(text.selectionStart===30,"text prefix hit");

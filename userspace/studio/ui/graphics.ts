@@ -76,6 +76,7 @@ export interface PointerEvent extends Geometry {
 export type CanvasEvent = (Geometry & {type:"paint"; draw:Draw}) | KeyEvent | PointerEvent;
 interface Peer {
     form:{dispatch(source:Canvas, event:{type:string}, handler?:Function):void};
+    eligible():boolean;
     focus():void;
     capturePointer(enabled:boolean):void;
     invalidate():void;

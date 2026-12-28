@@ -76,7 +76,7 @@ export class RadioButton extends CheckBox {
     group="";
     private members():RadioButton[] {
         return this.siblings.filter((c):c is RadioButton=>c instanceof RadioButton &&
-                                      c.group===this.group && c.visible && c.enabled);
+                                      c.group===this.group && c.peer.eligible());
     }
     override onKeyDown=(e:KeyEvent)=>{
         if ([28,57,96].includes(e.code)) this.click();
