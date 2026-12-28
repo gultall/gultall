@@ -78,6 +78,9 @@ minimized document restores and activates it.
 Selecting a document directly focuses that document or its top modal child.
 Tools with no visible document stay hidden until explicitly closed or the
 application exits. Owned dialogs retain their original owner lifetime.
+When a sibling document or tool has focus, opening a dialog activates its
+owner's family and raises it above floating tools until dismissal or a focus
+change. A background application opening a dialog cannot take focus.
 
 The [hosted API](../../userspace/libraries/ui.h) uses a single UI thread and
 reply watchdog. Each pump pass polls each connection in turn, limiting the
