@@ -90,6 +90,21 @@ export function openProject(paths) {
             const result = service.getCompletionsAtPosition(key, offset, {});
             return {revision, entries: result?.entries.map(e => e.name) ?? []};
         }
+        if (op === "handlers") {
+            const key = projectPath(path);
+            if (!files.has(key)) throw Error("unknown input " + path);
+            const program = service.getProgram();
+            const checker = program.getTypeChecker();
+            const owner = checker.getSymbolAtLocation(program.getSourceFile(key));
+            let symbol = owner && checker.getExportsOfModule(owner).find(s => s.name === "default");
+            if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+            if (!(symbol?.flags & ts.SymbolFlags.Class)) return {revision, handlers: null};
+            const methods = checker.getDeclaredTypeOfSymbol(symbol).getProperties().filter(member =>
+                member.declarations?.some(d => ts.isMethodDeclaration(d) && d.body &&
+                    !ts.isPrivateIdentifier(d.name) && !(ts.getCombinedModifierFlags(d) &
+                        (ts.ModifierFlags.Private | ts.ModifierFlags.Protected))));
+            return {revision, handlers: methods.map(m => m.name)};
+        }
         if (op !== "check" && op !== "emit") throw Error("unknown operation");
         const program = service.getProgram();
         const diagnostics = ts.getPreEmitDiagnostics(program).map(location);
