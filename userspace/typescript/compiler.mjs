@@ -97,7 +97,11 @@ export function openProject(paths) {
             const checker = program.getTypeChecker();
             const owner = checker.getSymbolAtLocation(program.getSourceFile(key));
             let symbol = owner && checker.getExportsOfModule(owner).find(s => s.name === "default");
-            if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+            if (symbol?.flags & ts.SymbolFlags.Alias) {
+                // Resolving the alias alone loses whether emit erases the export.
+                if (checker.getTypeOnlyAliasDeclaration(symbol)) return {revision, handlers: null};
+                symbol = checker.getAliasedSymbol(symbol);
+            }
             if (!(symbol?.flags & ts.SymbolFlags.Class)) return {revision, handlers: null};
             const methods = checker.getDeclaredTypeOfSymbol(symbol).getProperties().filter(member =>
                 member.declarations?.some(d => ts.isMethodDeclaration(d) && d.body &&

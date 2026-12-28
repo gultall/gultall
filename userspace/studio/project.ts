@@ -1,4 +1,4 @@
-import {Source, Invalid, type Diagnostic} from "./json.js";
+import {Source, Invalid, childPointer, type Diagnostic} from "./json.js";
 
 export interface Manifest {
     format: 1;
@@ -85,12 +85,12 @@ class Field {
             this.fail("expected object");
         const obj = this.raw as Record<string, unknown>;
         if (keys) for (const key of Object.keys(obj)) {
-            if (!keys.includes(key)) this.src.fail(this.pointer + "/" + key, "unexpected " + key);
+            if (!keys.includes(key)) this.at(key).fail("unexpected " + key);
         }
         return obj;
     }
     at(key: string): Field {
-        return new Field(this.src, this.object()[key], this.pointer + "/" + key);
+        return new Field(this.src, this.object()[key], childPointer(this.pointer, key));
     }
     string(pattern?: RegExp): string {
         if (typeof this.raw !== "string" || !this.raw.trim() || (pattern && !pattern.test(this.raw)))
@@ -145,14 +145,14 @@ function validateDesign(root: Field, modules: Set<string>, symbols: Symbols, ids
     root.object(["format", "id", "name", "module", "size", "children", "components", "bindings"]);
     const owner = root.at("id").unique(ids);
     root.at("name").unique(designNames, identifier);
-    const base = root.src.path.startsWith("forms/") ? "forms/" : "controls/";
+    const base = root.src.path.slice(0, root.src.path.lastIndexOf("/") + 1);
     const module = root.at("module").module(base, modules);
     if (owners.has(module)) root.at("module").fail("module already owns a design");
     owners.add(module);
     const handlers = symbols.handlers(module) ?? root.at("module").fail("expected default class export");
     root.at("size").geometry(2);
     const names = new Set<string>();
-    const types = new Map([[owner, base === "forms/" ? "Form" : "UserControl"]]);
+    const types = new Map([[owner, base.startsWith("forms/") ? "Form" : "UserControl"]]);
     const actions: Field[] = [];
     function component(item: Field, visual: boolean) {
         const keys = ["id", "name", "type", "properties"];
@@ -240,6 +240,8 @@ export function openProject(files: ReadonlyMap<string, string>, symbols: Symbols
         const done = new Set<Field>();
         const active = new Set<Field>();
         function* references(parent: Field): Generator<Field> {
+            if ("components" in parent.object())
+                for (const item of parent.at("components").list()) yield item.at("type");
             if (!("children" in parent.object())) return;
             for (const child of parent.at("children").list()) {
                 yield child.at("type");

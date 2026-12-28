@@ -8,6 +8,10 @@ export interface Diagnostic {
     message: string;
 }
 
+export function childPointer(pointer: string, key: string): string {
+    return pointer + "/" + key.replaceAll("~", "~0").replaceAll("/", "~1");
+}
+
 export class Source {
     private offsets = new Map<string, number>();
     constructor(readonly path: string, private text: string) {}
@@ -58,8 +62,7 @@ export class Source {
                         const key = scalar();
                         if (typeof key !== "string" || !take(":")) return syntax();
                         if (Object.hasOwn(obj, key)) this.fail(pointer, "duplicate key " + key, start);
-                        const escaped = key.replaceAll("~", "~0").replaceAll("/", "~1");
-                        obj[key] = value(pointer + "/" + escaped, depth + 1);
+                        obj[key] = value(childPointer(pointer, key), depth + 1);
                     } while (take(","));
                     if (!take("}")) syntax();
                 }

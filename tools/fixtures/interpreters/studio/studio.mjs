@@ -35,6 +35,8 @@ const path = "forms/Document.form.json";
 const main = "// keep this edit\nthrow Error('source evaluated');\n";
 const sources = new Map([
     ["main.ts", main],
+    ["forms/Types.ts", "class C {hi(){}} export type {C as default};"],
+    ["forms/Alias.ts", "class C {hi(){}} export {C as default};"],
     ["forms/Document.ts", "export default class Document {clearButton_click(){} private hidden(){} static bad(){}}"],
     ["forms/Find.ts", "export default class Find {}"],
     ["controls/Local.ts", "export default class Local {}"],
@@ -47,6 +49,7 @@ for (const path of sources.keys()) {
     members.set(path, reply.handlers ?? undefined);
 }
 service.dispose();
+assert(members.get("forms/Alias.ts")?.includes("hi"), "value alias");
 const symbols = {
     handlers: name => members.get(name),
     events: type => ({Button: ["click"], Panel: [], UserControl: []})[type],
@@ -94,6 +97,17 @@ rejects(path, {...design, children: [{...button, action: "missing"}]}, "missing 
 rejects(path, {...design, children: [button, {...panel, name: button.name}]}, "duplicate");
 rejects(path, {...design, id: "e2"}, "duplicate");
 rejects(path, {...design, module: "../Document.ts"}, "module");
+rejects(path, {...design, module: "Types.ts"}, "default class");
+const unknown = rejects(path, {...design, "a/b~": 42}, "unexpected");
+assert(unknown.startsWith("42"), unknown);
+const nested = new Map(files);
+nested.delete(path);
+nested.set("forms/nested/Document.form.json", JSON.stringify(design));
+const missing = openProject(nested, symbols);
+assert(!missing.ok && missing.error.message.includes("missing module"), missing);
+nested.set("forms/nested/Document.ts", sources.get("forms/Document.ts"));
+members.set("forms/nested/Document.ts", members.get("forms/Document.ts"));
+unwrap(openProject(nested, symbols));
 rejects(path, {...design, format: 2}, "unsupported");
 rejects(path, '{"format":1,"format":2}', "duplicate");
 rejects(path, '{"format":1,}', "JSON");
@@ -102,6 +116,8 @@ rejects("project.json", {...manifest, entry: "/main.ts"}, "module");
 rejects("project.json", {...manifest, runtimeApi: 2}, "unsupported");
 rejects("controls/Local.control.json", {...blank, id: "c1", module: "Local.ts", name: "Local",
     children: [{...panel, id: "p2", type: "Local"}]}, "cycle");
+rejects("controls/Local.control.json", {...blank, id: "c1", module: "Local.ts", name: "Local",
+    components: [{id: "s", name: "self", type: "Local", properties: {}}]}, "cycle");
 unwrap(openProject(new Map([["main.ts", main],
     ["project.json", JSON.stringify({...manifest, type: "console"})]]), symbols));
 print("Studio PASS");
