@@ -53,8 +53,56 @@ caller's working directory and streams and returns the child's exit status.
 A failed build leaves the old executable alone and does not run it.
 Run only trusted applications. New projects include [folder actions](../using/folder-actions.md)
 for Run Project, Build Project and the default Open in App Studio.
-The latter uses `rad open` to invoke /bin/app-studio. Until the IDE is
-installed, choose Open Contents to browse the project.
+The latter uses `rad open` to invoke /bin/app-studio. Choose Open Contents
+to browse the project.
+
+## App Studio workspace
+
+Launch App Studio from Programs, or run `app-studio [PROJECT]`. Enter the path
+to a new directory and click New for a blank graphical application. Use
+Open with the path to an existing graphical project. A new project starts
+with Form1, an editable main.ts and a form module importing MessageBox.
+See the [designer walkthrough](studio-designer.md) for editing and running.
+
+Project lists the forms, then their TypeScript modules and other source files.
+Select a form to switch the design surface or a source file to edit it. Code
+opens the current form's source. The form and editor are separate desktop
+documents. Toolbox, Project and Properties float above them when App Studio
+is active. Switching applications hides those tools. Form restores the design
+surface and any closed tools. Properties shows the selected control's name,
+type, position, size and text.
+
+Choose + Form or + Unit to add another form or a plain TypeScript module.
+The workspace leaves main.ts alone. Before running, import the new form
+from main.ts or another reachable module, for example
+`import "./forms/Form2.js";`. Choose Remove on a form to remove both files,
+or on a standalone source file to remove just that module. Update references
+in your code. Keep the entry module and at least one form.
+
+Ctrl+S or Save writes pending changes. Closing the code window keeps edits
+in memory. Close on the toolbar closes the project. Closing the toolbar
+exits App Studio. Both offer to save or discard pending changes. Save checks
+the original contents of each edited file. On failure it attempts to undo
+earlier writes and keeps editor buffers available. There is no cross-file
+transaction. Avoid concurrent changes and keep backups.
+
+### Bootstrap
+
+`just build` compiles the [workspace sources](../../userspace/studio/ide)
+headlessly using the same pinned QuickJS and TypeScript tools as the public
+controls. The [bootstrap](../../tools/toolchain/studio_ui.py) flattens the
+project, UI and IDE modules into /usr/share/gultall and leaves the TypeScript
+sources there. The native app-studio executable loads studio.js from that
+directory. It treats project files only as inputs. F5 requests a separate
+rad build, then launches the resulting executable on success.
+
+Forms can set initialBounds to [frame X, frame Y, client width, client height]
+before show. Saved geometry takes precedence. placement() queries the normal
+window geometry. showGrouped(document, tool) joins a live document's group.
+The default is a modeless document. Pass true for a floating tool. Closing
+a document leaves its siblings live. Applications must close the remaining
+tools on exit. A form's onKeyDown can return true to consume a shortcut
+before routing it to the focused control.
 
 ## Build clients
 

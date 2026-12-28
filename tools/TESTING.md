@@ -99,6 +99,22 @@ shared pump, floating toolbox, focus and stale-handle handling. Run the same
 command without `--windows` in a fresh output directory for the v1 examples
 and terminal dialogs.
 
+### App Studio workspace
+
+Run `qjs tests/applications/fixtures/workspace.mjs /usr/share/gultall` in
+the guest after copying the fixture there. A host quickjs build can run the
+same command with the absolute path to the bootstrapped toolkit in place of
+/usr/share/gultall. It checks multi-form editing, source preservation,
+conflicting saves, rollback and removal with an in-memory filesystem.
+
+In the graphical guest, open App Studio and choose New. Add a form and
+a unit, edit the unit, save, close and reopen. Verify both forms and the
+edited module. Select Form1, drag a button onto it and double-click the
+button. Switch to Terminal and back. Check that only floating tools hide
+and that Properties retains the selection. Change desktop resolution and
+verify all title bars remain accessible. Remove the extra form and unit,
+save and reopen. Verify the original form and handler remain.
+
 ### App Studio forms
 
 Run `PYTHONPATH=.:tools python3 tests/applications/check_studio_forms.py build/gultall-system.img build/studio-forms --accel tcg`.
