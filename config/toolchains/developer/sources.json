@@ -1,4 +1,5 @@
 {
+  "typescript": ["https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz", "33cd0ee1beaa8c9e9d15a9da836c62ddea4c34a42d7c2d349dbc80d94165d22a", "package"],
   "quickjs": ["https://bellard.org/quickjs/quickjs-2026-06-04.tar.xz", "b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a", "quickjs-2026-06-04"],
   "micropython": ["https://codeload.github.com/micropython/micropython/tar.gz/refs/tags/v1.26.1", "10600e844f02a8b448cf176df71031d2eb3d731097a809a963ce9c35cef3d613", "micropython-1.26.1"],
   "samurai": ["https://github.com/michaelforney/samurai/releases/download/1.2/samurai-1.2.tar.gz", "3b8cf51548dfc49b7efe035e191ff5e1963ebc4fe8f6064a5eefc5343eaf78a5", "samurai-1.2"],

@@ -1,0 +1,4 @@
+{"id":1,"revision":0,"op":"check"}
+{"id":2,"revision":0,"op":"edit","path":"notes.ts","text":"export const value: string = 'updated';"}
+{"id":3,"revision":0,"op":"check"}
+{"id":4,"revision":1,"op":"check"}

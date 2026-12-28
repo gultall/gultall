@@ -6,7 +6,7 @@
 
 - Compile with [native C and C++ tools](native-toolchain.md) or use the [hosted C build](hosted-c.md) and [hosted Rust target](rust.md).
 - Check the [POSIX compatibility layer](posix.md) and [native syscall reference](../architecture/syscalls.md) before porting a program.
-- Run scripts with [Lua](lua.md), [MicroPython](micropython.md), [QuickJS](quickjs.md) or the [command shell](../using/scripts.md).
+- Run scripts with [Lua](lua.md), [MicroPython](micropython.md), [QuickJS](quickjs.md), [TypeScript](typescript.md) or the [command shell](../using/scripts.md).
 
 ## Desktop integration
 
