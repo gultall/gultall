@@ -16,6 +16,7 @@ export interface Workspace {
     inspect(control?:Control):void;
     edit(path:string, position?:number):void;
     status(message:string):void;
+    showError(message:string):void;
 }
 
 export interface Designer {
