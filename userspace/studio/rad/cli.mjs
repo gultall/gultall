@@ -1,5 +1,4 @@
 import {execute} from "./pipeline.mjs";
-import * as std from "std";
 
 const usage = `rad new [--console] PROJECT
 rad check [PROJECT]
@@ -34,9 +33,9 @@ try {
         if (options.operation === "build") print(result);
     }
 } catch (error) {
-    for (const d of error.diagnostics ?? [error]) {
+    // Report expected input errors without the compiler host's JS stack.
+    throw (error.diagnostics ?? [error]).map(d => {
         const where = d.path ? d.path + ":" + (d.line+1) + ":" + (d.column+1) : "rad";
-        std.err.puts(where + ": " + (d.code ? "TS" + d.code + " " : "") + d.message + "\n");
-    }
-    throw Error("rad failed");
+        return where + ": " + (d.code ? "TS" + d.code + " " : "") + d.message;
+    }).join("\n");
 }

@@ -114,13 +114,17 @@ def exercise(guest, disk, out, cases):
     time.sleep(.5)  # Terminal creates its window before the shell starts.
     verify_version(guest, disk, out, HOME, expected_version.LABEL, expected_version.RELEASE)
 
-    def check(name, invocation, marker, *, admin=False):
+    def check(name, invocation, marker, *, admin=False, timeout=180):
         command(guest, f"cd ~ && {invocation} > {name}.log 2> {name}.err "
                        f"|| write {name}.failed yes && write {name}.done yes")
         if admin:
             guest.wait("init: trusted runas prompt ready", timeout=30)
             command(guest, "password")
-        snapshot = wait_file(guest, disk, out, f"{HOME}/{name}.done", b"yes", timeout=180)
+        if name == "rad":
+            wait_file(guest, disk, out, f"{HOME}/shown", b"yes", timeout=180)
+            x, y = active_application(screen, (400, 240), "rad-blank")
+            screen.click(x + 44, y + 48)
+        snapshot = wait_file(guest, disk, out, f"{HOME}/{name}.done", b"yes", timeout=timeout)
         log = read(snapshot, f"{HOME}/{name}.log")
         errors = read(snapshot, f"{HOME}/{name}.err")
         (out / f"{name}.log").write_bytes(log)
@@ -130,7 +134,28 @@ def exercise(guest, disk, out, cases):
         print(log.decode(), flush=True)
 
     for case in cases:
-        if case == "package-ui":
+        if case == "rad":
+            from tests.applications.check_file_manager import Manager
+            from tests.applications.check_folder_actions import preference
+            from tests.kernel.check_graphics import button, mouse
+            check(case, "shell run-rad.sh", b"Rad PASS", timeout=420)
+            manager = Manager(screen)
+            manager.go(HOME + "/BrowsePolicy", 1, "rad-parent")
+            manager.double(0)
+            manager.wait_rows("rad-never-browses", 2)
+            screen.chord("alt", "f4")
+            preference(guest, "always")
+            manager = Manager(screen)
+            manager.go(HOME + "/BrowsePolicy", 1, "rad-context")
+            x, y = manager.row_point(0)
+            screen.move(manager.x + x, manager.y + y)
+            mouse(guest, button(True, "right"), display=1)
+            mouse(guest, button(False, "right"), display=1)
+            screen.key("ret")
+            manager.wait_rows("rad-open-contents", 2)
+            screen.chord("alt", "f4")
+            preference(guest, "never")
+        elif case == "package-ui":
             check(case, "./window-package", b"Package window PASS")
         elif case == "packages":
             from tests.applications.check_file_manager import Manager
@@ -169,7 +194,7 @@ def main():
                         help="defaults to build/m48a-probe.img for format checks, otherwise the standard image")
     parser.add_argument("--output", type=Path, default=gultall.BUILD / "m48a-qualification")
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
-    parser.add_argument("--only", choices=[*CASES, "studio", "packages", "package-ui"], action="append")
+    parser.add_argument("--only", choices=[*CASES, "rad", "studio", "packages", "package-ui"], action="append")
     args = parser.parse_args()
     cases = args.only or CASES
     out = args.output.resolve()

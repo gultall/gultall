@@ -139,7 +139,9 @@ function manifest(root: Field, modules: Set<string>): Manifest {
     return root.raw as Manifest;
 }
 
-function validateDesign(root: Field, modules: Set<string>, symbols: Partial<Symbols> & Pick<Symbols,"events">, ids: Set<string>,
+type DesignSymbols = Pick<Symbols, "events"> & Partial<Pick<Symbols, "handlers">>;
+
+function validateDesign(root: Field, modules: Set<string>, symbols: DesignSymbols, ids: Set<string>,
                         designNames: Set<string>, owners: Set<string>): Design {
     root.version("format");
     root.object(["format", "id", "name", "module", "size", "children", "components", "bindings"]);

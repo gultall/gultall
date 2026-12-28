@@ -28,7 +28,7 @@ with original source content. A failed check prints diagnostics and exits
 before writing. Use a separate private scratch tree per bootstrap because
 the script writes directly, refuses readable existing outputs and can leave
 partial files on I/O failure. Packaging and atomic executable replacement
-belong to [rad](https://github.com/gultall/gultall/issues/136).
+belong to [rad](studio-projects.md#create-and-run).
 
 ## Editor and build consumers
 

@@ -6,6 +6,80 @@ The shared [TypeScript reader](../../userspace/studio/project.ts) and
 They are source libraries for the IDE and rad. Build all three files together
 in a clean directory using the [TypeScript bootstrap](typescript.md).
 
+## Create and run
+
+On a system image with the developer tools installed, try
+
+```sh
+rad new Notes
+rad check Notes
+rad run Notes
+rad build Notes --release --output ./Portable
+./Portable
+rad clean Notes
+rad new --console Echo
+rad run Echo -- 'two words'
+```
+
+Each starter has a new UUID and an editable main.ts. Choose a new directory.
+Use a project path or run from its directory. Checks read saved files, include
+all TypeScript inputs and check the design bindings without executing the
+application. Keep source and JSON in UTF-8. Put opaque assets under assets/.
+For example, `Package.resource("assets/photo")` returns a Uint8Array. Resource
+names are checked against the snapshot. Use static imports with explicit .js
+extensions. Import each form from the entry or another reachable module.
+Only statically reachable modules enter the executable.
+
+The graphical starter's forms/Document.ts exports a default class derived
+from DocumentForm. The compiler supplies its sibling Document.generated.ts
+in memory. Each instance gets fresh controls with typed fields and event
+handlers from the design. Use the [Standard palette](../../userspace/studio/ui/palette.ts)
+for events and properties. Generated members and the rad.generated.d.ts
+runtime declarations are reserved. Local UserControl hosting, nonvisual
+components, actions and Notepad are separate work.
+
+A build produces [one executable](studio-packages.md) in build/NAME, using
+the manifest name. A release omits source snapshots. Use `--output` for a
+path relative to the caller or an absolute path. Keep custom outputs outside
+the project. The destination directory must already exist for custom paths.
+Publication uses conditional rename on native ext4. The initial file grants
+access only to its owner. Replacement preserves its ACL. The producer
+marker and project UUID distinguish previous outputs from unrelated files.
+Clean removes only a matching default output. Neither operation replaces
+a marked executable under quarantine.
+
+Run performs a fresh build, forwards arguments after `--`, inherits the
+caller's working directory and streams and returns the child's exit status.
+A failed build leaves the old executable alone and does not run it.
+Run only trusted applications. New projects include [folder actions](../using/folder-actions.md)
+for Run Project, Build Project and the default Open in App Studio.
+The latter uses `rad open` to invoke /bin/app-studio. Until the IDE is
+installed, choose Open Contents to browse the project.
+
+## Build clients
+
+The [shared pipeline](../../userspace/studio/rad/pipeline.mjs) is installed
+under /usr/share/rad. Use `await execute(host, options)` with operation new,
+check, build, clean or run, root and optional console, release, output and
+args. The [command host](../../userspace/commands/hosted/rad.c) supplies
+snapshot traversal, exclusive creation, UTF-8 encoding, publication and
+launch. An IDE can drive this client as a subprocess. For direct analysis use
+`await compile(host, files, assets, release)` with the text map below, a
+Map of ArrayBuffers keyed by asset path and an encode function returning
+a UTF-8 ArrayBuffer. The result contains the manifest and package chunks.
+Validation and compiler errors can carry a diagnostics array. The CLI prints
+one-based line and column numbers to stderr.
+
+The command skips build/ and hidden entries outside assets/. Avoid links
+and concurrent edits during a build. Individual inputs are read once and
+directory identities checked during descent. There is no transaction across
+the source tree. Native traversal limits nesting to 128 directories for
+stack space and each input to the 64 MiB package payload limit.
+
+Run `just test interpreters --only rad --accel tcg --output build/rad-run`
+to exercise both starters, streams, a broken and repaired binding, stale
+output prevention, custom release output, clean and File Manager policy.
+
 ## Opening a snapshot
 
 Call `openProject(files, symbols)` with a Map of UTF-8 text buffers keyed by
