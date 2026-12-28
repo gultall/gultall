@@ -93,6 +93,12 @@ class Studio implements Workspace {
         if (current===this) status(text);
     }
 
+    showError(message:string):void {
+        this.status(message);
+        if (!prompting && current===this)
+            ask(message.slice(0,240).match(/.{1,44}/gu)?.join("\n")||"Run failed","ok");
+    }
+
     private entries():string[] { return [...this.session.forms,...this.session.modules]; }
 
     private select(path:string):void {
