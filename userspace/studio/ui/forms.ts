@@ -1,3 +1,4 @@
+import {windowSettings, type Geometry} from "./services.js";
 import type {Canvas, CanvasEvent} from "./graphics.js";
 
 interface Host {
@@ -13,6 +14,8 @@ type Listener = (id:number, event:WindowEvent)=>void;
 declare const NativeWindow:{
     open(title:string,width:number,height:number,owner:number,controls:Canvas[],callback:Listener):number;
     message(title:string,icon:number,buttons:number,owner:number,lines:string[],callback:Listener,choice:number):number;
+    placement(handle:number):Geometry;
+    placement(handle:number,...bounds:Geometry):void;
     close(handle:number):void;
     invalidate(handle:number):void;
     focus(handle:number,id:number):void;
@@ -79,6 +82,8 @@ export interface MessageOptions {
 }
 
 export class Form {
+    geometryKey?:string;
+    private placement?:ReturnType<typeof windowSettings>;
     private handle = 0;
     private receiver = 0;
     private parent?:Form;
@@ -165,11 +170,17 @@ export class Form {
                 });
                 this.bound.set(id,control);
             }
+            if (!parent && this.geometryKey !== undefined)
+                this.placement = windowSettings(this.geometryKey);
             this.handle = this.create(parent?.handle ?? 0);
+            if (this.placement?.bounds)
+                NativeWindow.placement(this.handle,...this.placement.bounds);
             this.parent = parent;
             if (parent) parent.child = this;
             live.add(this);
         } catch (error) {
+            if (this.handle) NativeWindow.close(this.handle);
+            this.handle = 0;
             this.detach();
             throw error;
         }
@@ -209,6 +220,8 @@ export class Form {
             }
             if (shutdown && group.length !== live.size) return false;
             if (group.some(f=>f.child && !group.includes(f.child))) return false;
+            for (const form of group)
+                form.placement?.save(NativeWindow.placement(form.handle));
             const root = group[0];
             for (const form of group.reverse()) {
                 form.result = form === root ? result : "cancel";

@@ -18,14 +18,14 @@ from tests.desktop.check_launcher_helper import launcher
 from tests.kernel.check_keyboard_line import Guest
 
 
-def stage(disk, out):
+def stage(disk, out, name="forms.mjs"):
     with disk.open("rb") as stream:
         data = disk_layout.read_layout(stream).parts[2]
     volume = disk_layout.extract_partition(disk, data, out / "data.ext4")
     acl = out / "fixture.acl"
     acl.write_bytes(acl_value(False, 0o644, owner=account_ids(volume)["user"].bytes))
-    fixture = Path(__file__).parent / "fixtures/forms.mjs"
-    path = "/home/user/forms.mjs"
+    fixture = Path(__file__).parent / "fixtures" / name
+    path = "/home/user/" + name
     script = f'write "{fixture}" {path}\nea_set -f "{acl}" {path} trusted.gultall.acl\n'
     subprocess.run(["debugfs", "-w", "-f", "-", volume], input=script, text=True,
                    check=True, capture_output=True)

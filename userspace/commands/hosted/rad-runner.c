@@ -85,6 +85,7 @@ static JSValue compile(JSContext *ctx, const char *name, Loader *loader, bool ma
     if (!strcmp(name, "gultall/ui")) system = "/usr/share/gultall/ui.js";
     if (!strcmp(name, "gultall/forms")) system = "/usr/share/gultall/forms.js";
     if (!strcmp(name, "gultall/graphics")) system = "/usr/share/gultall/graphics.js";
+    if (!strcmp(name, "gultall/services")) system = "/usr/share/gultall/services.js";
     size_t size;
     if (system) {
         uint8_t *source = js_load_file(ctx, &size, system);
@@ -171,7 +172,8 @@ static int run(JSContext *ctx, JSValue package) {
                 JS_FreeValue(ctx, module);
                 JS_ThrowSyntaxError(ctx, "unreferenced package module");
             } else {
-                QJSAppHooks hooks = {.poll = qjs_window_poll};
+                QJSAppHooks hooks = {.poll = qjs_window_poll,
+                                     .preferences = qjs_window_preferences};
                 if (qjs_window_init(ctx) < 0)
                     JS_FreeValue(ctx, module);
                 else {

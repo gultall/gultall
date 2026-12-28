@@ -2019,6 +2019,36 @@ impl Windows {
     }
 
     /// Current size authorization. Callers hold the scene lock through publication.
+    pub fn placement(&self, index: usize) -> Option<(u64, u64)> {
+        let window = self.windows[index].as_ref()?;
+        let rect = window.normal_bounds.unwrap_or(window.chrome.bounds);
+        let client = rect.content();
+        Some((
+            Configure::extent(rect.x.max(0) as u32, rect.y.max(0) as u32),
+            Configure::extent(client.w as u32, client.h as u32),
+        ))
+    }
+
+    pub fn restore_placement(&mut self, index: usize, origin: u64, extent: u64) -> Result<(), i64> {
+        let window = self.windows[index].as_ref().ok_or(-22)?;
+        if window.published || window.owner.is_some() || window.configure_serial.is_none() {
+            return Err(-22);
+        }
+        let size = Configure::new(1, extent).ok_or(-22)?;
+        let frame = Rect::new(
+            origin as i32,
+            (origin >> 32) as i32,
+            i32::try_from(size.width)
+                .unwrap_or(i32::MAX)
+                .saturating_add(2 * BORDER),
+            i32::try_from(size.height)
+                .unwrap_or(i32::MAX)
+                .saturating_add(2 * BORDER + TITLE_BAR),
+        );
+        self.geometry(index, self.fit_owned(frame));
+        Ok(())
+    }
+
     pub fn configure(&self, index: usize) -> Option<Configure> {
         self.windows[index].as_ref()?.configure()
     }
@@ -3139,6 +3169,32 @@ mod tests {
         );
         windows.prefer_height(1, 120).unwrap();
         assert_eq!(windows.configure(1).unwrap().serial, 3);
+    }
+
+    #[test]
+    fn saved_geometry_fits_current_desktop_and_cannot_move_published_windows() {
+        let mut w = with_slots(2);
+        w.display(800, 600, Point { x: 400, y: 300 });
+        w.create_configured(
+            1,
+            Title::new(b"App").unwrap(),
+            Configure::extent(240, 160),
+            CONNECTION_SERIAL,
+            None,
+        )
+        .unwrap();
+        let origin = Configure::extent(48, 56);
+        let size = Configure::extent(320, 200);
+        w.restore_placement(1, origin, size).unwrap();
+        assert_eq!(w.placement(1), Some((origin, size)));
+        assert_eq!(w.restore_placement(1, 0, 0), Err(-22));
+        w.restore_placement(1, Configure::extent(10000, 10000), u64::MAX)
+            .unwrap();
+        assert_eq!(w.placement(1).unwrap().0, 0);
+        let rect = w.windows[1].as_ref().unwrap().chrome.bounds;
+        assert_eq!((rect.w, rect.h), (w.width, w.work_height));
+        w.windows[1].as_mut().unwrap().published = true;
+        assert_eq!(w.restore_placement(1, origin, size), Err(-22));
     }
 
     #[test]

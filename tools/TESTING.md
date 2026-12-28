@@ -113,3 +113,10 @@ to compile the TypeScript Canvas example in the guest, compare clipped pixels
 through a cover, reveal and resize, drag outside the control, then activate
 the public Button by keyboard. The program checks stale paint and detached
 control errors before the shell records success.
+
+Run `PYTHONPATH=.:tools python3 tests/applications/check_studio_services.py build/gultall-system.img build/studio-services --accel tcg`
+for UTF-8 text, I/O failures, layered settings, development reset, separate
+home directories, independent UUIDs, a moved script and fitted window
+restoration. This uses two HOME paths in one account and a fixture manifest
+identity in the restarted script. The window-policy suite also checks
+pre-publication placement and extreme saved dimensions.

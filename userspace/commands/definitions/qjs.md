@@ -73,3 +73,10 @@ or `await showModalAsync(owner)` for a dialog. The last independent window
 ends the application. Set `event.cancel` in a synchronous `onClosing` handler
 to veto closing or explicit exit. Use `Application.updateDisplay()` for
 paint alone and `Application.processEvents()` for a reentrant event turn.
+
+With `--app`, import `File` and `Preferences` from `gultall/services`.
+Use `readText` and `writeText` for UTF-8 files up to 4 MiB. Use
+`Preferences.useDevelopment(projectId)` with a stable project UUID before
+`load(defaults)` and `save(value)`. Each operation has an `Async` variant.
+Pass a second argument of `true` to share normal preferences. Reset with
+`Preferences.resetDevelopment()` affects only the development copy.
