@@ -1,0 +1,118 @@
+import * as ui from "gultall/ui";
+
+function check(condition, message) {
+    if (!condition) throw Error(message);
+}
+
+for (const [name,meta] of Object.entries(ui.palette)) {
+    const c = new ui[name](1,0,0,20,20);
+    for (const [key,value] of Object.entries(meta.properties))
+        check(JSON.stringify(c[key]) === JSON.stringify(value), name+"."+key);
+}
+const measure = (s,n) => n*s.length;
+const grid = new ui.GridPanel(1,0,0,124,64);
+grid.padding = 2;
+grid.align = "client";
+const flow = new ui.FlowPanel(2,0,0,60,60);
+const note = new ui.Label(3,0,0,1,1,"abc");
+note.anchors = ["right","bottom"];
+note.autoSize = true;
+const first = new ui.Button(4,0,0,25,20,"a");
+first.margin = 2;
+const second = new ui.Button(5,0,0,30,20,"b");
+const cell = new ui.Panel(9,0,0,60,60);
+cell.children = [note];
+grid.children = [flow,cell];
+flow.children = [first,second];
+const arrange = (w,h) => ui.layout([grid],124,64,w,h,measure);
+const original = JSON.stringify(arrange(124,64).map(p=>p.bounds));
+check(second.bounds.y === 2 && second.bounds.x === 31, "flow");
+check(note.bounds.width === 45, "auto size");
+note.fontSize = 20;
+arrange(120,64);
+check(note.bounds.width === 60 && second.bounds.y === 26, "font and wrap");
+note.fontSize = 15;
+for (let i=0; i<20; i++) {
+    const tiny = arrange(i,2);
+    check(tiny.every(p=>p.clip.width>=0 && p.clip.height>=0), "tiny");
+    arrange(400,300);
+    check(JSON.stringify(arrange(124,64).map(p=>p.bounds)) === original, "drift");
+}
+const top = new ui.Panel(6,0,0,60,40);
+top.align = "top";
+top.maxHeight = 24;
+const body = new ui.Panel(7,0,0,80,36);
+body.align = "client";
+const anchored = new ui.Button(8,4,4,30,20);
+anchored.anchors = ["left","right","top","bottom"];
+anchored.minWidth = 18;
+body.children = [anchored];
+ui.layout([body,top],80,60,120,80,measure);
+check(body.bounds.y===24 && anchored.bounds.width===70 && anchored.bounds.height===40,"dock");
+ui.layout([body,top],80,60,1,1,measure);
+check(anchored.bounds.width===18 && anchored.bounds.height===0,"minimum");
+let refused = false;
+try { ui.layout([body,body],80,60,1,1,measure); } catch { refused = true; }
+check(refused,"duplicate IDs");
+
+const panel = new ui.GroupBox(11,8,6,404,260);
+panel.text = "Preferences";
+panel.anchors = ["left","right","top","bottom"];
+const entry = new ui.TextBox(12,8,4,130,26);
+entry.tabIndex = 1;
+const memo = new ui.Memo(13,8,36,180,50);
+const a = new ui.RadioButton(14,8,92,80,24,"Tea");
+const b = new ui.RadioButton(15,92,92,80,24,"Coffee");
+const other = new ui.RadioButton(16,8,120,90,24,"Large");
+other.group = "size";
+other.checked = true;
+other.tabStop = false;
+a.tabIndex = 2;
+b.tabIndex = 3;
+const list = new ui.ListBox(17,204,4,160,70);
+list.tabIndex = 4;
+list.items = Array.from({length:20},(_,i)=>"Item "+i);
+const combo = new ui.ComboBox(18,204,84,130,26);
+combo.items = ["Orange","Apple"];
+combo.tabIndex = 5;
+const tabs = new ui.TabControl(19,204,120,170,80);
+tabs.tabIndex = 6;
+tabs.items = ["One","Two"];
+const flag = new ui.CheckBox(20,6,4,112,24,"Enabled");
+flag.page = 1;
+tabs.children = [flag];
+const split = new ui.Splitter(21,8,160,170,42);
+split.tabIndex = 7;
+split.children = [new ui.Button(22,0,0,80,42,"Left"),new ui.Button(23,0,0,80,42,"Right")];
+const done = new ui.Button(24,288,206,90,26,"Done");
+done.tabIndex = 8;
+done.anchors = ["right","bottom"];
+const label = new ui.Label(25,8,208,30,20,"Font");
+label.autoSize = true;
+panel.children = [entry,a,b,memo,other,list,combo,tabs,split,done,label];
+const form = new ui.Form("Palette",420,296,[panel]);
+let changes = 0;
+memo.onChange = function(e) {
+    check(e.source===memo && this===form, "event");
+    changes++;
+};
+done.onClick = () => {
+    check(memo.text==="a\nc\nd" && changes===6 && memo.topLine===1, "memo "+memo.text+" "+changes);
+    check(entry.text==="x", "entry "+entry.text);
+    check(!a.checked && b.checked && other.checked, "radio");
+    check(list.selectedIndex===19 && list.topIndex===16,"list "+list.selectedIndex+"/"+list.topIndex);
+    check(combo.selectedIndex===1,"combo");
+    check(tabs.selectedIndex===1 && flag.checked,"tabs");
+    check(split.position===84,"splitter");
+    check(panel.bounds.width===404 && done.bounds.x===296,"restore");
+    print("palette passed");
+    form.close();
+};
+form.show();
+ui.Application.updateDisplay();
+check(form.activeControl===memo,"initial tab order");
+const small=label.bounds.width;
+label.fontSize=28;
+label.invalidate();
+ui.Application.updateDisplay();
+check(label.bounds.width>small,"native measurement");

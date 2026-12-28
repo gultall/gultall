@@ -106,6 +106,10 @@ This stages only the application module in a disposable user's home.
 It checks modal focus, nested Escape, native results, async dispatch,
 unrelated keyboard input, refresh isolation, close veto and shutdown.
 
+Pass `--palette` with a fresh output directory to exercise the Standard and
+Containers families, native font sizing, repeated layouts at tiny and large
+sizes, window resize, selection, keyboard traversal, scrolling and grouping.
+
 ### App Studio Canvas
 
 Run `just test native-ui build/gultall-system.img build/canvas --accel tcg --canvas`

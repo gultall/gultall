@@ -170,6 +170,58 @@ dispatches up to 64 queued events per turn before yielding to timers. It
 checks the window generation on each dequeue, including after nested calls.
 A synchronous paint borrows the frame only until the callback returns.
 
+## Standard controls and containers
+
+Import controls and the standalone `palette` metadata from `gultall/ui`.
+Each control takes a positive numeric ID unique within the form and its
+parent-relative x, y, width and height. Assign properties before showing it.
+The existing Canvas flags and Button caption argument continue to work.
+
+```js
+import {Form, Panel, Memo, Button} from "gultall/ui";
+const pane = new Panel(1, 0, 0, 320, 176);
+pane.align = "client";
+pane.padding = 8;
+const notes = new Memo(2, 0, 0, 304, 124);
+notes.align = "client";
+const clear = new Button(3, 0, 0, 80, 32, "Clear");
+clear.align = "bottom";
+clear.tabIndex = 1;
+clear.onClick = () => { notes.text = ""; notes.focus(); };
+pane.children = [notes, clear];
+new Form("Notes", 320, 200, [pane]).show();
+```
+
+Form height includes the 24-pixel native menu. Layout uses the remaining
+client area. `layout` returns placements with absolute bounds and ancestor
+clips. Each paint recomputes them from the constructor geometry. Set
+`anchors` to an array of edges. Opposing edges stretch, a single right or
+bottom edge follows the parent, and left and top are the defaults. Set
+`align` to top, bottom, left or right to dock in child order, or client to
+take the remainder. The default is none. Padding and margin are uniform
+pixel amounts. Set minWidth, minHeight, maxWidth and maxHeight to constrain
+sizes, with zero for unlimited maxima. Set autoSize for preferred sizes
+and fontSize for the UI font in pixels from 8 to 64. Call `invalidate()`
+after changing layout or display properties while open.
+
+FlowPanel wraps children to another row. GridPanel uses equal cells in
+row order and defaults to two columns. GroupBox adds a caption. TabControl
+takes string `items` with a zero-based `selectedIndex`. Assign each child's
+`page` to its tab number. Splitter takes two panes and a pixel `position`.
+Set `horizontal` for stacked panes. Drag the divider or focus it and use arrows.
+
+Tab and Shift+Tab visit eligible controls in increasing `tabIndex` order
+within each container. Set `tabStop` false to skip one. `activeControl`
+identifies the focused control. Set `accessibleName` for non-captioned fields.
+RadioButton groups are local to siblings with equal `group`. Use arrows to
+select within a group, Space for CheckBox, and Enter or Space for Button.
+ListBox and ComboBox take string `items` and expose `selectedIndex`.
+Use arrows, Home, End and Page Up or Down. Space opens the combo list.
+TextBox and Memo support pointer selection, Shift navigation, Ctrl+A and
+replacement. `select(start,end)` and `selectedText` use Unicode scalar
+offsets. Memo accepts Enter for a newline. The wheel scrolls longer memos
+and lists. Changes from editing or choosing values invoke `onChange`.
+
 ## Files and personal settings
 
 In an application module, import `File` and `Preferences` from
