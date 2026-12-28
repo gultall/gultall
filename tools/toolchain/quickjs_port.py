@@ -13,11 +13,13 @@ APP = SHELL.parents[2] / "libraries/qjs_app.c"
 WINDOW = APP.with_name("qjs_window.c")
 CANVAS = APP.with_name("qjs_canvas.c")
 RAD = SHELL.with_name("rad.c")
+STUDIO = SHELL.with_name("app-studio.c")
 RUNNER = SHELL.with_name("rad-runner.c")
 VALIDATOR = SHELL.parents[2] / "studio/package.js"
 INPUTS = (Path(__file__), SHELL, DEBUG, DEBUG.with_suffix(".h"), APP, APP.with_suffix(".h"), APP.with_name("ui.h"),
           WINDOW, WINDOW.with_suffix(".h"), CANVAS, CANVAS.with_suffix(".h"),
-          RAD, *(RAD.with_name(h + ".h") for h in ("launch", "input", "diagnostic", "native_file")),
+          RAD, STUDIO, RAD.with_name("rad_project.h"), STUDIO.with_name("studio_run.h"),
+          *(RAD.with_name(h + ".h") for h in ("launch", "input", "diagnostic", "native_file")),
           RUNNER, VALIDATOR, APP.parent / "gultall_format.h", APP.parent / "gultall.h")
 
 
@@ -56,6 +58,10 @@ def build(source, work, cc, root, console, lines, install_binary):
     command([*flags, "-Wl,-z,stack-size=2097152", source / "quickjs-libc.c",
              RAD, library, "-o", target])
     install_binary(target, root, "rad")
+    target = work / "app-studio"
+    command([*flags, "-Wl,-z,stack-size=2097152", source / "quickjs-libc.c",
+             "-I", APP.parent, STUDIO, *native, "-o", target])
+    install_binary(target, root, "app-studio")
     build_runner(source, work, flags, root, install_binary, native)
 
 

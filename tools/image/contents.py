@@ -236,6 +236,7 @@ def add_developer_tools(stage, files, inventory, report):
     """Include the same SDK, tools and manuals on live media and in the installer."""
     definitions = ROOT / "userspace/commands/definitions"
     programs = ("clang", "ld.lld", "llvm-ar", "crash-report", "samu", "lua", "luac", "qjs", "rad", "rad-runner",
+                "app-studio",
                 "micropython", "re2c", "byacc", "yacc", "lemon", "flex", "m4")
     for name in programs:
         if name != "crash-report" and not (stage / "bin" / name).is_file():
