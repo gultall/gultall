@@ -151,6 +151,7 @@ export class Form {
     private measured=new Map<Canvas,[number,number]>();
     private clientWidth=0;
     private clientHeight=0;
+    private eligible=new Set<Canvas>();
     private focused?:Canvas;
     private capture?:Canvas;
 
@@ -177,7 +178,7 @@ export class Form {
                 if (g) this.measured.set(c,c.preferredSize((s,n)=>g.measureText(s,n)));
                 return this.measured.get(c)??[c.width,c.height];
             });
-        const eligible=new Set(placements.filter(p=>p.enabled && p.clip.width && p.clip.height)
+        const eligible=this.eligible=new Set(placements.filter(p=>p.enabled && p.clip.width && p.clip.height)
                                          .map(p=>p.control));
         const stops:Canvas[]=[];
         const order=(controls:Canvas[])=>{
@@ -288,6 +289,7 @@ export class Form {
                 if (this.bound.has(id)) throw new Error("duplicate control ID");
                 control.attach({
                     form:this,
+                    eligible:()=>this.eligible.has(control),
                     focus:()=>{
                         NativeWindow.focus(this.handle,1);
                         this.select(control);
