@@ -48,3 +48,21 @@ export function originalPosition(map, line, column) {
     }
     return match;
 }
+
+// One module per source. Keep the first mapped location on each generated
+// line, carrying it across unmapped lines and the final source map comment.
+export function originalLines(map, count) {
+    if (map.version !== 3 || map.sources.length !== 1) throw Error("expected one source");
+    let line = 1, previous = 1;
+    const rows = map.mappings.split(";");
+    return Array.from({length: count}, (_, index) => {
+        let first;
+        if (rows[index]) for (const segment of rows[index].split(",")) {
+            const [, , delta] = decode(segment);
+            if (delta === undefined) continue;
+            line += delta;
+            first ??= line;
+        }
+        return previous = first ?? previous;
+    });
+}
