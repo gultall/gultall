@@ -66,6 +66,7 @@ export interface KeyEvent extends Geometry {
 }
 export interface PointerEvent extends Geometry {
     type:"pointerDown" | "pointerUp" | "pointerMove" | "pointerCancel" | "wheel";
+    inside?:boolean;
     x:number;
     y:number;
     code:number;
@@ -149,9 +150,18 @@ export class Canvas {
         const form = this.peer.form;
         if (event.type === "paint") {
             const {width,height,focused,draw} = event;
+            let active=true;
+            const scoped:Draw=(...args)=>{
+                if (!active) throw new ReferenceError("paint callback has returned");
+                return draw(...args);
+            };
             const paint:PaintEvent = {type:"paint",width,height,focused,
-                graphics:new Graphics(draw,0,0,width,height)};
-            form.dispatch(this,paint,this.onPaint);
+                graphics:new Graphics(scoped,0,0,width,height)};
+            try {
+                form.dispatch(this,paint,this.onPaint);
+            } finally {
+                active=false;
+            }
         } else {
             const handlers = {
                 wheel:this.onWheel, keyDown:this.onKeyDown, keyUp:this.onKeyUp,
