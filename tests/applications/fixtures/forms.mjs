@@ -108,7 +108,13 @@ let stale = false;
 Application.timer(owned.peer, 0, () => stale = true);
 bad.surface.onPaint = () => { throw paintError; };
 bad.surface.invalidate();
-try { Application.processEvents(); } catch (e) { caught = e; }
+let retiredCalls = 0;
+bad.onClosing = owned.onClosing = () => { ++retiredCalls; };
+b.onClosing = () => {
+    try { Application.processEvents(); } catch (e) { caught = e; }
+};
+check(!b.close() && b.visible && !retiredCalls, "closing callback on retired dialog");
+b.onClosing = undefined;
 check(caught === paintError && !bad.visible && !owned.visible && !bad.close(), "paint unwind");
 check(await ownedResult === "cancel" && await badResult === "cancel", "failed modal results");
 Application.processEvents();
