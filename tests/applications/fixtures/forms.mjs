@@ -4,8 +4,8 @@ function check(ok, step) { if (!ok) throw Error(step); }
 class Document extends Form {
     paints = 0;
     hits = 0;
-    constructor(title) {
-        const surface = new Canvas(1, 4, 4, 180, 60);
+    constructor(title, id = 1) {
+        const surface = new Canvas(id, 4, 4, 180, 60);
         super(title, 208, 112, [surface]);
         this.surface = surface;
         surface.onPaint = this.paint;
@@ -87,6 +87,37 @@ globalThis.Application.timer(a.peer, 0, () => find.close());
 check(await outer === "cancel" && await inner === "cancel" && !find.visible, "owner teardown");
 a.close();
 check(!a.close() && b.visible, "one remaining document");
+// A failed modal turn must return the owner to service, even if the
+// dialog would veto an ordinary close.
+const interrupted = new Form("Interrupted", 208, 112);
+interrupted.onClosing = e => { e.cancel = true; };
+const timerError = Error("modal timer");
+Application.timer(b.peer, 0, () => { throw timerError; });
+let caught;
+try { interrupted.showModal(b); } catch (e) { caught = e; }
+check(caught === timerError && !interrupted.visible && b.visible, "modal unwind");
+
+// Retire a failing middle window. Its owner survives and its child
+// must be dismissed without another close attempt on the retired handle.
+const bad = new Document("Bad");
+const owned = new Document("Owned", 2);
+const badResult = bad.showModalAsync(b);
+const ownedResult = owned.showModalAsync(bad);
+const paintError = Error("paint");
+let stale = false;
+Application.timer(owned.peer, 0, () => stale = true);
+bad.surface.onPaint = () => { throw paintError; };
+bad.surface.invalidate();
+try { Application.processEvents(); } catch (e) { caught = e; }
+check(caught === paintError && !bad.visible && !owned.visible && !bad.close(), "paint unwind");
+check(await ownedResult === "cancel" && await badResult === "cancel", "failed modal results");
+Application.processEvents();
+check(!stale && b.visible, "stale timer");
+bad.surface.onPaint = undefined;
+const replacement = new Form("Replacement", 208, 112, [bad.surface, owned.surface]);
+const replaced = replacement.showModalAsync(b);
+check(replacement.close("ok") && await replaced === "ok", "owner and controls available");
+
 globalThis.Application.timer(b.peer, 60000, () => { throw Error("stale callback"); });
 print("forms passed");
 b.close();

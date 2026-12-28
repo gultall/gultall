@@ -10,7 +10,8 @@ interface Host {
     _wait():boolean;
 }
 type WindowEvent = CanvasEvent | {type:"close"; choice:number};
-type Listener = (id:number, event:WindowEvent)=>void;
+// A null event means the native pump has already retired this window.
+type Listener = (id:number, event:WindowEvent|null)=>void;
 declare const NativeWindow:{
     open(title:string,width:number,height:number,owner:number,controls:Canvas[],callback:Listener):number;
     message(title:string,icon:number,buttons:number,owner:number,lines:string[],callback:Listener,choice:number):number;
@@ -128,6 +129,10 @@ export class Form {
 
     private readonly receive:Listener = (id,event)=>{
         if (!this.handle) return;
+        if (event === null) {
+            this.abort(true);
+            return;
+        }
         if (event.type === "close") {
             if (!this.child) this.close(choices[event.choice]);
             return;
@@ -190,8 +195,12 @@ export class Form {
 
     showModal(owner:Form):string {
         this.open(owner);
-        while (this.handle && host._wait()) {}
-        return this.result;
+        try {
+            while (this.handle && host._wait()) {}
+            return this.result;
+        } finally {
+            if (this.handle) this.abort(false);
+        }
     }
 
     async showModalAsync(owner:Form):Promise<string> {
@@ -203,6 +212,26 @@ export class Form {
         host.dispose(this.receiver);
         for (const control of this.bound.values()) control.attach(null);
         this.bound.clear();
+    }
+
+    private finish(result:string, retired=false):void {
+        if (!retired) NativeWindow.close(this.handle);
+        this.handle = 0;
+        live.delete(this);
+        if (this.parent) this.parent.child = undefined;
+        this.parent = undefined;
+        this.detach();
+        this.result = result;
+        this.resolve?.(result);
+        this.resolve = undefined;
+    }
+
+    // A failed pump cannot be vetoed. Unwind owned dialogs first, even
+    // when an onClosing handler is itself running a nested turn.
+    private abort(retired:boolean):void {
+        this.child?.abort(false);
+        this.finish("cancel",retired);
+        if (!live.size) Application.exit();
     }
 
     private static closeGroup(group:Form[], result:string, shutdown:boolean):boolean {
@@ -219,21 +248,12 @@ export class Form {
                 if (event.cancel) return false;
             }
             if (shutdown && group.length !== live.size) return false;
-            if (group.some(f=>f.child && !group.includes(f.child))) return false;
+            if (group.some(f=>!f.handle || (f.child && !group.includes(f.child)))) return false;
             for (const form of group)
                 form.placement?.save(NativeWindow.placement(form.handle));
             const root = group[0];
-            for (const form of group.reverse()) {
-                form.result = form === root ? result : "cancel";
-                NativeWindow.close(form.handle);
-                form.handle = 0;
-                live.delete(form);
-                if (form.parent) form.parent.child = undefined;
-                form.parent = undefined;
-                form.detach();
-                form.resolve?.(form.result);
-                form.resolve = undefined;
-            }
+            for (const form of group.reverse())
+                form.finish(form === root ? result : "cancel");
             if (!shutdown && !live.size) Application.exit();
             return true;
         } finally {

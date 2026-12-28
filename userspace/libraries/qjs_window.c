@@ -121,6 +121,26 @@ static void release(Window *w) {
     free(w);
 }
 
+/* Unlink before any script callback. Discard queued input for this generation
+ * without disturbing the order of events for the surviving windows. */
+static Window *unlink_window(Window **slot) {
+    Window *w = *slot;
+    *slot = w->next;
+    Event **link = &first;
+    while (*link) {
+        Event *e = *link;
+        if (e->handle == w->handle) {
+            *link = e->next;
+            JS_FreeValue(w->ctx, e->value);
+            free(e);
+        } else {
+            link = &e->next;
+        }
+    }
+    tail = link;
+    return w;
+}
+
 static JSValue failure(JSContext *ctx, int64_t error) {
     if (JS_HasException(ctx))
         return JS_EXCEPTION;
@@ -135,6 +155,19 @@ int qjs_window_poll(JSContext *ctx, void *opaque) {
         int64_t result = gultall_ui_v2_pump(&closed);
         if (result < 0 || closed || JS_HasException(ctx)) {
             failure(ctx, result);
+            if (closed) {
+                /* Native storage has already gone away. A null event tells
+                 * the form to retire its tree outside the native pump. */
+                Window **slot = lookup(closed);
+                if (*slot) {
+                    Window *w = unlink_window(slot);
+                    JSValue error = JS_GetException(ctx);
+                    if (dispatch(w, 0, JS_NULL) < 0)
+                        JS_FreeValue(ctx, JS_GetException(ctx));
+                    release(w);
+                    JS_Throw(ctx, error);
+                }
+            }
             return -1;
         }
     }
@@ -282,11 +315,8 @@ static JSValue operation(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     int64_t rc;
     if (op == CLOSE) {
         rc = gultall_ui_v2_close(handle);
-        if (!rc) {
-            Window *w = *slot;
-            *slot = w->next;
-            release(w);
-        }
+        if (!rc)
+            release(unlink_window(slot));
     } else if (op == INVALIDATE)
         rc = gultall_ui_v2_invalidate(handle);
     else if (op == FOCUS)

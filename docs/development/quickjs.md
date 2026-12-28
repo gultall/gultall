@@ -156,6 +156,12 @@ The host checks the entire affected tree before disposing children first.
 queued script input, timers or promise jobs. `Application.processEvents()`
 runs one bounded application turn. Both are unavailable inside paint.
 
+If the desktop pump retires a window after an error, the host disposes
+that form and its owned dialogs before propagating the error. An exception
+escaping the event loop inside `showModal` also dismisses that dialog and
+its children. These forced dismissals skip `onClosing` and resolve pending
+dialog results with `"cancel"`. Surviving owners can open another dialog.
+
 A native host links `-lqjs_window -lqjs_app -lquickjs /lib/libgultall_ui.so.1`.
 See [qjs_window.h](../../userspace/libraries/qjs_window.h) for initialization.
 The single UI thread retains each descriptor and its strings through close.
