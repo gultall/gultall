@@ -242,6 +242,8 @@ export class Form {
             // A closing handler may ask a synchronous modal question. Recheck
             // the tree before committing any part of the close transaction.
             for (const form of group) {
+                // An earlier handler may have pumped and retired this form.
+                if (!form.handle) return false;
                 const event:ClosingEvent = {type:"closing",form,source:form,cancel:false};
                 const answer:unknown = form.onClosing?.(event);
                 if (answer instanceof Promise) throw new TypeError("closing must be synchronous");
