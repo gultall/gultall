@@ -53,6 +53,14 @@ python3 tools/test.py usb-boot-klog --image build/gultall-system.img --output bu
 python3 tools/test.py acpi-ubtc --image build/gultall-system.img --output build/ubtc --accel tcg
 ```
 
+To check a flashable image on a directly attached emulated USB drive,
+use a fresh output directory. The guest boots a copy of the stock disk,
+writes a file through Terminal, shuts down and verifies it on the next boot.
+
+```sh
+just test usb-boot --direct-only --image build/gultall-system.img --output build/usb-direct --accel tcg
+```
+
 The recovery test requires a split image with the power request probe.
 The harness substitutes invalid ext4 content while retaining the intended
 disk and partition identities. It checks command authorization, reboot,

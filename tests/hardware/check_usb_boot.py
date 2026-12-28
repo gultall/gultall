@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise native boot through a hub using disposable QEMU disk images."""
+"""Exercise native boot through root ports and hubs using disposable QEMU disk images."""
 
 import argparse
 from pathlib import Path
@@ -59,6 +59,30 @@ def terminal(guest, data, *, hub):
     command(guest, "terminal")
     terminal_ready(screen, "boot-terminal")
     return path
+
+
+def qualify_direct(image, output, accel):
+    """Boot stock GPT media without overriding the loader or changing its options."""
+    output.mkdir(parents=True)
+    disk = output / "system.img"
+    shutil.copyfile(image, disk)
+    data = layout(disk).parts[2]
+    for name, line, witness in (
+        ("cold", "write ~/boot-usb persisted", "boot-usb"),
+        ("restart", "cat ~/boot-usb > ~/readback", "readback"),
+    ):
+        with boot(output, name, disk, accel, direct=True) as guest:
+            # A bootstrap stack fault can reset the machine before the IDT exists.
+            # Reject a reset even if a subsequent boot were to reach the desktop.
+            terminal(guest, data.identity, hub=False)
+            assert guest.text().count("BOOT 1: kernel entry") == 1
+            assert "USB: device-scoped VT-d block device ready" in guest.text()
+            command(guest, line)
+            wait_file(guest, disk, output, "/home/user/" + witness, b"persisted")
+            command(guest, "shutdown")
+            guest.wait("power: services retired and native storage flushed")
+            require_power_event(guest, ("SHUTDOWN", "guest-shutdown"), "shutdown")
+    print("Stock USB root boot, shutdown and persistence passed")
 
 
 def qualify(image, output, accel, interrupt_tests=False):
@@ -123,9 +147,15 @@ def main():
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
-    parser.add_argument("--interrupt-tests", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--interrupt-tests", action="store_true")
+    modes.add_argument("--direct-only", action="store_true",
+                       help="exercise two cold starts of an unmodified system image copy")
     args = parser.parse_args()
-    qualify(args.image.resolve(), args.output.resolve(), args.accel, args.interrupt_tests)
+    if args.direct_only:
+        qualify_direct(args.image.resolve(), args.output.resolve(), args.accel)
+    else:
+        qualify(args.image.resolve(), args.output.resolve(), args.accel, args.interrupt_tests)
 
 
 if __name__ == "__main__":

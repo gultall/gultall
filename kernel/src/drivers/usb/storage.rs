@@ -157,6 +157,9 @@ impl Storage {
         self.root_geometry.is_some()
     }
 
+    // Construct the online state after enumeration has unwound. Keeping its
+    // controller-sized temporaries live during xHCI transfers can exhaust the BSP stack.
+    #[inline(never)]
     fn new(host: Controller, root: Option<(Geometry, Root)>) -> Self {
         let (root_geometry, root) = root.unzip();
         Self {
