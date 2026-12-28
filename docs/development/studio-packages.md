@@ -69,8 +69,9 @@ a single module whose exact bytes are `print(42);` without a final newline.
   Including any `source` record enables debug snapshot checks. Include every
   referenced UTF-8 source and keep mapped lines within the snapshot.
 * A `form` contains UTF-8 version 1 [design JSON](studio-projects.md).
-  Its relative module names an original module source. The runner checks
-  IDs, action and event source references. Checking class members, types
+  Its relative module names an original module source. IDs must be unique
+  across all designs and distinct from the project UUID. Actions and event
+  sources must resolve within their design. Checking class members, types
   and event signatures against developer source belongs to the compiler.
   `asset` and `icon` contain opaque bytes.
 * To bound parsing and retained data, the index is limited to 1 MiB and
