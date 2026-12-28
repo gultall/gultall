@@ -100,7 +100,8 @@ def scenario(root, cpus, name, version=None, failure=False):
     build_date = re.search(r'BUILD_DATE: &str = "([^"]+)"', label)[1]
     packaged = gultall.BUILD.joinpath('version.jsonc').read_bytes()
     if version is None:
-        assert packaged == gultall.ROOT.joinpath('config/version.jsonc').read_bytes()
+        assert json.loads(packaged) == dict(version=1, label=expected)
+        assert expected.startswith(build_date + '.')
     elif version.exists():
         assert packaged == version.read_bytes()
     else:

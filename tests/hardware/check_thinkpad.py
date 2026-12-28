@@ -85,7 +85,7 @@ def run(cpus, mixed=False, image=None, early_keys=False, *, system_image=None):
             command('write /tmp/m14 "native file"')
             command('cat /tmp/m14', 'native file')
         else:
-            command('cat /etc/version.jsonc', 'Milestone')
+            command('cat /etc/version.jsonc', expected_version.LABEL)
             command('write /etc/m14 denied', 'error -13')
         command('ls /dev', 'keyboard-i8042')
         command('export M14_VALUE="owned environment"')

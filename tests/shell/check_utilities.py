@@ -191,7 +191,7 @@ def pathname_regressions(console):
     console.status(2)
     cmd("find // -name / -type d", "\n//\n")
     console.status(0)
-    cmd("grep -r -l -F Milestone /etc/", "/etc/version.jsonc")
+    cmd(f"grep -r -l -F '{VERSION}' /etc/", "/etc/version.jsonc")
     console.status(0)
 
     cmd("ln -s loop loop")

@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 
+import expected_version
 import gultall
 from tests.kernel.check_keyboard_line import Guest
 from tests.boot.check_startup import label_pixels
@@ -52,9 +53,7 @@ def run(cpus, image, disks=True, normal=False, label=None):
     try:
         guest.wait('BOOT 1: kernel entry', timeout=60)
         if label is None:
-            version = Path(os.environ.get('GULTALL_VERSION_CONFIG', gultall.ROOT / 'config/version.jsonc'))
-            raw = version.read_bytes() if version.exists() else b''
-            label = gultall.version_label(raw) or 'Version unknown'
+            label = expected_version.LABEL
         label_pixels(guest.capture('version', display=0), label, 181)
         guest.wait('init: desktop ready', timeout=60)
         for size in sizes:

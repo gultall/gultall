@@ -63,6 +63,7 @@ pub fn version() -> &'static [u8] {
 
 pub fn build_label() -> impl AsRef<[u8]> {
     match LABEL {
+        Some(label) if DATED_LABEL => Label::new(format_args!("Build {label}")),
         Some(label) => {
             if let Some(milestone) = label.strip_prefix("Milestone ") {
                 Label::new(format_args!("Build M{milestone} ({BUILD_DATE})"))

@@ -91,6 +91,11 @@ class Splash:
         # The digits all have the same advance in this font, so the complete
         # width is known even for label-only checks of compressed long labels.
         value = f"{prefix}{date or '0000.00.00'})"
+        if re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9a-f]{7}(?:\.dirty)?", label):
+            value = f"Build {label}"
+            if date is not None and date != label[:10]:
+                raise AssertionError(f"Build {label} does not match date {date}")
+            prefix = None
         cells = [glyph_mask(label_font(24), c) for c in value]
         width = sum(advance for advance, _ in cells)
         visible = min(width, BUILD_WIDTH)
@@ -102,7 +107,7 @@ class Splash:
         background = version_background(self.panorama)
         ink = 17 if self.panorama else 245
         right = HINT[0]
-        if date is None:
+        if date is None and prefix is not None:
             prefix_width = sum(advance for advance, _ in cells[:len(prefix)])
             right = min(right, BUILD_LEFT + (prefix_width * visible + width - 1) // width)
         for y in range(bisect_left(self.y, BUILD_TOP), bisect_left(self.y, BUILD_TOP + 40)):

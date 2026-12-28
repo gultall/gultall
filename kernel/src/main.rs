@@ -226,7 +226,7 @@ extern "C" fn _start(magic: u64, record: u64) -> ! {
     );
     if crate::startup::LABEL.is_none() {
         crate::klog::public!(
-            "VERSION ERROR: missing or invalid config/version.jsonc; see /etc/version.jsonc"
+            "VERSION ERROR: missing or invalid build version; see /etc/version.jsonc"
         );
     }
     crate::klog::public!("Gultall kernel boot");

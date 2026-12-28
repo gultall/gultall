@@ -35,11 +35,10 @@ an installed data partition. Use `just test profiles` to inspect all three
 previously built disks, or supply paths with `--system`,
 `--test` and `--fixture`. The check reads disposable partition copies.
 
-The expected splash label and kernel release come from the host's
-`config/version.jsonc`. For an image from another checkout, set
-`GULTALL_VERSION_CONFIG` to the original version file for that image.
-Use a milestone label such as `Milestone 48a` for release checks. The
-builder derives a numeric release only for labels in this format.
+Guest checks derive the expected label from the current checkout and UTC date.
+Save `build/version.jsonc` alongside any disk you keep across builds. Set
+`GULTALL_VERSION_CONFIG` to that saved file when testing after the date or
+checkout changes, or with an image from another checkout.
 
 ## Guest checks
 

@@ -26,6 +26,20 @@ def render_version(panorama, text):
 
 
 class SplashVersionTests(unittest.TestCase):
+    def test_date_build_includes_revision_and_dirty_state(self):
+        with TemporaryDirectory() as directory:
+            ppm = Path(directory) / "capture.ppm"
+            clean = "2026.12.28.1461d2d"
+            for label, wrong in [(clean, clean + ".dirty"), (clean + ".dirty", clean)]:
+                render_version(True, "Build " + label).save(ppm)
+                splash = Splash(ppm)
+                splash.version(label, "2026.12.28")
+                splash.version_label(label)
+                with self.assertRaises(AssertionError):
+                    splash.version_label(wrong)
+                with self.assertRaises(AssertionError):
+                    splash.version(label, "2026.12.27")
+
     def test_distinguishes_single_character_changes_in_synthetic_frames(self):
         cases = (
             (False, "Milestone 35", ("Milestone 34", "Milestone 36", "Milestone 35c")),

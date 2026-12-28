@@ -530,8 +530,8 @@ M12c's [startup contracts](../architecture/boot.md) keep rendering in the kernel
 with bounded framebuffer critical sections and a preemptible report mutex.
 Bootstrap init controls overall completion; its direct service children have
 informational report authority only. Console diagnostics remain live beneath the
-artwork. `config/version.jsonc` is the sole version source, snapshotted into both
-ramfs data and a build-derived early kernel constant. Unknown versions remain
+artwork. The [generated build identity](../architecture/boot.md#identify-a-build)
+is snapshotted into both ramfs data and a build-derived early kernel constant. Unknown versions remain
 explicitly unknown. Required one-shot startup work uses existing process waits.
 
 M12d's seat implementation adds managed capability

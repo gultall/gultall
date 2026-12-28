@@ -15,13 +15,10 @@ optional `database` field defaults to `/usr/share/zoneinfo`, and `zone`
 defaults to `America/Denver`. Per-user settings control clock formatting.
 See the [timezone configuration contract](../docs/architecture/time-zones.md).
 
-`version.jsonc` is the authoritative development-image version from M12c onward.
-Its strict JSON schema is `{"version":1,"label":"Milestone 13a"}` (JSON is a JSONC
-subset). Rebuild after changing it; the build snapshots and packages identical
-bytes at `/etc/version.jsonc` and derives the kernel's early splash label. Missing
-or invalid data displays `Version unknown` with diagnostics. Future milestones
-must advance this file, including subdivision suffixes. See
-[version handoff and startup reporting](../docs/architecture/boot.md).
+The build generates `/etc/version.jsonc` from the UTC date and Git checkout.
+Its strict JSON format is `{"version":1,"label":"2026.12.28.1461d2d"}`.
+See [build identification](../docs/architecture/boot.md#identify-a-build)
+for the dirty suffix and version overrides.
 
 Init services may additionally set `"startup": "completed"` with `once` or
 `fatal_nonzero` to keep the splash until successful one-shot completion. Omission

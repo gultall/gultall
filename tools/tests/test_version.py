@@ -36,3 +36,47 @@ class QualificationVersionTests(unittest.TestCase):
                     self.assertEqual(version["LABEL"], label)
                     self.assertEqual(version["RELEASE"], release)
                     self.assertEqual(version["RAW"], config.read_bytes())
+
+
+class BuildIdentityTests(unittest.TestCase):
+    def test_git_snapshot(self):
+        from pathlib import Path
+        import os
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+        from image import boot
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ):
+            os.environ.pop("GULTALL_VERSION_CONFIG", None)
+            os.environ["SOURCE_DATE_EPOCH"] = "86400"
+            self.assertEqual(boot.utc_build_date(), "1970.01.02")
+            root = Path(directory)
+
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
+
+            with patch.object(boot, "ROOT", root):
+                self.assertEqual(boot.version_input("2026.12.28"), b"")
+                git("init", "-q")
+                source = root / "file"
+                source.write_text("initial")
+                git("add", "file")
+                git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                    "commit", "-qm", "initial")
+                label = "2026.12.28." + git("rev-parse", "HEAD")[:7]
+
+                def check(suffix):
+                    raw = boot.version_input("2026.12.28")
+                    self.assertEqual(boot.version_label(raw), label + suffix)
+                    self.assertEqual(boot.kernel_release(label + suffix), label + suffix)
+
+                check("")
+                source.write_text("modified")
+                check(".dirty")
+                git("add", "file")
+                check(".dirty")
+                git("restore", "--source=HEAD", "--staged", "--worktree", "file")
+                check("")
+                (root / "new").touch()
+                check(".dirty")

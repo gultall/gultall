@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import subprocess
 import time
 from build.common import BUILD, FIXTURE_PORT, ROOT
 from build_cache import write_changed
@@ -30,7 +31,32 @@ def version_label(raw):
     return None
 
 
+def utc_build_date():
+    epoch = int(os.environ.get("SOURCE_DATE_EPOCH", time.time()))
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y.%m.%d")
+
+
+def version_input(build_date):
+    override = os.environ.get("GULTALL_VERSION_CONFIG")
+    if override is not None:
+        path = Path(override)
+        return path.read_bytes() if path.exists() else b""
+    if not (ROOT / ".git").exists():
+        # Source archives must never inherit a parent checkout's revision.
+        return b""
+    revision = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], cwd=ROOT)
+    changes = subprocess.check_output(
+        ["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT)
+    label = f"{build_date}.{revision[:7].decode('ascii')}"
+    if changes:
+        label += ".dirty"
+    return (json.dumps(dict(version=1, label=label), indent=2) + "\n").encode()
+
+
 def kernel_release(label):
+    if re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9a-f]{7}(?:\.dirty)?", label or ""):
+        return label
+    # Retain support for explicitly supplied historical images.
     milestone = re.fullmatch(r"Milestone ([0-9]+)([a-z]?)", label or "")
     if milestone is None:
         return None
@@ -43,7 +69,7 @@ def prepare_about(label):
     """Rasterize bundled launcher artwork once, outside the window event loop."""
     from PIL import Image
     release = kernel_release(label)
-    version = "Gultall" + (f" {release}" if release else "")
+    version = "Gultall" + (f" {release}" if release and release != label else "")
     lines = [f'const SYSTEM: &str = {json.dumps(version)};',
              f'const BUILD: &str = {json.dumps(label or "")};']
     for path in sorted((ROOT / "assets/icons").glob("*.png")):
@@ -55,16 +81,16 @@ def prepare_about(label):
 
 def prepare_version():
     # Snapshot once: early handoff, /etc and native fixtures read the same build input.
-    version_path = Path(os.environ.get("GULTALL_VERSION_CONFIG", ROOT / "config/version.jsonc"))
-    raw = version_path.read_bytes() if version_path.exists() else b""
+    build_date = utc_build_date()
+    raw = version_input(build_date)
     write_changed(BUILD / "version.jsonc", raw)
     label = version_label(raw)
     prepare_about(label)
-    epoch = int(os.environ.get("SOURCE_DATE_EPOCH", time.time()))
-    build_date = datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y.%m.%d")
-    release_json = json.dumps(kernel_release(label))
+    release = kernel_release(label)
+    release_json = json.dumps(release)
     write_changed(BUILD / "version.rs", ("pub const LABEL: Option<&str> = " +
         ("Some(" + json.dumps(label) + ")" if label is not None else "None") + ";\n" +
+        f'pub const DATED_LABEL: bool = {str(bool(label and label == release)).lower()};\n' +
         f'pub const BUILD_DATE: &str = "{build_date}";\n' +
         f'pub const KERNEL_RELEASE_JSON: &str = {json.dumps(release_json)};\n').encode())
 

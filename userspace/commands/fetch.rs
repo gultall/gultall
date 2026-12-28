@@ -225,7 +225,7 @@ fn values() -> [Text<112>; LABELS.len()] {
     let mut fields = [Text::new(); LABELS.len()];
     if let Ok(label) = release() {
         let _ = write!(fields[0], "Gultall {}", label.as_str());
-        if let Some(date) = date {
+        if let Some(date) = date.filter(|date| !label.as_str().starts_with(date.as_str())) {
             let _ = write!(fields[0], " ({})", date.as_str());
         }
     }

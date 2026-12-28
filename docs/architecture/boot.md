@@ -7,6 +7,8 @@
 
 ## Identify a build
 
-The image builder snapshots [config/version.jsonc](../../config/version.jsonc) into `build/version.jsonc` and packages it as `/etc/version.jsonc`. Set `GULTALL_VERSION_CONFIG` to use another file for a build and its tests. A missing or invalid label displays `Version unknown`.
+Run `fetch` in Terminal or open an application's About dialog to see the build shown during startup. For example, `2026.12.28.1461d2d.dirty` identifies the UTC build date and the first seven hexadecimal digits of the Git commit. Staged changes, unstaged changes and non-ignored untracked files add `.dirty`. Set `SOURCE_DATE_EPOCH` in Unix seconds to select the UTC date.
 
-[tools/gultall.py](../../tools/gultall.py) generates `build/version.rs` with the label, UTC date and kernel release. Set `SOURCE_DATE_EPOCH` in Unix seconds to select the date. `kernel_release` converts `Milestone 48a` to `0.48.1`. An unsuffixed milestone uses patch zero and an unrecognized label yields JSON null. This identifier describes the running kernel independently of any published release. Use `fetch` in Terminal to check the image you booted.
+The [image builder](../../tools/image/boot.py) records the identifier once in `build/version.jsonc` and packages the same bytes at `/etc/version.jsonc`. The kernel reports the full identifier as `kernel_release` in `/sys/summary`. The separate `build_date` field remains available.
+
+For a source archive without Git metadata, set `GULTALL_VERSION_CONFIG` to a saved version file. This override also supports historical milestone labels and their numeric kernel releases. Without Git metadata or a valid override the splash shows `Version unknown`.
