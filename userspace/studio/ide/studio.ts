@@ -195,7 +195,7 @@ class Studio implements Workspace {
             this[key].showGrouped(toolbar,true);
         }
         this.select(path);
-        this.inspect(this.design.children.find(c=>c.id===selected));
+        this.controller.select(this.design.children.find(c=>c.id===selected));
         this.status(this.root+"   •   "+this.design.name);
     }
 

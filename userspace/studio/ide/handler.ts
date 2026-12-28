@@ -12,8 +12,10 @@ export function clickHandler(ws:Workspace,button:Control):void {
     const binding=design.bindings.find(b=>b.source===button.id && b.event==="click");
     if (binding) {
         const name=binding.handler.replaceAll("$","\\$");
+        // Consume just the first line of indentation. An empty handler also
+        // has whitespace before its closing brace on the following line.
         const method=new RegExp("^[ \\t]*(?:(?:public|async|override)\\s+)*"+name+
-            "\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?::[^{};]*)?\\{\\s*","mu").exec(text);
+            "\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?::[^{};]*)?\\{[ \\t]*(?:\\r?\\n[ \\t]*)?","mu").exec(text);
         ws.edit(path,method ? method.index+method[0].length : 0);
         if (!method) ws.status("Check the existing binding to "+binding.handler);
         return;
