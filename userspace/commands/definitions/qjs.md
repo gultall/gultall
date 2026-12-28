@@ -74,6 +74,11 @@ ends the application. Set `event.cancel` in a synchronous `onClosing` handler
 to veto closing or explicit exit. Use `Application.updateDisplay()` for
 paint alone and `Application.processEvents()` for a reentrant event turn.
 
+Import `Panel`, `Memo`, `TextBox`, `Button` and other standard controls from
+`gultall/ui`. Give each a unique positive ID and parent-relative x, y, width
+and height. Set `panel.children` before showing the form. Use `align` for
+docking, `anchors` for resizing and `tabIndex` for keyboard order.
+
 With `--app`, import `File` and `Preferences` from `gultall/services`.
 Use `readText` and `writeText` for UTF-8 files up to 4 MiB. Use
 `Preferences.useDevelopment(projectId)` with a stable project UUID before

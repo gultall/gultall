@@ -16,6 +16,7 @@ from tests.desktop.check_file_dialogs import active_application, terminal_focus
 from tests.desktop.check_launcher import replace_partition
 from tests.desktop.check_launcher_helper import launcher
 from tests.kernel.check_keyboard_line import Guest
+from tests.kernel.check_graphics import button, mouse, pixel
 
 
 def stage(disk, out, name="forms.mjs"):
@@ -61,20 +62,55 @@ def verify(guest, disk, out):
     terminal_focus(screen, terminal)
 
 
+def verify_palette(guest, disk, out):
+    guest.wait("BOOT 1: kernel entry", timeout=90)
+    guest.wait("init: automatic login admitted account=1000", timeout=120)
+    screen = launcher(guest)
+    close_welcome(guest, screen, "welcome")
+    launch_terminal(screen)
+    terminal = active_application(screen, (512, 312), "terminal")
+    command(guest, "cd ~ && qjs --app palette.mjs > result 2> errors && write palette-ok yes")
+    x, y = active_application(screen, (420, 296), "palette")
+
+    def resized(dx, dy):
+        screen.see(f"palette-{dx}", lambda im: pixel(im, x+297+dx, y+260+dy) == bytes.fromhex("596980"))
+
+    resized(0, 0)
+    screen.drag(x+422, y+298, x+482, y+338)
+    resized(60, 40)
+    screen.drag(x+482, y+338, x+422, y+298)
+    resized(0, 0)
+    for key in ("a", "ret", "b"):
+        screen.key(key)
+    screen.chord("shift", "left")
+    for key in ("c", "ret", "d", "tab", "x", "tab", "spc", "right", "tab", "end"):
+        screen.key(key)
+    screen.move(x+234, y+76)
+    mouse(guest, button(True, "wheel-up"), button(False, "wheel-up"), display=1)
+    screen.click(x+310, y+148)
+    screen.click(x+250, y+196)
+    for key in ("tab", "right", "tab", "spc", "tab", "right", "tab", "tab", "tab", "ret"):
+        screen.key(key)
+    snapshot = wait_file(guest, disk, out, "/home/user/palette-ok", b"yes")
+    assert read(snapshot, "/home/user/result") == b"palette passed\n"
+    terminal_focus(screen, terminal)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--palette", action="store_true")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     disk = out / "live.img"
     shutil.copyfile(args.image, disk)
-    stage(disk, out)
+    stage(disk, out, "palette.mjs" if args.palette else "forms.mjs")
     with Guest(4, "forms", root=out, system_image=disk, graphics=True, ram=4096,
                accel=args.accel, graphics_size=(800, 600), debug_exit=False) as guest:
-        verify(guest, disk, out)
+        (verify_palette if args.palette else verify)(guest, disk, out)
     print(f"{args.accel} Studio forms passed.")
 
 
