@@ -18,9 +18,13 @@ static int request(void *opaque, const char *url, const atomic_bool *cancelled,
     return *data ? 0 : ENOMEM;
 }
 
+typedef struct {
+    int count, limit;
+} Events;
+
 static int poll_ui(JSContext *ctx, void *opaque) {
-    int *count = opaque;
-    if (*count >= 2)
+    Events *events = opaque;
+    if (events->count >= events->limit)
         return 0;
     JSValue global = JS_GetGlobalObject(ctx);
     JSValue callback = JS_GetPropertyStr(ctx, global, "click");
@@ -33,11 +37,44 @@ static int poll_ui(JSContext *ctx, void *opaque) {
     JS_FreeValue(ctx, callback);
     if (rc < 0)
         return -1;
-    if (rc != (1 - *count)) {
+    if (rc != (1 - events->count)) {
         JS_ThrowTypeError(ctx, "stale event");
         return -1;
     }
-    return ++*count < 2;
+    return ++events->count < events->limit;
+}
+
+static int run(const char *source, int limit, bool expect_error) {
+    JSRuntime *rt = JS_NewRuntime();
+    if (!rt)
+        return 1;
+    JSContext *ctx = JS_NewContext(rt);
+    int failed = 1;
+    Events events = {0, limit};
+    if (ctx) {
+        QJSAppHooks hooks = {&events, poll_ui, request};
+        JSValue entry = JS_Eval(ctx, source, strlen(source), "adapter.js",
+                                JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (!JS_IsException(entry)) {
+            int status = qjs_app_run(ctx, entry, &hooks);
+            failed = events.count != limit || status != (expect_error ? -1 : 0);
+            if (expect_error && !failed) {
+                JSValue error = JS_GetException(ctx);
+                JSValue stack = JS_GetPropertyStr(ctx, error, "stack");
+                const char *message = JS_ToCString(ctx, error);
+                const char *trace = JS_ToCString(ctx, stack);
+                failed = !message || strcmp(message, "Error: last click")
+                    || !trace || !strstr(trace, "adapter.js");
+                JS_FreeCString(ctx, trace);
+                JS_FreeCString(ctx, message);
+                JS_FreeValue(ctx, stack);
+                JS_FreeValue(ctx, error);
+            }
+        }
+        JS_FreeContext(ctx);
+    }
+    JS_FreeRuntime(rt);
+    return failed;
 }
 
 int main(void) {
@@ -48,18 +85,14 @@ int main(void) {
         "let result = await new Promise(resolve => Application.request(p, 'test:answer',"
         "  (err, value) => resolve(err || value)));"
         "if (hits !== 1 || result !== '42') throw Error('dispatch');";
-    JSRuntime *rt = JS_NewRuntime();
-    if (!rt)
-        return 1;
-    JSContext *ctx = JS_NewContext(rt);
-    int failed = 1, count = 0;
-    if (ctx) {
-        QJSAppHooks hooks = {&count, poll_ui, request};
-        JSValue entry = JS_Eval(ctx, source, sizeof(source) - 1, "adapter.js",
-                                JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-        failed = JS_IsException(entry) || qjs_app_run(ctx, entry, &hooks) || count != 2;
-        JS_FreeContext(ctx);
-    }
-    JS_FreeRuntime(rt);
-    return failed;
+    const char rejected[] =
+        "globalThis.token = Application.peer({});"
+        "globalThis.click = async () => { throw Error('last click'); };";
+    const char caught[] =
+        "globalThis.token = Application.peer({});"
+        "globalThis.click = () => {"
+        "  const p = Promise.reject(Error('handled'));"
+        "  Promise.resolve().then(() => p.catch(() => {}));"
+        "};";
+    return run(source, 2, false) || run(caught, 1, false) || run(rejected, 1, true);
 }
