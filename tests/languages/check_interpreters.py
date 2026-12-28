@@ -46,6 +46,9 @@ def stage(disk, out, cases):
             mode = 0o700
         else:
             sources = sorted((gultall.ROOT / "tools/fixtures/interpreters" / case).iterdir())
+            if case == "studio":
+                sources.extend(sorted((gultall.ROOT / "userspace/studio").glob("*.ts")))
+                sources.append(gultall.ROOT / "userspace/typescript/compiler.mjs")
             owner = "user"
             mode = 0o644
         acl = out / f"{owner}.acl"
@@ -117,7 +120,8 @@ def exercise(guest, disk, out, cases):
         else:
             if case == "lua":
                 edit_script(guest, screen, disk, out)
-            check(case, f"shell run-{case}.sh", CASES[case])
+            check(case, f"shell run-{case}.sh",
+                  b"Studio PASS" if case == "studio" else CASES[case])
             if case == "lua":
                 check_lua_terminal(guest, disk, out)
             elif case == "quickjs":
@@ -139,7 +143,7 @@ def main():
                         help="defaults to build/m48a-probe.img for format checks, otherwise the standard image")
     parser.add_argument("--output", type=Path, default=gultall.BUILD / "m48a-qualification")
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
-    parser.add_argument("--only", choices=CASES, action="append")
+    parser.add_argument("--only", choices=[*CASES, "studio"], action="append")
     args = parser.parse_args()
     cases = args.only or CASES
     out = args.output.resolve()
