@@ -375,7 +375,9 @@ static int pump(JSContext *ctx, App *app, JSValue entry) {
                 return -1;
             progressed = true;
         }
-        if (progressed || app->exiting || JS_IsJobPending(rt))
+        /* A final UI poll can reject a promise without queuing a job. */
+        if (progressed || app->exiting || JS_IsJobPending(rt)
+            || app->rejections || app->lost_rejection)
             continue;
         if (!windows && !pending) {
             if (JS_PromiseState(ctx, entry) != JS_PROMISE_PENDING)
