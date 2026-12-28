@@ -18,3 +18,4 @@ These documents explain decisions and alternatives at the time they were written
 
 - [Desktop](desktop.md), [device input](device-input.md), [clipboard](clipboard.md), [drag and drop](drag-and-drop.md), [file associations](file-associations.md)
 - [Editor history](editor-history.md), [Markdown preview](markdown-preview.md), [resource monitor](resource-monitor.md), [crash history](crash-history.md)
+- [App Studio product specification](app-studio.md) and [proposed architecture](app-studio-architecture.md)
