@@ -3,11 +3,33 @@
 #include "launch.h"
 #include "native_file.h"
 #include "quickjs-libc.h"
+#include <cpuid.h>
+#include <immintrin.h>
 #include <inttypes.h>
 #include <sys/stat.h>
 
 static JSValue failure(JSContext *ctx, const char *path) {
     return JS_ThrowInternalError(ctx, "%s: %s", path, strerror(errno));
+}
+
+/* Use the same native source and retry bound as password::uuid. QuickJS's
+ * clock-seeded Math.random can repeat across separate guest processes. */
+__attribute__((target("rdrnd")))
+static bool fill_id(unsigned long long words[2]) {
+    for (int i = 0; i < 2; i++) {
+        int tries = 10;
+        while (!_rdrand64_step(&words[i]))
+            if (!--tries) return false;
+    }
+    return true;
+}
+
+static JSValue random_id(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    unsigned a, b, c, d;
+    unsigned long long words[2];
+    if (!__get_cpuid(1, &a, &b, &c, &d) || !(c & bit_RDRND) || !fill_id(words))
+        return JS_ThrowInternalError(ctx, "cannot generate UUID: RDRAND unavailable");
+    return JS_NewArrayBufferCopy(ctx, (const uint8_t *)words, sizeof(words));
 }
 
 static JSValue encode(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
@@ -226,9 +248,10 @@ done:
 
 /* Match the fixed prefix emitted by pack(). Never replace another project,
  * an unrelated file, a symbolic link or a quarantined executable. */
-static int owned(int64_t file, const char *id) {
+static int owned(int64_t file, const char *id, bool custom) {
     char marker[128], data[sizeof(marker) + 16];
-    int n = snprintf(marker, sizeof(marker), "{\"producer\":\"rad\",\"manifest\":{\"id\":\"%s\"", id);
+    int n = snprintf(marker, sizeof(marker), "{\"producer\":\"rad\",\"custom\":%s,\"manifest\":{\"id\":\"%s\"",
+                     custom ? "true" : "false", id);
     if (n < 0 || n >= sizeof(marker) || transfer(file, data, n + 16, false)
         || memcmp(data, "GULTAPP!\1\0\0\0", 12) || memcmp(data + 16, marker, n)) {
         errno = EEXIST;
@@ -250,10 +273,11 @@ static JSValue publish(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     int64_t old = -1, stage = -1;
     char *temp = NULL;
     gultall_fs_metadata target, source;
+    bool custom = argc > 3 && JS_ToBool(ctx, args[3]);
     if (!id) goto done;
     old = native_open(path, GULTALL_FS_REGULAR | GULTALL_FS_NOFOLLOW,
                       GULTALL_FS_READ | GULTALL_FS_METADATA);
-    if (old < 0 ? errno != ENOENT : (native_stat(old, &target) || owned(old, id)))
+    if (old < 0 ? errno != ENOENT : (native_stat(old, &target) || owned(old, id, custom)))
         goto failed;
     if (JS_IsNull(args[2])) {
         gultall_fs_remove_handle_desc request = {sizeof(request), 3, 0,
@@ -341,8 +365,9 @@ static int spawn(char **command) {
 
 static int run(JSContext *ctx, int argc, char **argv) {
     static const JSCFunctionListEntry methods[] = {
+        JS_CFUNC_DEF("randomIdBytes", 0, random_id),
         JS_CFUNC_DEF("scan", 2, scan), JS_CFUNC_DEF("create", 2, create),
-        JS_CFUNC_DEF("directory", 2, directory), JS_CFUNC_DEF("publish", 3, publish),
+        JS_CFUNC_DEF("directory", 2, directory), JS_CFUNC_DEF("publish", 4, publish),
         JS_CFUNC_DEF("encode", 1, encode), JS_CFUNC_DEF("launch", 2, launch),
     };
     JSValue api = JS_NewObject(ctx);
