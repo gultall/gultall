@@ -13,7 +13,7 @@ import tempfile
 import urllib.request
 import zipfile
 
-from toolchain import quickjs_port
+from toolchain import quickjs_port, studio_ui
 from toolchain import micropython_port
 from toolchain import native_toolchain
 import gultall
@@ -219,7 +219,7 @@ def build_tools(sysroot, jobs):
         "-D_GNU_SOURCE", "-I", sysroot / "include",
         "userspace/commands/hosted/line_input.c", "-o", lines])
     lock = hashlib.sha256(str(llvm).encode())
-    for path in (Path(__file__), SOURCES, console, lines, *quickjs_port.INPUTS,
+    for path in (Path(__file__), SOURCES, console, lines, *quickjs_port.INPUTS, *studio_ui.INPUTS,
                  *micropython_port.INPUTS, *sorted(TYPESCRIPT.glob("*.mjs")), *sorted(CONFIG.glob("*.patch"))):
         lock.update(path.read_bytes())
     work = gultall.BUILD / "developer-tools" / lock.hexdigest()
@@ -234,6 +234,11 @@ def build_tools(sysroot, jobs):
                     archive = get_archive(sources_dir, url, sha256)
                     patches = sorted(CONFIG.glob(f"{name}-*.patch"))
                     sources[name] = extract(work, archive, directory, patches)
+                    if name == "quickjs":
+                        # The host shell needs the upstream POSIX implementation.
+                        host = work / "bootstrap"
+                        host.mkdir(exist_ok=True)
+                        sources["bootstrap"] = extract(host, archive, directory, [])
             cc, cxx = cross_compilers(work, sysroot, llvm)
             with tempfile.TemporaryDirectory(dir=work) as directory:
                 root = Path(directory) / "stage"
@@ -249,6 +254,7 @@ def build_tools(sysroot, jobs):
                 licenses = root / "usr/share/licenses/developer"
                 licenses.mkdir()
                 install_typescript(sources["typescript"], root)
+                studio_ui.build(sources["bootstrap"], root, jobs)
                 for name, filename in (("quickjs", "LICENSE"), ("micropython", "LICENSE"),
                                        ("samurai", "LICENSE"), ("lua", "doc/readme.html"),
                                        ("byacc", "LICENSE"), ("lemon", "LICENSE.md"),

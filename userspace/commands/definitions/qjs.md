@@ -66,3 +66,10 @@ callback)` requires a native transport. The shell currently reports an
 unsupported operation through the callback. Read and request callbacks
 receive a numeric error (zero for success) and UTF-8 text on success.
 See the QuickJS development guide for limits and native adapters.
+
+In a graphical desktop, `qjs --app` also supports imports from `gultall/ui`
+and `gultall/graphics`. Open a form with `show()`, or use `showModal(owner)`
+or `await showModalAsync(owner)` for a dialog. The last independent window
+ends the application. Set `event.cancel` in a synchronous `onClosing` handler
+to veto closing or explicit exit. Use `Application.updateDisplay()` for
+paint alone and `Application.processEvents()` for a reentrant event turn.

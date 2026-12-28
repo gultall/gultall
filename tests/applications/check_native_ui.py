@@ -133,7 +133,45 @@ def windows(guest, screen, terminal, disk, out):
     terminal_focus(screen, terminal)
 
 
-def verify(guest, disk, out, windows_only=False):
+def canvas(guest, screen, terminal, disk, out):
+    command(guest, "cd ~")
+    command(guest, "cp /usr/share/examples/canvas.ts . && "
+                   "qjs /usr/share/typescript/bootstrap.mjs canvas.ts 2> errors && write canvas-ready yes")
+    wait_file(guest, disk, out, "/home/user/canvas-ready", b"yes", timeout=180)
+    command(guest, "qjs --app canvas.js 2> errors && write canvas-ok yes")
+    x, y = active_application(screen, (320, 192), "canvas-open")
+    u, v = x + 8, y + 32
+    base = bytes.fromhex("102030")
+    red = bytes.fromhex("ee5522")
+    blue = bytes.fromhex("2255ee")
+    first = screen.see("canvas-first", lambda im: pixel(im, u+300, v+100) == red)
+    for dy in range(1, 32):
+        for dx in range(38):
+            expected = base
+            if 10 <= dx < 36 and 10 <= dy < 28:
+                expected = bytes.fromhex("ffad22" if dy == 18 else "47af92")
+            assert pixel(first, u+dx, v+dy) == expected, (dx, dy)
+    assert pixel(first, u+40, v+10) == bytes.fromhex("ff0000")
+    assert pixel(first, u+41, v+10) == base
+    assert pixel(first, u-1, v+10) != base
+    assert len(set(region(first, u+10, v+32, 60, 24))) > 10
+    screen.chord("alt", "tab")
+    screen.see("canvas-covered", lambda im: dialog_active(im, terminal, (512,312)))
+    screen.chord("alt", "tab")
+    screen.see("canvas-revealed", lambda im: region(im, u, v, 304, 104) == region(first, u, v, 304, 104))
+    screen.drag(x+322, y+194, x+402, y+254)
+    resized = screen.see("canvas-resized", lambda im: pixel(im, u+380, v+160) == red)
+    assert region(resized, u, v, 80, 60) == region(first, u, v, 80, 60)
+    screen.drag(u+60, v+60, u+60, v+172)
+    screen.see("canvas-captured", lambda im: pixel(im, u+380, v+160) == blue)
+    screen.key("tab")
+    screen.see("canvas-tab", lambda im: pixel(im,u,v) == base)
+    screen.key("ret")
+    wait_file(guest, disk, out, "/home/user/canvas-ok", b"yes")
+    terminal_focus(screen, terminal)
+
+
+def verify(guest, disk, out, windows_only=False, canvas_only=False):
     guest.wait("BOOT 1: kernel entry", timeout=90)
     label_pixels(guest.capture("version", display=0), expected_version.LABEL, 181)
     guest.wait("init: automatic login admitted account=1000", timeout=120)
@@ -141,6 +179,8 @@ def verify(guest, disk, out, windows_only=False):
     close_welcome(guest, screen, "welcome")
     launch_terminal(screen)
     terminal = active_application(screen, (512, 312), "terminal")
+    if canvas_only:
+        return canvas(guest, screen, terminal, disk, out)
     if windows_only:
         return windows(guest, screen, terminal, disk, out)
     screen.menu()
@@ -275,6 +315,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
     parser.add_argument("--windows", action="store_true", help="exercise the multi-window pump and tools")
+    parser.add_argument("--canvas", action="store_true", help="exercise Canvas clipping and pointer capture")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -282,7 +323,10 @@ def main():
     shutil.copyfile(args.image, disk)
     with Guest(4, "forms", root=out, system_image=disk, graphics=True, ram=4096,
                accel=args.accel, graphics_size=(800, 600), debug_exit=False) as guest:
-        verify(guest, disk, out, args.windows)
+        verify(guest, disk, out, args.windows, args.canvas)
+    if args.canvas:
+        print(f"{args.accel} Canvas and Button passed.")
+        return
     if args.windows:
         print(f"{args.accel} multi-window example passed.")
         return

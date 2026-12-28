@@ -98,3 +98,18 @@ to compile the bundled windows example inside the guest and exercise the
 shared pump, floating toolbox, focus and stale-handle handling. Run the same
 command without `--windows` in a fresh output directory for the v1 examples
 and terminal dialogs.
+
+### App Studio forms
+
+Run `PYTHONPATH=.:tools python3 tests/applications/check_studio_forms.py build/gultall-system.img build/studio-forms --accel tcg`.
+This stages only the application module in a disposable user's home.
+It checks modal focus, nested Escape, native results, async dispatch,
+unrelated keyboard input, refresh isolation, close veto and shutdown.
+
+### App Studio Canvas
+
+Run `just test native-ui build/gultall-system.img build/canvas --accel tcg --canvas`
+to compile the TypeScript Canvas example in the guest, compare clipped pixels
+through a cover, reveal and resize, drag outside the control, then activate
+the public Button by keyboard. The program checks stale paint and detached
+control errors before the shell records success.

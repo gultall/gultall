@@ -20,11 +20,14 @@ use gultall_syscall as p;
 #[path = "form_menu.rs"]
 mod form_menu;
 use form_menu::{Config, Menus};
+#[path = "canvas.rs"]
+mod canvas;
 #[path = "slider.rs"]
 mod slider;
 #[path = "tabs.rs"]
 #[allow(dead_code)] // Fixed pages do not use the new-tab gesture.
 mod tabs;
+const CANVAS: u32 = 9;
 const LIST: u32 = 6;
 const COMBO: u32 = 7;
 const TABS: u32 = 8;
@@ -65,6 +68,7 @@ struct Form<'a> {
     initial: (usize, usize),
     size: (usize, usize),
     focus: Option<usize>,
+    capture: Option<usize>,
     pressed: Option<usize>,
     popup: Option<usize>,
     locks: u64,
@@ -105,6 +109,17 @@ impl Form<'_> {
                 self.focus = Some(index);
                 break;
             }
+        }
+    }
+
+    fn dismiss(&mut self, choice: crate::Choice) {
+        let result = self
+            .instance
+            .as_ref()
+            .map_or(1, |i| i.dismiss(self.context, choice));
+        if result != 0 {
+            self.closed = true;
+            self.error = (result < 0).then_some(result);
         }
     }
 
@@ -211,16 +226,23 @@ impl Form<'_> {
         }
     }
     fn draw(&self, paint: &mut Paint<'_>) -> Result<()> {
+        if let Some(message) = self.instance.as_ref().and_then(|i| i.message.as_ref()) {
+            return message.draw(paint.pixels, paint.size, paint.font);
+        }
         paint.pixels.fill(style::BACK);
         for (i, w) in self.controls.iter().enumerate() {
             let r = self.bounds(i);
+            if w.control.kind == CANVAS {
+                self.paint_canvas(i, paint)?;
+                continue;
+            }
             if r.width < 8 || r.height < 8 {
                 continue;
             }
             let focused = self.focus == Some(i);
             let c = w.control;
             // SAFETY: the live form borrows the descriptors and current UTF-8
-            // captions until disposal. No callback runs during drawing.
+            // captions until disposal. This borrow ends before any canvas callback.
             let label = unsafe { (*self.captions.add(i)).caption.utf8()? };
             match c.kind {
                 LABEL => paint.text(r, label, INK)?,
@@ -352,6 +374,22 @@ impl WindowEvents for Form<'_> {
         if self.closed || op == textbox::COMPLETED {
             return Ok(());
         }
+        if let Some(message) = self.instance.as_mut().and_then(|i| i.message.as_mut()) {
+            if op == WINDOW_CONFIGURE
+                && a > 0
+                && b > 0
+                && a.checked_mul(b).is_some_and(|n| n <= 4 * 1024 * 1024)
+            {
+                self.size = (a as usize, b as usize);
+            }
+            self.dirty = true;
+            match message.event(self.size, op, a, b) {
+                crate::Input::Stay => {}
+                crate::Input::Dismiss => self.dismiss(crate::Choice::Cancel),
+                crate::Input::Select(choice) => self.dismiss(choice),
+            }
+            return Ok(());
+        }
         if let Some(i) = self.popup {
             match op {
                 WINDOW_BUTTON if b >> 32 == 1 => {
@@ -382,6 +420,13 @@ impl WindowEvents for Form<'_> {
             self.dirty = true;
             return Ok(());
         }
+        // Captured drags continue over the menu bar and adjacent controls.
+        if self.capture.is_some()
+            && matches!(op, WINDOW_BUTTON | WINDOW_MOTION)
+            && self.canvas_input(op, a, b)?
+        {
+            return Ok(());
+        }
         let old = self.menu;
         let input = self
             .menu
@@ -394,6 +439,10 @@ impl WindowEvents for Form<'_> {
                 self.pressed = None;
                 self.dirty = true;
                 let result = self.menus.activate(id, self.context);
+                if result > 0 {
+                    self.dismiss(crate::Choice::Cancel);
+                    return Ok(());
+                }
                 if result != 0 {
                     self.closed = true;
                     self.error = (result < 0).then_some(result);
@@ -405,6 +454,17 @@ impl WindowEvents for Form<'_> {
                 return Ok(());
             }
             _ => {}
+        }
+        if op == WINDOW_KEY
+            && a == 1
+            && b == 1
+            && self.instance.as_ref().is_some_and(|i| i.escape())
+        {
+            self.dismiss(crate::Choice::Cancel);
+            return Ok(());
+        }
+        if self.canvas_input(op, a, b)? {
+            return Ok(());
         }
         let (shift, ctrl) = self.clipboard.shift_ctrl();
         if matches!(
@@ -426,7 +486,7 @@ impl WindowEvents for Form<'_> {
             }
         }
         match op {
-            WINDOW_CLOSE => self.closed = true,
+            WINDOW_CLOSE => self.dismiss(crate::Choice::Cancel),
             WINDOW_CONFIGURE
                 if a > 0 && b > 0 && a.checked_mul(b).is_some_and(|n| n <= 4 * 1024 * 1024) =>
             {
@@ -577,7 +637,7 @@ impl<'a> Window<'a> {
         if !client.state.borrow().closed {
             textbox::step(client, &mut self.transfer);
         }
-        let mut state = client.state.borrow_mut();
+        let state = client.state.borrow();
         if state.closed {
             return Ok(false);
         }
@@ -591,7 +651,13 @@ impl<'a> Window<'a> {
             }
             return Ok(true);
         }
-        if core::mem::take(&mut state.dirty) {
+        drop(state);
+        self.paint(font)
+    }
+    fn paint(&mut self, font: &mut gultall_text::Font) -> Result<bool> {
+        let client = &self.client;
+        let mut state = client.state.borrow_mut();
+        if !state.closed && core::mem::take(&mut state.dirty) {
             let (width, height) = state.size;
             let frame = Mapping::new(width * height * 4)?;
             // SAFETY: exclusively owned aligned mapping sized for the checked extent.
@@ -667,7 +733,7 @@ unsafe extern "C" fn gultall_ui_v1_run_menus(
         // SAFETY: the synchronous caller retains all menu descriptors and strings.
         let menus = unsafe { Menus::build(title, config, &mut items)? };
         // SAFETY: the v1 caller retains all controls until run returns.
-        let mut form = unsafe { build(width, height, controls, count, context, menus)? };
+        let mut form = unsafe { build(width, height, controls, count, context, menus, false)? };
         form.callback = callback;
         run(form)
     })();
@@ -683,6 +749,7 @@ unsafe fn build(
     count: usize,
     context: Context,
     menus: Menus<'_>,
+    canvas: bool,
 ) -> Result<Form<'_>> {
     let size = (width as usize, height as usize);
     if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 4 * 1024 * 1024 {
@@ -699,7 +766,7 @@ unsafe fn build(
     };
     widgets.reserve(count)?;
     for &c in input {
-        if c.kind > TABS
+        if c.kind > TABS && !(canvas && c.kind == CANVAS)
             || c.flags & !15 != 0
             || c.width == 0
             || c.height == 0
@@ -714,7 +781,7 @@ unsafe fn build(
         }
         // SAFETY: caller supplies a live caption for each control.
         let label = unsafe { c.caption.utf8()? };
-        if c.kind >= LIST
+        if (LIST..=TABS).contains(&c.kind)
             && (label.is_empty()
                 || label.len() > 8192
                 || c.value as usize >= label.split('\n').count()
@@ -742,6 +809,7 @@ unsafe fn build(
         menu: MenuBar::new(),
         clipboard: Default::default(),
         focus: None,
+        capture: None,
         pressed: None,
         popup: None,
         dirty: true,

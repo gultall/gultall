@@ -1,0 +1,328 @@
+/* One thread owns the desktop session, QuickJS values and pending input.
+ * Paint borrows native pixels synchronously. Everything else crosses a FIFO
+ * so script can close a window or recursively pump outside the ABI call. */
+#include "qjs_window.h"
+#include "qjs_canvas.h"
+#include "ui.h"
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct Window {
+    struct Window *next;
+    JSContext *ctx;
+    uint64_t handle;
+    JSValue callback;
+    gultall_ui_span_v1 title, lines[9];
+    gultall_ui_control_v1 *controls;
+    uint64_t *ids;
+} Window;
+
+typedef struct Event {
+    struct Event *next;
+    uint64_t handle;
+    uint32_t id;
+    JSValue value;
+} Event;
+
+static Window *windows;
+static Event *first, **tail = &first;
+static JSContext *owner;
+static int painting;
+
+JSContext *qjs_window_context(void *context) {
+    return ((Window *)context)->ctx;
+}
+
+static Window **lookup(uint64_t handle) {
+    Window **slot = &windows;
+    while (*slot && (*slot)->handle != handle)
+        slot = &(*slot)->next;
+    return slot;
+}
+
+static int dispatch(Window *window, uint32_t id, JSValue event) {
+    JSContext *ctx = window->ctx;
+    /* A nested close can free window during the call. */
+    JSValue callback = JS_DupValue(ctx, window->callback);
+    JSValue args[] = {JS_NewUint32(ctx, id), event};
+    JSValue result = JS_Call(ctx, callback, JS_UNDEFINED, 2, args);
+    JS_FreeValue(ctx, callback);
+    JS_FreeValue(ctx, result);
+    return JS_IsException(result) ? -1 : 0;
+}
+
+int64_t qjs_window_event(void *context, uint64_t handle, uint64_t id, JSValue event) {
+    Window *w = context;
+    JSContext *ctx = w->ctx;
+    if (!JS_HasException(ctx)) {
+        JSValue type = JS_GetPropertyStr(ctx, event, "type");
+        const char *name = JS_IsString(type) ? JS_ToCString(ctx, type) : NULL;
+        int paint = name && !strcmp(name, "paint");
+        if (name)
+            JS_FreeCString(ctx, name);
+        JS_FreeValue(ctx, type);
+        if (paint) {
+            painting = 1;
+            dispatch(w, id, event);
+            painting = 0;
+        } else if (!JS_HasException(ctx)) {
+            Event *e = malloc(sizeof(*e));
+            if (e) {
+                *e = (Event){NULL, handle, id, event};
+                *tail = e;
+                tail = &e->next;
+                return 0;
+            }
+            JS_ThrowOutOfMemory(ctx);
+        }
+    }
+    JS_FreeValue(ctx, event);
+    return JS_HasException(ctx) ? -1 : 0;
+}
+
+static int64_t dismiss(void *context, uint64_t window, uint64_t id, uint32_t value,
+                       gultall_ui_span_v1 text) {
+    JSContext *ctx = qjs_window_context(context);
+    JSValue event = JS_NewObjectProto(ctx, JS_NULL);
+    if (!JS_IsException(event)) {
+        JS_SetPropertyStr(ctx, event, "type", JS_NewString(ctx, "close"));
+        JS_SetPropertyStr(ctx, event, "choice", JS_NewUint32(ctx, value));
+    }
+    return qjs_window_event(context, window, id, event);
+}
+
+static void release(Window *w) {
+    JSContext *ctx = w->ctx;
+    JS_FreeValue(ctx, w->callback);
+    if (w->title.data)
+        JS_FreeCString(ctx, (const char *)w->title.data);
+    for (int i = 0; i < 9 && w->lines[i].data; ++i)
+        JS_FreeCString(ctx, (const char *)w->lines[i].data);
+    free(w->ids);
+    free(w->controls);
+    free(w);
+}
+
+static JSValue failure(JSContext *ctx, int64_t error) {
+    if (JS_HasException(ctx))
+        return JS_EXCEPTION;
+    return JS_ThrowInternalError(ctx, "desktop window error (%d)", (int)error);
+}
+
+int qjs_window_poll(JSContext *ctx, void *opaque) {
+    if (!windows)
+        return 0;
+    if (!first) {
+        uint64_t closed;
+        int64_t result = gultall_ui_v2_pump(&closed);
+        if (result < 0 || closed || JS_HasException(ctx)) {
+            failure(ctx, result);
+            return -1;
+        }
+    }
+    /* Drain each native batch before accepting more, including recursively.
+     * The bounded pass prevents a busy desktop from starving timer work. */
+    for (int i = 0; i < 64 && first; i++) {
+        Event *e = first;
+        first = e->next;
+        if (!first)
+            tail = &first;
+        Window *w = *lookup(e->handle);
+        int rc = w ? dispatch(w, e->id, e->value) : 0;
+        JS_FreeValue(ctx, e->value);
+        free(e);
+        if (rc < 0)
+            return -1;
+    }
+    return windows != NULL;
+}
+
+static int number(JSContext *ctx, JSValue value, uint32_t *out) {
+    double n;
+    if (!JS_IsNumber(value) || JS_ToFloat64(ctx, &n, value) < 0 ||
+        !(n >= 0 && n <= UINT32_MAX) || (uint32_t)n != n)
+        return -1;
+    *out = (uint32_t)n;
+    return 0;
+}
+
+static int property(JSContext *ctx, JSValue object, const char *key, uint32_t *out) {
+    JSValue value = JS_GetPropertyStr(ctx, object, key);
+    int result = number(ctx, value, out);
+    JS_FreeValue(ctx, value);
+    return result;
+}
+
+static int string(JSContext *ctx, JSValue value, gultall_ui_span_v1 *span) {
+    if (!JS_IsString(value))
+        return -1;
+    span->data = (const uint8_t *)JS_ToCStringLen(ctx, &span->len, value);
+    return span->data ? 0 : -1;
+}
+
+static int controls(Window *w, JSValue array, uint32_t count) {
+    JSContext *ctx = w->ctx;
+    if (!count)
+        return 0;
+    w->controls = calloc(count, sizeof(*w->controls));
+    w->ids = calloc(count, sizeof(*w->ids));
+    if (!w->controls || !w->ids) {
+        JS_ThrowOutOfMemory(ctx);
+        return -1;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        JSValue obj = JS_GetPropertyUint32(ctx, array, i);
+        gultall_ui_control_v1 *c = &w->controls[i];
+        c->kind = PUI_CANVAS;
+        uint32_t id;
+        int invalid = !JS_IsObject(obj) || property(ctx, obj, "id", &id)
+            || property(ctx, obj, "flags", &c->flags)
+            || property(ctx, obj, "x", &c->x) || property(ctx, obj, "y", &c->y)
+            || property(ctx, obj, "width", &c->width) || property(ctx, obj, "height", &c->height);
+        JS_FreeValue(ctx, obj);
+        if (invalid)
+            return -1;
+        w->ids[i] = id;
+    }
+    return 0;
+}
+
+/* open(title,width,height,owner,controls,callback)
+ * message(title,icon,buttons,owner,lines,callback,defaultChoice) */
+static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args, int message) {
+    uint32_t a, b, parent, count, choice;
+    if (painting || argc < 6 + message || !JS_IsFunction(ctx, args[5])
+        || number(ctx, args[1], &a) || number(ctx, args[2], &b) || number(ctx, args[3], &parent)
+        || (message && number(ctx, args[6], &choice))
+        || JS_IsArray(ctx, args[4]) != 1 || property(ctx, args[4], "length", &count)
+        /* Bound quadratic native ID checks. Stock messages have at most
+           eight body lines plus an optional custom caption. */
+        || count > (message ? 9 : 4096))
+        return failure(ctx, -22);
+    Window *w = calloc(1, sizeof(*w));
+    if (!w)
+        return JS_ThrowOutOfMemory(ctx);
+    w->ctx = ctx;
+    w->callback = JS_DupValue(ctx, args[5]);
+    int64_t result = -22;
+    if (string(ctx, args[0], &w->title))
+        goto failed;
+    if (message) {
+        for (uint32_t i = 0; i < count; ++i) {
+            JSValue line = JS_GetPropertyUint32(ctx, args[4], i);
+            int invalid = string(ctx, line, &w->lines[i]);
+            JS_FreeValue(ctx, line);
+            if (invalid)
+                goto failed;
+        }
+        gultall_ui_message_config_v1 config = {
+            sizeof(config), w->title, {w->lines, count}, a, b, choice, 0
+        };
+        result = gultall_ui_v2_message(parent, &config, dismiss, w, &w->handle);
+    } else {
+        if (controls(w, args[4], count))
+            goto failed;
+        gultall_ui_form_v2 form = {
+            .size = sizeof(form), .title = w->title, .width = a, .height = b,
+            .controls = w->controls, .ids = w->ids, .count = count, .group = parent,
+            .flags = PUI_DEFER_CLOSE | (parent ? PUI_MODAL : 0),
+            .event = dismiss, .context = w, .canvas = qjs_canvas_event
+        };
+        result = gultall_ui_v2_open(&form, &w->handle);
+    }
+    if (result < 0)
+        goto failed;
+    if (w->handle > UINT32_MAX) {
+        gultall_ui_v2_close(w->handle);
+        result = -75;
+        goto failed;
+    }
+    w->next = windows;
+    windows = w;
+    return JS_NewUint32(ctx, w->handle);
+failed:
+    release(w);
+    return failure(ctx, result);
+}
+
+enum { CLOSE, INVALIDATE, FOCUS, CAPTURE, DISPLAY };
+static JSValue operation(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args, int op) {
+    uint32_t handle, id;
+    if (painting)
+        return JS_ThrowTypeError(ctx, "window operation during paint");
+    if (op == DISPLAY) {
+        int64_t rc = windows ? gultall_ui_v2_update_display() : 0;
+        return rc < 0 || JS_HasException(ctx) ? failure(ctx, rc) : JS_UNDEFINED;
+    }
+    if (number(ctx, args[0], &handle)
+        || (op >= FOCUS && number(ctx, args[1], &id))
+        || (op == CAPTURE && !JS_IsBool(args[2])))
+        return failure(ctx, -22);
+    Window **slot = lookup(handle);
+    if (!*slot)
+        return failure(ctx, -116);
+    int64_t rc;
+    if (op == CLOSE) {
+        rc = gultall_ui_v2_close(handle);
+        if (!rc) {
+            Window *w = *slot;
+            *slot = w->next;
+            release(w);
+        }
+    } else if (op == INVALIDATE)
+        rc = gultall_ui_v2_invalidate(handle);
+    else if (op == FOCUS)
+        rc = gultall_ui_v2_focus(handle, id);
+    else
+        rc = gultall_ui_v2_capture_pointer(handle, id, JS_ToBool(ctx, args[2]));
+    return rc < 0 ? failure(ctx, rc) : JS_UNDEFINED;
+}
+
+static const JSCFunctionListEntry methods[] = {
+    JS_CFUNC_MAGIC_DEF("open", 6, create, 0),
+    JS_CFUNC_MAGIC_DEF("message", 7, create, 1),
+    JS_CFUNC_MAGIC_DEF("close", 1, operation, CLOSE),
+    JS_CFUNC_MAGIC_DEF("invalidate", 1, operation, INVALIDATE),
+    JS_CFUNC_MAGIC_DEF("focus", 2, operation, FOCUS),
+    JS_CFUNC_MAGIC_DEF("capturePointer", 3, operation, CAPTURE),
+    JS_CFUNC_MAGIC_DEF("updateDisplay", 0, operation, DISPLAY),
+};
+
+int qjs_window_init(JSContext *ctx) {
+    if (owner) {
+        JS_ThrowTypeError(ctx, "desktop already active");
+        return -1;
+    }
+    JSValue api = JS_NewObject(ctx);
+    if (JS_IsException(api)
+        || JS_SetPropertyFunctionList(ctx, api, methods, sizeof(methods) / sizeof(*methods)) < 0) {
+        JS_FreeValue(ctx, api);
+        return -1;
+    }
+    JSValue global = JS_GetGlobalObject(ctx);
+    int result = JS_SetPropertyStr(ctx, global, "NativeWindow", api);
+    JS_FreeValue(ctx, global);
+    if (result < 0)
+        return -1;
+    owner = ctx;
+    return 0;
+}
+
+void qjs_window_destroy(JSContext *ctx) {
+    if (ctx != owner)
+        return;
+    while (windows) {
+        Window *w = windows;
+        windows = w->next;
+        gultall_ui_v2_close(w->handle);
+        release(w);
+    }
+    while (first) {
+        Event *e = first;
+        first = e->next;
+        JS_FreeValue(ctx, e->value);
+        free(e);
+    }
+    tail = &first;
+    owner = NULL;
+}

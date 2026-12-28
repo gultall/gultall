@@ -1,6 +1,10 @@
 //! One UI continuation serves all connections. A process generation, never
 //! a slot or address, is paired with the caller's stable control identity.
 use super::*;
+use crate::{Choice, Message, wire::MessageConfig};
+const TOOL: u32 = 1;
+const MODAL: u32 = 2;
+const DEFER_CLOSE: u32 = 4;
 use core::cell::UnsafeCell;
 
 type Event = extern "C" fn(Context, u64, u64, u32, Span<u8>) -> i64;
@@ -22,12 +26,26 @@ struct Descriptor {
 }
 
 pub(super) struct Instance {
-    generation: u64,
-    ids: &'static [u64],
+    pub(super) generation: u64,
+    pub(super) ids: &'static [u64],
     event: Option<Event>,
+    flags: u32,
+    pub(super) message: Option<Message<'static>>,
+    pub(super) canvas: Option<canvas::Callback>,
 }
 
 impl Instance {
+    pub(super) fn dismiss(&self, context: Context, choice: Choice) -> i64 {
+        if self.flags & DEFER_CLOSE == 0 {
+            return 1;
+        }
+        self.event.map_or(1, |f| {
+            f(context, self.generation, 0, choice as u32, Span::default())
+        })
+    }
+    pub(super) fn escape(&self) -> bool {
+        self.flags & MODAL != 0
+    }
     pub(super) fn notify(&self, context: Context, index: usize, value: u32, text: Span<u8>) -> i64 {
         self.event.map_or(0, |f| {
             f(context, self.generation, self.ids[index], value, text)
@@ -64,8 +82,19 @@ impl Session {
             .ok_or(-116)
     }
 
-    unsafe fn open(&mut self, d: &Descriptor, generation: u64) -> Result<()> {
-        if d.reserved != 0 || d.flags > 1 || (d.group == 0 && d.flags == 1) {
+    unsafe fn open(
+        &mut self,
+        d: &Descriptor,
+        generation: u64,
+        canvas: Option<canvas::Callback>,
+        message: Option<Message<'static>>,
+    ) -> Result<()> {
+        if d.reserved != 0
+            || d.flags & !(TOOL | MODAL | DEFER_CLOSE) != 0
+            || d.flags & (TOOL | MODAL) == TOOL | MODAL
+            || (d.group == 0 && d.flags & (TOOL | MODAL) != 0)
+            || (d.flags & DEFER_CLOSE != 0 && d.event.is_none())
+        {
             return Err(-22);
         }
         // SAFETY: the caller retains descriptors, title and IDs until close.
@@ -86,15 +115,28 @@ impl Session {
         }
         let menus = Menus::standard(title)?;
         // SAFETY: descriptors and their captions remain live through disposal.
-        let mut form = unsafe { build(d.width, d.height, d.controls, d.count, d.context, menus)? };
+        let mut form = unsafe {
+            build(
+                d.width,
+                d.height,
+                d.controls,
+                d.count,
+                d.context,
+                menus,
+                canvas.is_some(),
+            )?
+        };
         form.instance = Some(Instance {
             generation,
             ids,
             event: d.event,
+            flags: d.flags,
+            message,
+            canvas,
         });
         let size = form.size;
         self.peers.reserve_additional(1)?;
-        let tool = d.flags == 1;
+        let tool = d.flags & TOOL != 0;
         let client = if d.group == 0 {
             let directory = login_directory()?;
             Client::connect_fitted(directory.0, form)?
@@ -103,7 +145,18 @@ impl Session {
             if peer.tool {
                 return Err(-22);
             }
-            Client::connect_sibling(&peer.window.client, form, tool)?
+            if d.flags & MODAL != 0 {
+                Client::connect_owned(
+                    &peer.window.client,
+                    form,
+                    OWNED_CLOSE_CHROME
+                        | CONNECTION_SERIAL
+                        | CONNECTION_LOCK_STATE
+                        | CONNECTION_CLICK_TIMING,
+                )?
+            } else {
+                Client::connect_sibling(&peer.window.client, form, tool)?
+            }
         };
         client.open_configured(title.as_bytes(), &[], size)?;
         // First publication is deferred to pump, after the handle is returned.
@@ -198,15 +251,22 @@ unsafe extern "C" fn gultall_ui_v2_open(descriptor: *const Descriptor, out: *mut
         return -22;
     };
     *out = 0;
-    if descriptor.is_null()
-        // SAFETY: size is the first field of every descriptor version.
-        || unsafe { descriptor.cast::<usize>().read() } != size_of::<Descriptor>()
-    {
+    if descriptor.is_null() {
         return -22;
     }
+    // SAFETY: size identifies the original descriptor prefix and, if present,
+    // the optional function pointer immediately following its aligned context.
+    let canvas = match unsafe { descriptor.cast::<usize>().read() } {
+        n if n == size_of::<Descriptor>() => None,
+        n if n == size_of::<Descriptor>() + size_of::<Option<canvas::Callback>>() => {
+            // SAFETY: size includes this field. Both structures have pointer alignment.
+            unsafe { descriptor.add(1).cast::<Option<canvas::Callback>>().read() }
+        }
+        _ => return -22,
+    };
     access(true, |session, generation| {
-        // SAFETY: size identifies this descriptor and caller retains its spans.
-        unsafe { session.open(&*descriptor, generation)? };
+        // SAFETY: caller retains the descriptor spans until disposal.
+        unsafe { session.open(&*descriptor, generation, canvas, None)? };
         *out = generation;
         Ok(0)
     })
@@ -242,4 +302,97 @@ extern "C" fn gultall_ui_v2_invalidate(handle: u64) -> i64 {
             .dirty = true;
         Ok(0)
     })
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gultall_ui_v2_message(
+    owner: u64,
+    config: *const MessageConfig,
+    event: Option<Event>,
+    context: Context,
+    out: *mut u64,
+) -> i64 {
+    // SAFETY: the caller lends disjoint input and output records for this call.
+    let Some(out) = (unsafe { out.as_mut() }) else {
+        return -22;
+    };
+    *out = 0;
+    // SAFETY: caller supplies a live configuration.
+    let Some(config) = (unsafe { config.as_ref() }) else {
+        return -22;
+    };
+    access(true, |session, generation| {
+        // SAFETY: caller keeps all message strings live until disposal.
+        let message = unsafe { crate::provider::decode_message(config)? };
+        let (width, height) = message.size();
+        let d = Descriptor {
+            size: size_of::<Descriptor>(),
+            title: config.title,
+            width: width as u32,
+            height: height as u32,
+            controls: core::ptr::null(),
+            ids: core::ptr::null(),
+            count: 0,
+            group: owner,
+            flags: MODAL | DEFER_CLOSE,
+            reserved: 0,
+            event,
+            context,
+        };
+        // SAFETY: no borrowed controls. The title lives as long as the message.
+        unsafe { session.open(&d, generation, None, Some(message))? };
+        *out = generation;
+        Ok(0)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gultall_ui_v2_update_display() -> i64 {
+    access(false, |session, _| {
+        for peer in session.peers.iter_mut() {
+            peer.window.paint(&mut session.font)?;
+        }
+        Ok(0)
+    })
+}
+
+fn canvas_control(handle: u64, id: u64, capture: Option<bool>) -> i64 {
+    access(false, |session, _| {
+        let peer = &session.peers[session.index(handle)?];
+        let mut form = peer.window.client.state.borrow_mut();
+        let i = form
+            .instance
+            .as_ref()
+            .ok_or(-116)?
+            .ids
+            .iter()
+            .position(|&x| x == id)
+            .ok_or(-116)?;
+        if form.controls[i].control.kind != CANVAS {
+            return Err(-22);
+        }
+        match capture {
+            None => {
+                form.focus = Some(i);
+                form.dirty = true;
+            }
+            Some(true) => form.capture = Some(i),
+            Some(false) if form.capture == Some(i) => form.capture = None,
+            Some(false) => {}
+        }
+        Ok(0)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gultall_ui_v2_focus(handle: u64, id: u64) -> i64 {
+    canvas_control(handle, id, None)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn gultall_ui_v2_capture_pointer(handle: u64, id: u64, enabled: u32) -> i64 {
+    if enabled > 1 {
+        return -22;
+    }
+    canvas_control(handle, id, Some(enabled != 0))
 }

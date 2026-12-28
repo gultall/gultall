@@ -92,3 +92,39 @@ under QEMU TCG took 19,793 ms cold and 6,480 ms for the edit and recheck.
 The compiler had 464,912,384 resident bytes after rechecking. These values
 include processing the ES2022 declaration set. They warrant measuring
 memory pressure alongside latency before setting IDE service budgets.
+
+## Canvas and controls
+
+In a new writable guest directory, try the [Canvas example](../../userspace/examples/canvas.ts).
+
+```sh
+cp /usr/share/examples/canvas.ts .
+qjs /usr/share/typescript/bootstrap.mjs canvas.ts
+qjs --app canvas.js
+```
+
+The system build runs the same bootstrap under a host build of the pinned
+QuickJS shell. With `--declaration` before the input names the bootstrap also
+emits sibling `.d.ts` files. The installed compiler resolves `gultall/graphics`
+and `gultall/ui` from these SDK declarations. Look in `/usr/share/gultall` for
+the implementation, including the [standard Button](../../userspace/studio/ui/ui.ts)
+built on [Canvas](../../userspace/studio/ui/graphics.ts).
+
+Give each control a positive unique ID, position and extent in pixels below
+the 24-pixel menu bar. Resize flags combine stretch X (1), stretch Y (2),
+move right (4) and move down (8). Tab and Shift+Tab follow the form's control
+array. Use `focus()` to move focus directly and `invalidate()` to request a
+fresh frame after state changes. Key and pointer events carry native scan
+or button codes. Pointer coordinates are relative to the control and can go
+negative. Press starts capture through release or cancellation. Call
+`capturePointer(false)` to release early or `capturePointer()` to request
+routing within the window.
+
+Draw synchronously in `onPaint` using the event's current size and focus
+state. Colors are RGB integers. Images take a tightly packed RGBA8 ArrayBuffer.
+Text uses a 15-pixel font with a baseline Y coordinate. `clip` returns an
+intersected view in the same coordinates. All drawing stays inside the
+control. Retaining a view past the callback or across an await makes drawing
+throw ReferenceError. Detached controls likewise reject window operations.
+The [native ABI](../../userspace/libraries/ui.h) returns -116 for a retired
+paint token. Older v2 descriptors remain valid for their original controls.

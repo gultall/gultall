@@ -152,40 +152,46 @@ unsafe extern "C" fn gultall_ui_v1_picker_create(
     })
 }
 
+/// The caller retains all string spans through the returned dialog's lifetime.
+pub(crate) unsafe fn decode_message<'a>(config: &MessageConfig) -> Result<Message<'a>> {
+    if config.size != size_of::<MessageConfig>() || config.reserved != 0 {
+        return Err(-22);
+    }
+    // SAFETY: the caller borrows the title, line records and their contents.
+    let (title, supplied) = unsafe { (config.title.utf8()?, config.lines.get()?) };
+    // The extra descriptor belongs to the button, outside the eight body lines.
+    let (buttons, supplied) = match config.buttons {
+        0 => (Buttons::Ok, supplied),
+        1 => (Buttons::OkCancel, supplied),
+        2 => (Buttons::YesNo, supplied),
+        3 => (Buttons::DiscardCancel, supplied),
+        4 => (Buttons::SaveDiscardCancel, supplied),
+        // Preserve the original v1 numeric request for already-linked clients.
+        5 => (Buttons::CustomCancel("End Process"), supplied),
+        6 => {
+            let (label, lines) = supplied.split_first().ok_or(-22)?;
+            // SAFETY: the caption has the same lifetime as a message line.
+            (Buttons::CustomCancel(unsafe { label.utf8()? }), lines)
+        }
+        _ => return Err(-22),
+    };
+    let mut lines = [""; 8];
+    let lines = lines.get_mut(..supplied.len()).ok_or(-22)?;
+    for (line, bytes) in lines.iter_mut().zip(supplied) {
+        // SAFETY: the caller borrows this line's UTF-8 bytes.
+        *line = unsafe { bytes.utf8()? };
+    }
+    let icon = Icon::decode(config.icon).ok_or(-22)?;
+    let choice = Choice::decode(config.default_choice).ok_or(-22)?;
+    Message::new(title, lines, icon, buttons, choice)
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn gultall_ui_v1_message_create(config: &MessageConfig, out: &mut Handle) -> i64 {
     status(|| {
         *out = ptr::null_mut();
-        if config.size != size_of::<MessageConfig>() || config.reserved != 0 {
-            return Err(-22);
-        }
-        // SAFETY: the caller borrows the title, line records and their contents.
-        let (title, supplied) = unsafe { (config.title.utf8()?, config.lines.get()?) };
-        // The extra descriptor belongs to the button, outside the eight body lines.
-        let (buttons, supplied) = match config.buttons {
-            0 => (Buttons::Ok, supplied),
-            1 => (Buttons::OkCancel, supplied),
-            2 => (Buttons::YesNo, supplied),
-            3 => (Buttons::DiscardCancel, supplied),
-            4 => (Buttons::SaveDiscardCancel, supplied),
-            // Preserve the original v1 numeric request for already-linked clients.
-            5 => (Buttons::CustomCancel("End Process"), supplied),
-            6 => {
-                let (label, lines) = supplied.split_first().ok_or(-22)?;
-                // SAFETY: the caption has the same lifetime as a message line.
-                (Buttons::CustomCancel(unsafe { label.utf8()? }), lines)
-            }
-            _ => return Err(-22),
-        };
-        let mut lines = [""; 8];
-        let lines = lines.get_mut(..supplied.len()).ok_or(-22)?;
-        for (line, bytes) in lines.iter_mut().zip(supplied) {
-            // SAFETY: the caller borrows this line's UTF-8 bytes.
-            *line = unsafe { bytes.utf8()? };
-        }
-        let icon = Icon::decode(config.icon).ok_or(-22)?;
-        let choice = Choice::decode(config.default_choice).ok_or(-22)?;
-        let message = Message::new(title, lines, icon, buttons, choice)?;
+        // SAFETY: caller retains the supplied strings until destruction.
+        let message = unsafe { decode_message(config)? };
         *out = Owned::allocate(Dialog::Message(message))?;
         Ok(())
     })
