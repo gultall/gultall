@@ -35,7 +35,7 @@ export class Button extends Label {
             if (e.code===272) { this.pressed=true; this.invalidate(); }
         };
         this.onPointerCancel=()=>this.release(false);
-        this.onPointerUp=e=>this.release(e.code===272 && e.x>=0 && e.x<e.width && e.y>=0 && e.y<e.height);
+        this.onPointerUp=e=>this.release(e.inside!==false && e.code===272 && e.x>=0 && e.x<e.width && e.y>=0 && e.y<e.height);
         this.onKeyDown=e=>{ if (!e.repeat && [28,57,96].includes(e.code)) this.click(); };
     }
     override preferredSize(measure:Measure):[number,number] {
@@ -76,7 +76,7 @@ export class RadioButton extends CheckBox {
     group="";
     private members():RadioButton[] {
         return this.siblings.filter((c):c is RadioButton=>c instanceof RadioButton &&
-                                      c.group===this.group && c.enabled);
+                                      c.group===this.group && c.visible && c.enabled);
     }
     override onKeyDown=(e:KeyEvent)=>{
         if ([28,57,96].includes(e.code)) this.click();
@@ -283,7 +283,7 @@ export class TextBox extends Canvas {
     private dragging=false;
     private reveal=true;
     private left=0;
-    private advances:number[][]=[];
+    private advances:{start:number,widths:number[]}[]=[];
     topLine=0;
     readOnly=false;
     onChange?:Change;
@@ -355,10 +355,10 @@ export class TextBox extends Canvas {
     private point(x:number,y:number,extend:boolean) {
         const lines=this.value.split("\n");
         const line=Math.max(0,Math.min(lines.length-1,this.topLine+Math.floor((y-2)/this.row)));
-        const widths=this.advances[line]??[];
+        const {start,widths}=this.advances[line]??{start:0,widths:[]};
         let i=0;
         while (i+1<widths.length && x-5+this.left>=(widths[i]+widths[i+1])/2) i++;
-        const to=lines.slice(0,line).reduce((sum,s)=>sum+Array.from(s).length+1,0)+i;
+        const to=lines.slice(0,line).reduce((sum,s)=>sum+Array.from(s).length+1,0)+start+i;
         this.select(extend?this.anchor:to,to);
     }
     override onPointerDown:Canvas["onPointerDown"]=e=>{
@@ -397,12 +397,23 @@ export class TextBox extends Canvas {
                 }
                 field.text(x,y+this.fontSize,text,ink,this.fontSize);
                 if (focused && i===line) field.fillRect(x+pos,y,1,this.row,ink);
-                const advances=[0];
-                for (const ch of chars) {
-                    advances.push(advances[advances.length-1]+width(ch));
-                    if (advances[advances.length-1]+x>w) break;
+                // Match the caret's whole-prefix rounding. Skip the scrolled
+                // prefix with a binary search before measuring visible stops.
+                const prefixWidth=(end:number)=>width(chars.slice(0,end).join(""));
+                let lo=0,hi=n;
+                while (this.left && hi-lo>1) {
+                    const mid=Math.floor((lo+hi)/2);
+                    if (prefixWidth(mid)<this.left) lo=mid;
+                    else hi=mid;
                 }
-                this.advances[i]=advances;
+                const widths=[lo?prefixWidth(lo):0];
+                let prefix=chars.slice(0,lo).join("");
+                for (let j=lo;j<n;j++) {
+                    prefix+=chars[j];
+                    widths.push(width(prefix));
+                    if (widths[widths.length-1]+x>w) break;
+                }
+                this.advances[i]={start:lo,widths};
             }
             start+=n+1;
         }

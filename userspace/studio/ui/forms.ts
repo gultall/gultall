@@ -1,6 +1,6 @@
 import {windowSettings, type Geometry} from "./services.js";
 import {Canvas,Graphics,type CanvasEvent,type Rect} from "./graphics.js";
-import {controlsIn,layout,Panel,type Placement} from "./layout.js";
+import {controlsIn,arrangeControls,Panel} from "./layout.js";
 
 interface Host {
     peer(receiver:object):number;
@@ -147,10 +147,12 @@ export class Form {
         }
     };
 
-    private placements:Placement[]=[];
+    private measured=new Map<Canvas,[number,number]>();
+    private clientWidth=0;
+    private clientHeight=0;
     private focused?:Canvas;
     private capture?:Canvas;
-    private stops:Canvas[]=[];
+
     get activeControl():Canvas|undefined { return this.focused; }
 
     private select(c?:Canvas):void {
@@ -161,22 +163,42 @@ export class Form {
     }
 
     private route(event:CanvasEvent):void {
-        if (event.type==="paint") {
-            const {width,height,draw}=event;
-            const g=new Graphics(draw,0,0,width,height);
-            const placements=this.placements=layout(this.controls,this.width,this.height-24,
-                                                     width,height,(s,n)=>g.measureText(s,n));
-            const eligible=new Set(placements.filter(p=>p.enabled && p.clip.width && p.clip.height)
-                                              .map(p=>p.control));
-            this.stops=[];
-            const order=(controls:Canvas[])=>{
-                for (const c of [...controls].sort((a,b)=>a.tabIndex-b.tabIndex)) {
-                    if (eligible.has(c) && c.tabStop) this.stops.push(c);
-                    if (c instanceof Panel) order(c.children);
-                }
-            };
-            order(this.controls);
-            if (!this.focused || !eligible.has(this.focused)) this.focused=this.stops[0];
+        const g=event.type==="paint"?new Graphics(event.draw,0,0,event.width,event.height):undefined;
+        if (g) {
+            this.clientWidth=event.width;
+            this.clientHeight=event.height;
+            this.measured.clear();
+        }
+        // Input can arrive before an invalidated frame is painted. Reevaluate
+        // the tree and clips with the last native measurements in that gap.
+        const placements=arrangeControls(this.controls,this.width,this.height-24,
+            this.clientWidth,this.clientHeight,c=>{
+                if (g) this.measured.set(c,c.preferredSize((s,n)=>g.measureText(s,n)));
+                return this.measured.get(c)??[c.width,c.height];
+            });
+        const eligible=new Set(placements.filter(p=>p.enabled && p.clip.width && p.clip.height)
+                                         .map(p=>p.control));
+        const stops:Canvas[]=[];
+        const order=(controls:Canvas[])=>{
+            for (const c of [...controls].sort((a,b)=>a.tabIndex-b.tabIndex)) {
+                if (eligible.has(c) && c.tabStop) stops.push(c);
+                if (c instanceof Panel) order(c.children);
+            }
+        };
+        order(this.controls);
+        if (!this.focused || !eligible.has(this.focused)) {
+            this.focused?.dismissPopup();
+            this.focused=stops[0];
+        }
+        if (this.capture && !eligible.has(this.capture)) {
+            const c=this.capture;
+            this.capture=undefined;
+            c.dispatch({type:"pointerCancel",width:c.bounds.width,height:c.bounds.height,
+                        x:0,y:0,code:0,ctrl:false,shift:false,focused:false});
+            if (!this.handle || event.type==="pointerUp" || event.type==="pointerCancel") return;
+        }
+        if (event.type==="paint" && g) {
+            const {height,draw}=event;
             for (const {control:c,bounds:b,clip} of placements) {
                 if (!clip.width || !clip.height) continue;
                 // Keep drawing local, even for controls clipped on the leading edge.
@@ -194,9 +216,9 @@ export class Form {
         }
         if (event.type==="keyDown" || event.type==="keyUp") {
             if (event.code===15 && !event.ctrl) {
-                if (event.type==="keyDown" && this.stops.length) {
-                    const n=this.stops.length,i=this.focused?this.stops.indexOf(this.focused):-1;
-                    this.select(this.stops[(i+n+(event.shift?-1:1))%n]);
+                if (event.type==="keyDown" && stops.length) {
+                    const n=stops.length,i=this.focused?stops.indexOf(this.focused):-1;
+                    this.select(stops[(i+n+(event.shift?-1:1))%n]);
                 }
                 return;
             }
@@ -207,25 +229,29 @@ export class Form {
         if (!("x" in event)) return;
         const hit=(r:Rect)=>event.x>=r.x && event.x<r.x+r.width &&
                            event.y>=r.y && event.y<r.y+r.height;
-        if (event.type==="pointerDown" && this.focused) {
+        if ((event.type==="pointerDown" || event.type==="wheel") && this.focused) {
             const popup=this.focused.popup(event.height);
             if (popup && hit(popup)) {
-                this.focused.choosePopup(event.y-popup.y);
+                if (event.type==="wheel")
+                    this.focused.dispatch({...event,x:event.x-popup.x,y:event.y-popup.y,
+                                           width:popup.width,height:popup.height,focused:true});
+                else this.focused.choosePopup(event.y-popup.y);
                 return;
             }
-            if (popup && !hit(this.focused.bounds)) this.focused.dismissPopup();
+            if (event.type==="pointerDown" && popup && !hit(this.focused.bounds)) this.focused.dismissPopup();
         }
-        const target=this.capture ?? [...this.placements].reverse()
-            .find(p=>p.enabled && hit(p.clip))?.control;
+        const placement=this.capture?placements.find(p=>p.control===this.capture):
+            placements.reverse().find(p=>p.enabled && hit(p.clip));
         if (event.type==="pointerUp" || event.type==="pointerCancel") this.capture=undefined;
-        if (!target) return;
+        if (!placement) return;
+        const target=placement.control;
         if (event.type==="pointerDown") {
             this.capture=target;
             if (target.tabStop) this.select(target);
         }
         const b=target.bounds;
         target.dispatch({...event,x:event.x-b.x,y:event.y-b.y,width:b.width,height:b.height,
-                         focused:target===this.focused});
+                         inside:hit(placement.clip),focused:target===this.focused});
     }
 
     protected create(owner:number):number {

@@ -176,6 +176,8 @@ Import controls and the standalone `palette` metadata from `gultall/ui`.
 Each control takes a positive numeric ID unique within the form and its
 parent-relative x, y, width and height. Assign properties before showing it.
 The existing Canvas flags and Button caption argument continue to work.
+Flags 1 and 2 stretch width and height independently of flags 4 and 8,
+which move x and y with the parent and stop at zero.
 
 ```js
 import {Form, Panel, Memo, Button} from "gultall/ui";
@@ -204,16 +206,20 @@ sizes, with zero for unlimited maxima. Set autoSize for preferred sizes
 and fontSize for the UI font in pixels from 8 to 64. Call `invalidate()`
 after changing layout or display properties while open.
 
-FlowPanel wraps children to another row. GridPanel uses equal cells in
-row order and defaults to two columns. GroupBox adds a caption. TabControl
+FlowPanel wraps children to another row. Its preferred size fits a single
+row unless maxWidth requires wrapping. GridPanel uses equal cells in
+row order and defaults to two columns. Its preferred size allows the
+widest and tallest child, including margins, in each cell. GroupBox adds a caption. TabControl
 takes string `items` with a zero-based `selectedIndex`. Assign each child's
 `page` to its tab number. Splitter takes two panes and a pixel `position`.
 Set `horizontal` for stacked panes. Drag the divider or focus it and use arrows.
 
 Tab and Shift+Tab visit eligible controls in increasing `tabIndex` order
-within each container. Set `tabStop` false to skip one. `activeControl`
+within each container. Visibility, tab page, clipping and enabled state
+are checked before each input event. Captured button releases must be
+inside the ancestor clip to activate the button. Set `tabStop` false to skip one. `activeControl`
 identifies the focused control. Set `accessibleName` for non-captioned fields.
-RadioButton groups are local to siblings with equal `group`. Use arrows to
+RadioButton groups are local to siblings with equal `group`. Hidden members still belong to their group. Use arrows to
 select within a group, Space for CheckBox, and Enter or Space for Button.
 ListBox and ComboBox take string `items` and expose `selectedIndex`.
 Use arrows, Home, End and Page Up or Down. Space opens the combo list.

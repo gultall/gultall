@@ -55,6 +55,28 @@ let refused = false;
 try { ui.layout([body,body],80,60,1,1,measure); } catch { refused = true; }
 check(refused,"duplicate IDs");
 
+for (const Panel of [ui.FlowPanel,ui.GridPanel]) {
+    const p=new Panel(1,0,0,100,100);
+    p.autoSize=true;
+    p.children=[new ui.Button(2,0,0,60,20),new ui.Button(3,0,0,60,20)];
+    const cells=ui.layout([p],300,200,300,200,measure).slice(1);
+    check(cells.every(c=>c.clip.width===60 && c.clip.height===20),"panel preferred size");
+    if (p instanceof ui.FlowPanel) {
+        p.maxWidth=90;
+        ui.layout([p],300,200,300,200,measure);
+        check(p.bounds.height===40 && p.children[1].bounds.y===20,"wrapped preferred height");
+    }
+}
+for (let flags=0;flags<16;flags++) {
+    const c=new ui.Canvas(1,4,4,40,40,flags);
+    for (const delta of [20,-20,0]) {
+        ui.layout([c],100,100,100+delta,100+delta,measure);
+        const {x,y,width,height}=c.bounds;
+        check(x===(flags&4?Math.max(0,4+delta):4) && y===(flags&8?Math.max(0,4+delta):4) &&
+              width===(flags&1?40+delta:40) && height===(flags&2?40+delta:40),"flags "+flags);
+    }
+}
+
 const panel = new ui.GroupBox(11,8,6,404,260);
 panel.text = "Preferences";
 panel.anchors = ["left","right","top","bottom"];
