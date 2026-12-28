@@ -97,6 +97,15 @@ def windows(guest, screen, terminal, disk, out):
                and toolbox(im) == toolbox(opened))
     screen.key("y")
 
+    screen.click(tx + 16, ty - 12)
+    screen.see("tool-active", lambda im: dialog_active(im, tool, size))
+    screen.key("u")
+    screen.chord("alt", "tab")
+    screen.see("tool-hidden", lambda im: dialog_active(im, terminal, (512, 312)))
+    screen.chord("alt", "tab")
+    screen.see("tool-restored", lambda im: dialog_active(im, tool, size))
+    screen.key("v")
+
     # Close the original group member from a callback while the key-up
     # event is pending. The other instances must still receive input.
     for name, position, key in (("first", first, "a"), ("second", second, "b")):
@@ -111,7 +120,7 @@ def windows(guest, screen, terminal, disk, out):
     screen.key("z")
     screen.chord("alt", "f4")
     snapshot = wait_file(guest, disk, out, "/home/user/windows-ok", b"yes")
-    assert read(snapshot, "/home/user/result") == b"2 x\n2 xy\n0 a\n1 b\n2 xyz\n"
+    assert read(snapshot, "/home/user/result") == b"2 x\n2 xy\n3 u\n3 uv\n0 a\n1 b\n2 xyz\n"
     terminal_focus(screen, terminal)
 
 

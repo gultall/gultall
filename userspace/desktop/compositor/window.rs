@@ -200,6 +200,7 @@ struct Window {
     // Modal descendants inherit both properties of their own root.
     application: u64,
     tool: bool,
+    restore_tool: bool,
     chrome: Chrome,
     // Minimizing only affects visibility. A maximized window retains the
     // normal rectangle, including while minimized.
@@ -578,12 +579,15 @@ impl Windows {
     }
 
     fn visible(&self, index: usize) -> bool {
+        self.visible_with(index, self.active)
+    }
+
+    fn visible_with(&self, index: usize, active: Option<usize>) -> bool {
         self.window_key(index).is_some_and(|key| {
             let window = self.windows[index].as_ref().unwrap();
             self.live(key)
                 && (!window.tool
-                    || self
-                        .active
+                    || active
                         .and_then(|i| self.windows[i].as_ref())
                         .is_some_and(|active| active.application == window.application)
                         && self.recent.iter().any(|&i| {
@@ -683,6 +687,7 @@ impl Windows {
             id: self.next_id,
             application,
             tool,
+            restore_tool: false,
             owner,
             root,
             chrome: Chrome {
@@ -815,39 +820,60 @@ impl Windows {
     }
 
     fn focus(&mut self, next: Option<usize>) {
-        let next = next.filter(|&i| self.visible(i)).and_then(|index| {
-            let target = self.windows[index].as_ref().unwrap();
-            let root = target.root;
-            // Stable partition keeps modal families contiguous. Raise every
-            // sibling, then the requested family, keeping tools above documents.
-            // Scratch storage was funded at slot admission, outside dispatch.
-            self.stacking.clear();
-            for rank in 0..=4 {
-                for &i in &self.order[..self.count] {
-                    let w = self.windows[i].as_ref().unwrap();
-                    let layer = if w.application != target.application {
-                        0
-                    } else {
-                        1 + 2 * u8::from(w.tool) + u8::from(w.root == root)
-                    };
-                    if layer == rank {
-                        self.stacking.push(i);
+        self.focus_with(next, self.active);
+    }
+
+    // Evaluate tool visibility against the incoming application on return,
+    // without delivering a transient focus event to its document.
+    fn focus_with(&mut self, next: Option<usize>, active: Option<usize>) {
+        let next = next
+            .filter(|&i| self.visible_with(i, active))
+            .and_then(|index| {
+                let target = self.windows[index].as_ref().unwrap();
+                let root = target.root;
+                // Stable partition keeps modal families contiguous. Raise every
+                // sibling, then the requested family, keeping tools above documents.
+                // Scratch storage was funded at slot admission, outside dispatch.
+                self.stacking.clear();
+                for rank in 0..=4 {
+                    for &i in &self.order[..self.count] {
+                        let w = self.windows[i].as_ref().unwrap();
+                        let layer = if w.application != target.application {
+                            0
+                        } else {
+                            1 + 2 * u8::from(w.tool) + u8::from(w.root == root)
+                        };
+                        if layer == rank {
+                            self.stacking.push(i);
+                        }
                     }
                 }
-            }
-            self.order[..self.count].copy_from_slice(&self.stacking);
-            let top = self.order[..self.count]
-                .iter()
-                .rev()
-                .copied()
-                .find(|&i| self.windows[i].as_ref().unwrap().root == root && self.visible(i));
-            if !target.tool {
-                let at = self.recent.iter().position(|&i| i == root.index).unwrap();
-                self.recent.copy_within(..at, 1);
-                self.recent[0] = root.index;
-            }
-            top
-        });
+                self.order[..self.count].copy_from_slice(&self.stacking);
+                let top = self.order[..self.count].iter().rev().copied().find(|&i| {
+                    self.windows[i].as_ref().unwrap().root == root && self.visible_with(i, active)
+                });
+                if let Some(at) = self.recent.iter().position(|&i| {
+                    if target.tool {
+                        self.windows[i].as_ref().unwrap().application == target.application
+                    } else {
+                        i == root.index
+                    }
+                }) {
+                    let document = self.recent[at];
+                    self.recent.copy_within(..at, 1);
+                    self.recent[0] = document;
+                }
+                // Keep the marker on the tool root so removal and slot reuse
+                // discard it, and closing a sibling document preserves it.
+                let application = target.application;
+                for &i in &self.order[..self.count] {
+                    let w = self.windows[i].as_mut().unwrap();
+                    if w.application == application && w.tool && w.owner.is_none() {
+                        w.restore_tool = w.root == root;
+                    }
+                }
+                top
+            });
         if self.active == next {
             return;
         }
@@ -898,11 +924,9 @@ impl Windows {
             if !alt {
                 let target = self.switch_order[self.switch_selected];
                 self.switch_order.clear();
-                let unchanged = self.active.is_some_and(|index| {
-                    self.windows[index].as_ref().unwrap().root.index == target
-                });
-                self.activate(target);
-                if unchanged {
+                let previous = self.active;
+                self.switch_to(target);
+                if self.active == previous {
                     self.menu_boundary();
                 }
             } else if down && code == 1 {
@@ -950,6 +974,29 @@ impl Windows {
             .rev()
             .copied()
             .find(|&i| self.visible(i))
+    }
+
+    fn switch_to(&mut self, document: usize) {
+        // Only the most recent task of this application represents a
+        // return to its tool. Other documents are explicit selections.
+        let application = self.windows[document].as_ref().unwrap().application;
+        let recent = self
+            .recent
+            .iter()
+            .copied()
+            .find(|&i| self.windows[i].as_ref().unwrap().application == application);
+        if recent == Some(document)
+            && let Some(&tool) = self.order[..self.count].iter().find(|&&i| {
+                let w = self.windows[i].as_ref().unwrap();
+                w.application == application
+                    && w.restore_tool
+                    && self.visible_with(i, Some(document))
+            })
+        {
+            self.focus_with(Some(tool), Some(document));
+        } else {
+            self.activate(document);
+        }
     }
 
     fn activate(&mut self, index: usize) {
@@ -2083,6 +2130,51 @@ mod tests {
         assert!(w.grab.is_none());
         assert!(!w.visible(3));
         assert_eq!(w.active, Some(0));
+    }
+
+    #[test]
+    fn switcher_restores_only_the_live_focused_tool() {
+        let mut w = with_slots(3);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create(0, title, 248, 148);
+        w.create(1, title, 248, 148);
+        let add_tool = |w: &mut Windows| {
+            w.create_with_options(2, title, 248, 148, CONNECTION_SERIAL | GROUP_TOOL, None);
+            w.join_application(2, w.document_application(1).unwrap());
+            w.publish(2);
+        };
+        let switch = |w: &mut Windows, expected| {
+            assert!(w.switch_key(15, true, true, false, false));
+            assert!(w.switch_key(56, false, false, false, false));
+            assert_eq!(w.active, Some(expected));
+        };
+        add_tool(&mut w);
+        w.focus(Some(2));
+        switch(&mut w, 0);
+        switch(&mut w, 2);
+        assert_eq!(&*w.recent, &[1, 0]);
+
+        w.activate(1);
+        assert_eq!(w.active, Some(1));
+        switch(&mut w, 0);
+        switch(&mut w, 1);
+
+        // A replacement tool in the same group must not inherit focus.
+        w.focus(Some(2));
+        switch(&mut w, 0);
+        w.remove(2);
+        add_tool(&mut w);
+        switch(&mut w, 1);
+
+        // Reusing the last document slot must not revive its old group.
+        w.focus(Some(2));
+        switch(&mut w, 0);
+        w.remove(1);
+        w.create(1, title, 248, 148);
+        switch(&mut w, 0);
+        switch(&mut w, 1);
+        assert!(!w.visible(2));
     }
 
     #[test]
