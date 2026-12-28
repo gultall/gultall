@@ -4,12 +4,13 @@ use super::storage::Buffer;
 use crate::desktop::{
     CONNECTION_BUTTON_CANCEL, CONNECTION_CLICK_TIMING, CONNECTION_DESKTOP_DROP,
     CONNECTION_FILE_DRAG, CONNECTION_FIT_INITIAL_WINDOW, CONNECTION_LOCK_STATE,
-    CONNECTION_REPEAT_TAB, CONNECTION_SERIAL, Configure, FILE_DRAG_TIMEOUT, GROUP_TOOL,
-    OWNED_CLOSE_CHROME, OWNED_PLAIN_CHROME, WINDOW_BUTTON, WINDOW_BUTTON_CANCEL, WINDOW_CLOSE,
-    WINDOW_CONFIGURE, WINDOW_CONFIGURE_SERIAL, WINDOW_DESKTOP_DROP, WINDOW_FILE_DESTINATION,
-    WINDOW_FILE_END, WINDOW_FILE_HOVER, WINDOW_FILE_HOVER_COPY, WINDOW_FILE_HOVER_MOVE,
-    WINDOW_FILE_LEAVE, WINDOW_FILE_PRESS, WINDOW_FILE_RELEASE, WINDOW_KEY, WINDOW_LOCK_STATE,
-    WINDOW_MENU_DISMISS, WINDOW_MOTION, WINDOW_RESET, WINDOW_WHEEL, header,
+    CONNECTION_REPEAT_TAB, CONNECTION_SERIAL, CONNECTION_VISIBILITY, Configure, FILE_DRAG_TIMEOUT,
+    GROUP_TOOL, OWNED_CLOSE_CHROME, OWNED_PLAIN_CHROME, VISIBILITY_COVERED, VISIBILITY_EXPOSED,
+    VISIBILITY_MINIMIZED, WINDOW_BUTTON, WINDOW_BUTTON_CANCEL, WINDOW_CLOSE, WINDOW_CONFIGURE,
+    WINDOW_CONFIGURE_SERIAL, WINDOW_DESKTOP_DROP, WINDOW_FILE_DESTINATION, WINDOW_FILE_END,
+    WINDOW_FILE_HOVER, WINDOW_FILE_HOVER_COPY, WINDOW_FILE_HOVER_MOVE, WINDOW_FILE_LEAVE,
+    WINDOW_FILE_PRESS, WINDOW_FILE_RELEASE, WINDOW_KEY, WINDOW_LOCK_STATE, WINDOW_MENU_DISMISS,
+    WINDOW_MOTION, WINDOW_RESET, WINDOW_VISIBILITY, WINDOW_WHEEL, header,
 };
 use gultall_syscall::BTN_LEFT;
 
@@ -192,6 +193,15 @@ pub(super) struct WindowKey {
     id: u64,
 }
 
+/// Only the event worker samples and acknowledges this state. A blocked
+/// receiver needs at most one update independent of the input ring.
+#[derive(Clone, Copy)]
+struct Visibility {
+    layout: u64,
+    current: u64,
+    sent: u64,
+}
+
 struct Window {
     id: u64,
     owner: Option<WindowKey>,
@@ -207,6 +217,7 @@ struct Window {
     normal_bounds: Option<Rect>,
     minimized: bool,
     published: bool,
+    visibility: Option<Visibility>,
     lock_events: bool,
     desktop_drop: bool,
     file_drag: bool,
@@ -394,6 +405,8 @@ pub(super) struct Windows {
     keyboard_capture: bool,
     next_id: u64,
     pub revision: u64,
+    // Changes to the stack or geometry, independent of content publications.
+    layout: u64,
     pointer: Point,
     active: Option<usize>,
     app_menu: bool,
@@ -429,6 +442,7 @@ impl Windows {
             keyboard_capture: false,
             next_id: 0,
             revision: 1,
+            layout: 1,
             pointer: Point { x: 0, y: 0 },
             active: None,
             app_menu: false,
@@ -496,6 +510,7 @@ impl Windows {
         }
         self.width = width;
         self.work_height = height;
+        self.layout += 1;
         self.pointer = pointer;
         self.input_reset();
         for index in 0..self.windows.len() {
@@ -548,8 +563,17 @@ impl Windows {
 
     /// Only mapped, still-owned windows may act as parents. Links point to
     /// earlier windows and are immutable, so walking them cannot cycle.
-    pub fn live(&self, mut key: WindowKey) -> bool {
+    pub fn live(&self, key: WindowKey) -> bool {
+        let mut budget = self.windows.len();
+        self.live_with_budget(key, &mut budget)
+    }
+
+    fn live_with_budget(&self, mut key: WindowKey, budget: &mut usize) -> bool {
         loop {
+            if *budget == 0 {
+                return false;
+            }
+            *budget -= 1;
             let Some(window) = self.windows.get(key.index).and_then(Option::as_ref) else {
                 return false;
             };
@@ -583,14 +607,20 @@ impl Windows {
     }
 
     fn visible_with(&self, index: usize, active: Option<usize>) -> bool {
+        let mut budget = usize::MAX;
+        self.visible_with_budget(index, active, &mut budget)
+    }
+
+    fn visible_with_budget(&self, index: usize, active: Option<usize>, budget: &mut usize) -> bool {
         self.window_key(index).is_some_and(|key| {
             let window = self.windows[index].as_ref().unwrap();
-            self.live(key)
+            self.live_with_budget(key, budget)
                 && (!window.tool
                     || active
                         .and_then(|i| self.windows[i].as_ref())
                         .is_some_and(|active| active.application == window.application)
-                        && self.recent.iter().any(|&i| {
+                        && self.recent.iter().take(*budget).any(|&i| {
+                            *budget -= 1;
                             // Removal revokes the window before pruning recent tasks.
                             self.windows[i].as_ref().is_some_and(|document| {
                                 document.application == window.application && !document.minimized
@@ -704,6 +734,11 @@ impl Windows {
             normal_bounds: None,
             minimized: false,
             published: false,
+            visibility: (options & CONNECTION_VISIBILITY != 0).then_some(Visibility {
+                layout: 0,
+                current: VISIBILITY_EXPOSED,
+                sent: VISIBILITY_EXPOSED,
+            }),
             lock_events: options & CONNECTION_LOCK_STATE != 0,
             desktop_drop: options & CONNECTION_DESKTOP_DROP != 0,
             file_drag: options & CONNECTION_FILE_DRAG != 0,
@@ -731,6 +766,7 @@ impl Windows {
             return;
         }
         window.published = true;
+        self.layout += 1;
         let (owner, root, tool) = (window.owner, window.root, window.tool);
         let at = if owner.is_some() {
             self.group(root).end
@@ -796,6 +832,7 @@ impl Windows {
             .unwrap();
         self.order.copy_within(at + 1..self.count, at);
         self.count -= 1;
+        self.layout += 1;
         if let Some(recent) = self.recent.iter().position(|&i| i == index) {
             self.recent.copy_within(recent + 1.., recent);
             self.recent.pop();
@@ -848,7 +885,10 @@ impl Windows {
                         }
                     }
                 }
-                self.order[..self.count].copy_from_slice(&self.stacking);
+                if self.order[..self.count] != *self.stacking {
+                    self.order[..self.count].copy_from_slice(&self.stacking);
+                    self.layout += 1;
+                }
                 let top = self.order[..self.count].iter().rev().copied().find(|&i| {
                     self.windows[i].as_ref().unwrap().root == root && self.visible_with(i, active)
                 });
@@ -886,6 +926,8 @@ impl Windows {
         self.keys.fill(0);
         self.repeat = None;
         self.app_menu = false;
+        // A focus change can hide or expose floating tools without reordering.
+        self.layout += 1;
         self.active = next;
         let deliver = !self.keyboard_captured();
         if let Some(index) = next {
@@ -1005,6 +1047,7 @@ impl Windows {
         let root = self.windows[index].as_ref().unwrap().root.index;
         let window = self.windows[root].as_mut().unwrap();
         self.revision += u64::from(window.minimized);
+        self.layout += u64::from(window.minimized);
         window.minimized = false;
         self.focus(Some(root));
     }
@@ -1016,6 +1059,7 @@ impl Windows {
         let root = self.windows[key.index].as_ref().unwrap().root.index;
         let window = self.windows[root].as_mut().unwrap();
         self.revision += u64::from(!window.minimized);
+        self.layout += u64::from(!window.minimized);
         window.minimized = true;
         if self.active.is_some_and(|i| !self.visible(i)) {
             self.cancel_held_input();
@@ -1034,6 +1078,7 @@ impl Windows {
             Control::Minimize => self.minimize(index),
             Control::MaximizeRestore => {
                 self.revision += 1;
+                self.layout += 1;
                 let bounds = if let Some(normal) = window.normal_bounds.take() {
                     normal
                 } else {
@@ -1196,6 +1241,7 @@ impl Windows {
         let window = self.windows[index].as_mut().unwrap();
         let before = window.chrome.bounds.content();
         let after = bounds.content();
+        self.layout += u64::from(window.chrome.bounds != bounds);
         window.chrome.bounds = bounds;
         if (before.w, before.h) != (after.w, after.h) {
             if let Some(serial) = &mut window.configure_serial {
@@ -2053,12 +2099,98 @@ impl Windows {
         self.windows[index].as_ref()?.configure()
     }
 
-    pub fn event_for(&self, index: usize) -> Option<(u64, Event)> {
-        self.windows[index].as_ref()?.mailbox.next()
+    /// Prove the clipped content is covered by opaque portions of higher
+    /// windows. Tile a horizontal strip from left to right, then skip down
+    /// to the first bottom edge. A gap or budget exhaustion means exposed.
+    fn covered(&self, index: usize, content: Rect) -> bool {
+        let area = content.intersection(Rect::new(0, 0, self.width, self.work_height));
+        if area.empty() {
+            return true;
+        }
+        // Cap scene-lock work even for adversarial fragmentation. This
+        // allows a 16-window stack to be scanned for each of 16 tiles.
+        let mut budget = 256;
+        let mut y = area.y;
+        while y < area.bottom() {
+            let mut x = area.x;
+            let mut bottom = area.bottom();
+            while x < area.right() {
+                let mut found = false;
+                for &i in self.order[..self.count].iter().rev() {
+                    if i == index || budget == 0 {
+                        return false;
+                    }
+                    let above = self.windows[i].as_ref().unwrap();
+                    let bounds = above.chrome.bounds;
+                    if !bounds.contains(Point { x, y }) {
+                        budget -= 1;
+                        continue;
+                    }
+                    if !self.visible_with_budget(i, self.active, &mut budget) {
+                        continue;
+                    }
+                    // Use the same opaque span as the painter. Rows in
+                    // the rounded ends can have a different span each.
+                    let radius = if above.normal_bounds.is_some() {
+                        0
+                    } else {
+                        crate::desktop_geometry::WINDOW_RADIUS
+                    };
+                    let inset = bounds.rounded_inset(y, radius);
+                    if !(bounds.x + inset..bounds.right() - inset).contains(&x) {
+                        continue;
+                    }
+                    x = bounds.right() - inset;
+                    let end = if (bounds.y + radius..bounds.bottom() - radius).contains(&y) {
+                        bounds.bottom() - radius
+                    } else {
+                        y + 1
+                    };
+                    bottom = bottom.min(end);
+                    found = true;
+                    break;
+                }
+                if !found {
+                    return false;
+                }
+            }
+            y = bottom;
+        }
+        true
+    }
+
+    pub fn event_for(&mut self, index: usize) -> Option<(u64, Event)> {
+        let window = self.windows[index].as_ref()?;
+        if let Some(event) = window.mailbox.next() {
+            return Some(event);
+        }
+        let mut state = window.visibility?;
+        // A configured window joins the stack only on first publication.
+        if !window.published {
+            return None;
+        }
+        if state.layout != self.layout {
+            state.layout = self.layout;
+            state.current = if window.minimized {
+                VISIBILITY_MINIMIZED
+            } else if self.covered(index, window.chrome.bounds.content()) {
+                VISIBILITY_COVERED
+            } else {
+                VISIBILITY_EXPOSED
+            };
+            self.windows[index].as_mut().unwrap().visibility = Some(state);
+        }
+        (state.current != state.sent).then_some((0, Event(WINDOW_VISIBILITY, state.current, 0)))
     }
 
     pub fn sent(&mut self, index: usize, sequence: u64, event: Event) {
         if let Some(window) = &mut self.windows[index] {
+            if event.0 == WINDOW_VISIBILITY {
+                // Layout may have changed while sending outside the lock.
+                // Record what arrived so the next sample corrects stale state.
+                window.visibility.as_mut().unwrap().sent = event.1;
+                return;
+            }
             window.mailbox.sent(sequence, event);
             if event.0 == WINDOW_FILE_DESTINATION
                 && window
@@ -2441,6 +2573,147 @@ mod tests {
             events.push(take(w, i));
         }
         events
+    }
+
+    #[test]
+    fn visibility_begins_after_publication_and_ignores_focus() {
+        let mut w = with_slots(2);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create_with_options(
+            0,
+            title,
+            300,
+            200,
+            CONNECTION_VISIBILITY | CONNECTION_SERIAL,
+            None,
+        );
+        assert!(w.event_for(0).is_none());
+        w.publish(0);
+        w.create(1, title, 300, 200);
+        assert!(drained(&mut w, 0).iter().all(|e| e.0 == WINDOW_RESET));
+        assert_eq!(w.active, Some(1));
+
+        let same = w.windows[0].as_ref().unwrap().chrome.bounds;
+        w.geometry(1, same);
+        assert_eq!(
+            take(&mut w, 0),
+            Event(WINDOW_VISIBILITY, VISIBILITY_COVERED, 0)
+        );
+        // Ordinary publications neither invalidate coverage nor notify again.
+        let layout = w.layout;
+        w.publish(1);
+        assert_eq!(w.layout, layout);
+        assert!(w.event_for(0).is_none());
+        w.activate(0);
+        assert!(drained(&mut w, 0).contains(&Event(WINDOW_VISIBILITY, VISIBILITY_EXPOSED, 0)));
+        // The old client gets only focus boundaries, even when fully covered.
+        assert!(drained(&mut w, 1).iter().all(|e| e.0 == WINDOW_RESET));
+    }
+
+    #[test]
+    fn hidden_application_tools_do_not_occlude_a_running_game() {
+        let mut w = with_slots(3);
+        let title = Title::new(b"Test").unwrap();
+        w.display(1000, 800, Point { x: 0, y: 0 });
+        w.create_with_options(0, title, 300, 200, CONNECTION_VISIBILITY, None);
+        assert_eq!(w.top_levels().count(), 1);
+        let bounds = w.windows[0].as_ref().unwrap().chrome.bounds;
+        w.create(1, title, 200, 150);
+        w.geometry(1, Rect::new(600, 300, 250, 200));
+        let app = w.document_application(1).unwrap();
+        w.create_with_options(2, title, 300, 200, CONNECTION_SERIAL | GROUP_TOOL, None);
+        w.join_application(2, app);
+        w.geometry(2, bounds);
+        w.publish(2);
+        assert!(drained(&mut w, 0).contains(&Event(WINDOW_VISIBILITY, VISIBILITY_COVERED, 0)));
+        w.focus(None);
+        assert!(!w.visible(2));
+        assert!(drained(&mut w, 0).contains(&Event(WINDOW_VISIBILITY, VISIBILITY_EXPOSED, 0)));
+        w.activate(1);
+        assert!(drained(&mut w, 0).contains(&Event(WINDOW_VISIBILITY, VISIBILITY_COVERED, 0)));
+    }
+
+    #[test]
+    fn coverage_requires_an_opaque_union_without_gaps() {
+        let mut w = with_slots(3);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create_with_options(0, title, 300, 200, CONNECTION_VISIBILITY, None);
+        w.create(1, title, 200, 300);
+        w.create(2, title, 200, 300);
+        let content = w.windows[0].as_ref().unwrap().chrome.bounds.content();
+        w.geometry(1, Rect::new(0, 0, 200, 300));
+        w.geometry(2, Rect::new(201, 0, 200, 300));
+        assert!(drained(&mut w, 0).iter().all(|e| e.0 == WINDOW_RESET));
+        w.geometry(2, Rect::new(200, 0, 200, 300));
+        assert_eq!(
+            take(&mut w, 0),
+            Event(WINDOW_VISIBILITY, VISIBILITY_COVERED, 0)
+        );
+        // The top left corner of the right-hand window is transparent.
+        w.geometry(2, Rect::new(200, content.y, 200, 300));
+        assert_eq!(
+            take(&mut w, 0),
+            Event(WINDOW_VISIBILITY, VISIBILITY_EXPOSED, 0)
+        );
+        w.control(2, Control::MaximizeRestore);
+        assert_eq!(
+            take(&mut w, 0),
+            Event(WINDOW_VISIBILITY, VISIBILITY_COVERED, 0)
+        );
+        w.remove(2);
+        assert_eq!(
+            take(&mut w, 0),
+            Event(WINDOW_VISIBILITY, VISIBILITY_EXPOSED, 0)
+        );
+    }
+
+    #[test]
+    fn visibility_delivery_tracks_races_and_does_not_consume_input() {
+        let mut w = with_slots(2);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create_with_options(0, title, 300, 200, CONNECTION_VISIBILITY, None);
+        w.create(1, title, 300, 200);
+        drained(&mut w, 0);
+        w.minimize(0);
+        let (seq, event) = w.event_for(0).unwrap();
+        assert_eq!(event, Event(WINDOW_VISIBILITY, VISIBILITY_MINIMIZED, 0));
+        // Retry with no new space, then restore while the send is in flight.
+        assert_eq!(w.event_for(0), Some((seq, event)));
+        w.activate(0);
+        w.input_reset();
+        w.sent(0, seq, event);
+        assert_eq!(take(&mut w, 0).0, WINDOW_RESET);
+        assert_eq!(
+            take(&mut w, 0),
+            Event(WINDOW_VISIBILITY, VISIBILITY_EXPOSED, 0)
+        );
+        w.minimize(0);
+        w.control(0, Control::Close);
+        let events = drained(&mut w, 0);
+        assert!(events.contains(&Event(WINDOW_CLOSE, 0, 0)));
+        assert!(events.contains(&Event(WINDOW_VISIBILITY, VISIBILITY_MINIMIZED, 0)));
+    }
+
+    #[test]
+    fn visibility_falls_back_to_exposed_when_the_stack_exceeds_the_budget() {
+        let mut w = with_slots(258);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create_with_options(0, title, 300, 200, CONNECTION_VISIBILITY, None);
+        w.create(1, title, 300, 200);
+        w.control(1, Control::MaximizeRestore);
+        assert!(drained(&mut w, 0).contains(&Event(WINDOW_VISIBILITY, VISIBILITY_COVERED, 0)));
+        for i in 2..258 {
+            w.create(i, title, 200, 150);
+            w.geometry(i, Rect::new(400, 0, 200, 150));
+        }
+        assert_eq!(
+            take(&mut w, 0),
+            Event(WINDOW_VISIBILITY, VISIBILITY_EXPOSED, 0)
+        );
     }
 
     fn click(w: &mut Windows, x: i32, y: i32) {

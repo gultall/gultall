@@ -6,6 +6,31 @@ Press Ctrl+Alt+Shift+Esc to restart the shell. The compositor consumes the recov
 
 Task buttons show the window's registered icon and title. Buttons for a minimized window still activate and restore it. Middle-clicking a task button requests its ordinary close operation. Middle-click a Quick Launch icon to unpin it, or use the existing right-click or Menu remove control. Press and release must target the same registration. This operation writes only the signed-in user's shortcut preferences. It preserves the other shortcuts' order and leaves running windows alone.
 
+## Window visibility notifications
+
+A managed top-level client can request `CONNECTION_VISIBILITY` (16384) on
+`CONNECT`. Start exposed and publish the first image normally. After that,
+the compositor sends `WINDOW_VISIBILITY` (57) when the state changes. The
+first argument is exposed (0), covered (1) or minimized (2). The second is
+zero. Focus and keyboard capture are independent of visibility. Clients
+must continue to process configure, close and heartbeat messages in every
+state. An older compositor can reject the option with EINVAL, in which
+case the bulk client retries without it and keeps publishing as exposed.
+
+The event worker checks the client area inside the work area against opaque
+parts of higher managed windows. It ignores transient overlays. The check
+runs under the scene lock when layout changes, with at most 256 window
+and owner visits per opted-in client, including tool visibility checks.
+Uncertain coverage counts as exposed.
+The worker coalesces unsent changes separately from input and sends outside
+the lock. After a successful send it records the delivered value and checks
+for changes that raced with delivery.
+
+Sand & Sparks keeps stepping a covered world but skips painting and
+publication. It waits for events while minimized and redraws the full
+window on exposure. The compositor retains the last published image for
+taskbar previews while drawing is suspended.
+
 ## Session authority and lock
 
 Init creates a private admission endpoint for each compositor. Only init retains its send right. For every shell incarnation init creates a new command/reply pair and grants the ordinary shell a command sender, reply receiver and session directory lookup. Init retains the shutdown rights. It attaches the other ends to the compositor over the private channel. The grants confer private shell IPC and session lookup authority. Ordinary window clients connect through the existing separate rendezvous.

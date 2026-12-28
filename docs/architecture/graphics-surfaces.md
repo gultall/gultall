@@ -123,6 +123,27 @@ one sealed read grant as an IPC attachment. The server verifies the grant
 has the exact mapped length for the current configure. The same scene-swap
 check applies after staging or direct map admission.
 
+Managed clients can add `CONNECTION_INLINE_ACQUIRE` (bit 13) to a shared
+offer. The client still acquires the kernel writer and seals it before
+sending the grant. With no copied or shared operation pending, the
+compositor accepts the existing `SURFACE_COMMIT` packet in one round trip.
+It validates the acquire fields in the commit body and funds the release
+queue before processing the grant. An accepted acquire consumes its
+generation even if the subsequent commit fails. A local cancellation before
+sending needs no server message. On EINVAL during negotiation the client
+retries without this bit, retaining the two-request protocol.
+
+Sand & Sparks opts in. Its retained field records the displayed color and
+water edges of each cell. It redraws changed runs in groups of eight
+horizontal cells and reports their enclosing pixel rectangle. The previous
+publication's runs repair a spare one revision behind the current image.
+Unknown or older spares and changes to controls require a full copy.
+When both spares are pinned the game merges new changes into the pending
+frame and retries on subsequent ticks, falling back to a copied frame
+after 100 ms of contention. The pending changes survive until publication
+or a full redraw. Compositor patches wholly inside the available client
+image skip the underlying frame and title painting.
+
 Staging drops the read mapping after copying into a private compositor
 image. Direct mode keeps that mapping inside the refcounted scene image,
 which also pins each in-flight composition. The kernel permits a new

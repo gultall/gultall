@@ -23,6 +23,10 @@ build before letting everything run.
 Undo rewinds to before your last stroke and pauses the world. Resize or
 maximize the window to change the canvas scale.
 
+A running world keeps advancing behind other windows. Minimizing the window
+suspends the world. Restoring it resumes from where it stopped, without
+replaying the time it spent minimized. A world you paused stays paused.
+
 In the World menu, Scenes offers three starting worlds and a blank canvas.
 Restart Scene restores the current starter scene. Save World uses the standard
 file dialog to save a .sparks file in the chosen folder. Open World and File

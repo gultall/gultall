@@ -5,7 +5,9 @@
 mod app_menu;
 #[path = "../../libraries/buffer.rs"]
 mod buffer;
+mod canvas;
 use buffer as storage;
+use canvas::{Field, Publication, Rect};
 #[path = "../../libraries/clipboard_client.rs"]
 mod clipboard_client;
 #[path = "../../libraries/clipboard_wire.rs"]
@@ -45,14 +47,6 @@ const FRAME_TIME: u64 = 16_666_667;
 const PREVIEW_W: usize = WIDTH / 4;
 const PREVIEW_H: usize = HEIGHT / 4;
 const SCENE_CARDS: usize = Scene::ALL.len() + 1;
-
-#[derive(Clone, Copy, Default)]
-struct Rect {
-    x: usize,
-    y: usize,
-    w: usize,
-    h: usize,
-}
 
 impl Rect {
     fn bottom(self) -> usize {
@@ -211,6 +205,7 @@ struct Window {
     double_click_ns: u64,
     menu: MenuBar,
     paused: bool,
+    visibility: u64,
     size: (usize, usize),
     pointer: Option<(usize, usize)>,
     press: Option<Action>,
@@ -242,6 +237,7 @@ impl Window {
             double_click_ns: DEFAULT_DOUBLE_CLICK_NS,
             menu: MenuBar::new(),
             paused: false,
+            visibility: VISIBILITY_EXPOSED,
             size: INITIAL,
             pointer: None,
             press: None,
@@ -550,6 +546,16 @@ impl WindowEvents for Window {
     }
 
     fn event(&mut self, op: u64, a: u64, b: u64) -> Result<()> {
+        if op == WINDOW_VISIBILITY {
+            self.visibility = a;
+            if a == VISIBILITY_EXPOSED {
+                // Even a paused window may have been resized while hidden.
+                self.dirty = true;
+            } else {
+                self.stop_pointer();
+            }
+            return Ok(());
+        }
         let previous = self.menu;
         let menus = self.menus();
         let input = self.menu.event(menus, self.size, op, a, b);
@@ -633,8 +639,10 @@ fn run(startup: &p::Startup) -> Result<()> {
             | CONNECTION_SERIAL
             | CONNECTION_FIT_INITIAL_WINDOW
             | CONNECTION_SURFACE
+            | CONNECTION_INLINE_ACQUIRE
             | CONNECTION_CLICK_TIMING
-            | CONNECTION_BUTTON_CANCEL,
+            | CONNECTION_BUTTON_CANCEL
+            | CONNECTION_VISIBILITY,
     )?;
     client.open_configured(
         TITLE,
@@ -643,7 +651,8 @@ fn run(startup: &p::Startup) -> Result<()> {
     )?;
     let mut scratch: Scratch = [false; WIDTH * HEIGHT];
     let mut drawing: Option<Mapping> = None;
-    let mut chrome_revision = None;
+    let mut field = Field::new();
+    let mut publication = Publication::default();
     let mut next_frame = p::monotonic_time();
     let mut next_keepalive = 0;
     let mut menu_open = false;
@@ -680,7 +689,7 @@ fn run(startup: &p::Startup) -> Result<()> {
             if window.closed {
                 return Ok(());
             }
-            let frame_due = now >= next_frame;
+            let frame_due = window.visibility != VISIBILITY_MINIMIZED && now >= next_frame;
             if frame_due {
                 next_frame = next_frame
                     .saturating_add(FRAME_TIME)
@@ -695,7 +704,10 @@ fn run(startup: &p::Startup) -> Result<()> {
                     window.canvas_dirty |= window.world.step(&mut scratch);
                 }
             }
-            if frame_due && (window.dirty || window.canvas_dirty) {
+            if frame_due
+                && window.visibility == VISIBILITY_EXPOSED
+                && (window.dirty || window.canvas_dirty)
+            {
                 let full = core::mem::take(&mut window.dirty) || open || !window.interactive();
                 window.canvas_dirty = false;
                 let (w, h) = window.size;
@@ -710,59 +722,63 @@ fn run(startup: &p::Startup) -> Result<()> {
                     pixels,
                     size: (w, h),
                     font: &mut font,
+                    field: &mut field,
                 };
-                let damage = if full {
+                let canvas = Layout::new((w, h)).canvas;
+                let changes = if full {
                     painter.draw(&window)?;
                     None
                 } else {
-                    let canvas = Layout::new((w, h)).canvas;
-                    painter.draw_canvas(&window, canvas);
-                    Some(PixelRect {
-                        x: canvas.x,
-                        y: canvas.y,
-                        width: canvas.w,
-                        height: canvas.h,
-                    })
+                    Some(painter.draw_canvas(&window, canvas, false))
                 };
-                Some((w, h, &*pixels, damage))
+                publication.add(changes);
+                let damage = match publication.pending() {
+                    None => None,
+                    Some(pending) => {
+                        let Some(r) = pending.bounds(canvas) else {
+                            continue;
+                        };
+                        Some(PixelRect {
+                            x: r.x,
+                            y: r.y,
+                            width: r.w,
+                            height: r.h,
+                        })
+                    }
+                };
+                Some((w, h, &*pixels, canvas, damage))
             } else {
                 None
             }
         };
-        if let Some((w, h, pixels, damage)) = publish {
+        if let Some((w, h, pixels, canvas, damage)) = publish {
             let put = || client.present(w, h, |i| pixels[i]);
             let result = if client.uses_shared() {
                 match client.publish_shared(true, |surface, starting| {
                     if surface.len() != pixels.len() {
                         return Err(STALE_CONFIGURE);
                     }
-                    // A spare drawn since the last full frame already has the same UI.
-                    if let Some(rect) = damage
-                        && starting
-                            .zip(chrome_revision)
-                            .is_some_and(|(spare, chrome)| spare >= chrome)
-                    {
-                        for y in rect.y..rect.y + rect.height {
-                            let start = y * w + rect.x;
-                            let end = start + rect.width;
-                            surface[start..end].copy_from_slice(&pixels[start..end]);
-                        }
+                    if let Some(repair) = publication.repair(starting) {
+                        repair.copy(canvas, w, pixels, surface);
                     } else {
                         surface.copy_from_slice(pixels);
                     }
-                    Ok(damage.filter(|_| chrome_revision.is_some()))
+                    Ok(damage)
                 }) {
-                    Ok((revision, published_damage)) => {
-                        if published_damage.is_none() {
-                            chrome_revision = Some(revision);
-                        }
+                    Ok((revision, _)) => {
+                        publication.published(revision);
                         Ok(())
+                    }
+                    Err(UploadError::Local(-16)) if publication.defer(now) => {
+                        // Retry at the next tick even if the world has settled.
+                        client.state.borrow_mut().canvas_dirty = true;
+                        continue;
                     }
                     Err(
                         UploadError::Local(-12 | -16 | -95)
                         | UploadError::Rejected(-12 | -16 | -95),
                     ) => {
-                        chrome_revision = None;
+                        publication = Publication::default();
                         put()
                     }
                     Err(error) => Err(error.errno()),
@@ -777,12 +793,17 @@ fn run(startup: &p::Startup) -> Result<()> {
                     }
                 }
                 Err(STALE_CONFIGURE) => {
-                    chrome_revision = None;
+                    publication = Publication::default();
                     client.state.borrow_mut().dirty = true;
                 }
                 Err(_) if client.state.borrow().closed => return Ok(()),
                 result => result?,
             }
+        } else if client.state.borrow().visibility == VISIBILITY_MINIMIZED {
+            // Regular compositor heartbeats wake us for keepalives. Resume
+            // from the current time without accumulating missed ticks.
+            client.wait_event()?;
+            next_frame = p::monotonic_time();
         } else {
             let remaining = next_frame.saturating_sub(p::monotonic_time());
             sleep(remaining.clamp(100_000, 4_000_000))?;

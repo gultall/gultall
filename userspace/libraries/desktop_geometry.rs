@@ -4,6 +4,7 @@
 use crate::desktop::{WINDOW_TITLE_MAX, is_title_char};
 
 pub(super) const BORDER: i32 = 5;
+pub(super) const WINDOW_RADIUS: i32 = 8;
 pub(super) const TITLE_BAR: i32 = 24;
 const TITLE_SLOP: u32 = 4;
 
@@ -68,6 +69,21 @@ impl Rect {
 
     pub fn contains(self, p: Point) -> bool {
         (self.x..self.right()).contains(&p.x) && (self.y..self.bottom()).contains(&p.y)
+    }
+
+    /// Transparent pixels at either end of a row inside this rounded frame.
+    pub fn rounded_inset(self, y: i32, radius: i32) -> i32 {
+        let radius = radius.min(self.w.min(self.h) / 2);
+        let dy = (y - self.y).min(self.bottom() - 1 - y);
+        let mut inset = 0;
+        if dy < radius {
+            let edge = radius - 1;
+            let distance = edge - dy;
+            while (edge - inset).pow(2) + distance.pow(2) > edge.pow(2) {
+                inset += 1;
+            }
+        }
+        inset
     }
 
     pub fn content(self) -> Self {

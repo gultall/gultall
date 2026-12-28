@@ -1273,7 +1273,7 @@ fn update(
     (operation, result)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct SurfaceUpload {
     serial: u64,
     slot: u64,
@@ -1308,22 +1308,44 @@ fn acquire_surface(index: usize, serial: u64, slot: u64, revision: u64) -> Resul
     })
 }
 
-fn commit_surface(
-    index: usize,
-    acquire: SurfaceUpload,
+// A negotiated commit may supply its own acquire. Require the same slot,
+// serial and generation checks as a separately acknowledged acquisition.
+fn surface_submission(
     bytes: &[u8],
-    grant: Handle,
-) -> Result<bool> {
-    let (_, a, b) = decode(bytes).ok_or(-22)?;
+    pending: Option<SurfaceUpload>,
+    inline: bool,
+    last: u64,
+) -> Result<(SurfaceUpload, u64)> {
     let body = <&[u8; 32]>::try_from(bytes.get(HEADER..).ok_or(-22)?).map_err(|_| -22)?;
     let [serial, slot, revision, path] = body.as_chunks::<8>().0 else {
         unreachable!()
     };
-    if u64::from_le_bytes(*serial) != acquire.serial
-        || u64::from_le_bytes(*slot) != acquire.slot
-        || u64::from_le_bytes(*revision) != acquire.revision
-    {
-        return Err(-22);
+    let upload = SurfaceUpload {
+        serial: u64::from_le_bytes(*serial),
+        slot: u64::from_le_bytes(*slot),
+        revision: u64::from_le_bytes(*revision),
+    };
+    match pending {
+        Some(expected) if upload == expected => {}
+        None if inline && upload.revision > last => {}
+        _ => return Err(-22),
+    }
+    Ok((upload, u64::from_le_bytes(*path)))
+}
+
+fn commit_surface(
+    index: usize,
+    pending: Option<SurfaceUpload>,
+    inline: bool,
+    last: &mut u64,
+    bytes: &[u8],
+    grant: Handle,
+) -> Result<bool> {
+    let (_, a, b) = decode(bytes).ok_or(-22)?;
+    let (acquire, path) = surface_submission(bytes, pending, inline, *last)?;
+    if pending.is_none() {
+        acquire_surface(index, acquire.serial, acquire.slot, acquire.revision)?;
+        *last = acquire.revision;
     }
     let serial = Some(acquire.serial);
     let (width, height, queue) = SCENE.with(|scene| -> Result<_> {
@@ -1357,7 +1379,6 @@ fn commit_surface(
         .and_then(|n| n.checked_mul(4))
         .ok_or(-22)?;
     let length = size.checked_next_multiple_of(4096).ok_or(-22)?;
-    let path = u64::from_le_bytes(*path);
     match path {
         0 => {}
         1 if PAINT_SURFACE_PATH == "direct" => {}
@@ -1526,7 +1547,7 @@ fn clipboard_connect(index: usize, replies: Handle) -> Result<()> {
 entry!(worker_entry, worker);
 extern "C" fn worker(index: u64) -> ! {
     let index = index as usize;
-    let (response, updates, mut receive_buffer, tray, bulk) = SCENE.with(|s| {
+    let (response, updates, mut receive_buffer, tray, bulk, inline_acquire) = SCENE.with(|s| {
         let peer = s.slots[index].peer.as_mut().unwrap();
         (
             peer.reply.0,
@@ -1534,6 +1555,7 @@ extern "C" fn worker(index: u64) -> ! {
             peer.receive_buffer.take(),
             peer.options == TRAY_CONNECTION,
             peer.options & CONNECTION_BULK != 0,
+            peer.options & CONNECTION_INLINE_ACQUIRE != 0,
         )
     });
     let attach = p::Attachment {
@@ -1580,10 +1602,14 @@ extern "C" fn worker(index: u64) -> ! {
                 }
                 if matches!(decode(&bytes[..n]), Some((SURFACE_COMMIT, _, _))) {
                     let probe = m36i::PendingRejection::capture(index, decode(&bytes[..n]));
-                    let result = surface
-                        .take()
-                        .ok_or(-22)
-                        .and_then(|acquire| commit_surface(index, acquire, &bytes[..n], child));
+                    let result = commit_surface(
+                        index,
+                        surface.take(),
+                        inline_acquire && pending.is_none(),
+                        &mut surface_revision,
+                        &bytes[..n],
+                        child,
+                    );
                     if m36i::lose_shared_reply(result == Ok(true)) {
                         continue;
                     }
@@ -1976,8 +2002,12 @@ extern "C" fn listener(rendezvous: u64) -> ! {
                         | CONNECTION_REPEAT_TAB
                         | CONNECTION_FILE_DRAG
                         | CONNECTION_CLICK_TIMING
-                        | CONNECTION_BUTTON_CANCEL)
+                        | CONNECTION_BUTTON_CANCEL
+                        | CONNECTION_VISIBILITY
+                        | CONNECTION_INLINE_ACQUIRE)
                     == 0
+                    && (options & CONNECTION_INLINE_ACQUIRE == 0
+                        || options & CONNECTION_SURFACE != 0)
                     && (options
                         & (CONNECTION_SURFACE
                             | CONNECTION_FIT_INITIAL_WINDOW
@@ -2103,11 +2133,11 @@ enum Delivery {
     Blocked,
 }
 
-fn peer_event(scene: &Scene, index: usize, peer: &Peer) -> Option<(u64, window::Event)> {
+fn peer_event(windows: &mut Windows, index: usize, peer: &Peer) -> Option<(u64, window::Event)> {
     if let Some(event) = peer.tray_event {
         return Some((0, event));
     }
-    scene.windows.event_for(index).or_else(|| {
+    windows.event_for(index).or_else(|| {
         let (slot, revision) = peer.releases.as_ref()?.pending()?;
         Some((0, window::Event(SURFACE_RELEASE, slot as u64, revision)))
     })
@@ -2125,7 +2155,7 @@ fn flush_window_events(index: usize, response: u64) -> Delivery {
                 .peer
                 .as_ref()
                 .filter(|p| p.reply.0 == response && !p.retiring)?;
-            let (sequence, event) = peer_event(s, index, peer)?;
+            let (sequence, event) = peer_event(&mut s.windows, index, peer)?;
             packet[..HEADER].copy_from_slice(&event.bytes());
             let len = if event.0 == WINDOW_FILE_DESTINATION {
                 let body = s
@@ -2177,7 +2207,7 @@ fn flush_window_events(index: usize, response: u64) -> Delivery {
                     } else {
                         s.windows.sent(index, sequence, event);
                     }
-                    peer_event(s, index, s.slots[index].peer.as_ref().unwrap()).is_some()
+                    peer_event(&mut s.windows, index, peer).is_some()
                 });
                 if !pending {
                     return Delivery::Drained;
@@ -2235,7 +2265,7 @@ fn pass_events(now: u64) -> bool {
         let state = SCENE.with(|s| {
             let slot = s.slots.get(index)?;
             let peer = slot.peer.as_ref().filter(|peer| !peer.retiring)?;
-            peer_event(s, index, peer)?;
+            peer_event(&mut s.windows, index, peer)?;
             Some((peer.reply.0, slot.retry))
         });
         let Some((response, mut retry)) = state else {
@@ -4503,6 +4533,34 @@ mod event_tests {
             (WINDOW_OPEN, Err(-22))
         );
         assert!(pending.is_none());
+    }
+
+    #[test]
+    fn inline_commits_require_negotiation_and_fresh_revisions() {
+        let mut packet = [0; HEADER + 32];
+        packet[..HEADER].copy_from_slice(&header(SURFACE_COMMIT, 0, 0));
+        for (word, value) in packet[HEADER..]
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip([7u64, 1, 9, 1])
+        {
+            *word = value.to_le_bytes();
+        }
+        let (upload, path) = surface_submission(&packet, None, true, 8).unwrap();
+        assert_eq!(
+            (upload.serial, upload.slot, upload.revision, path),
+            (7, 1, 9, 1)
+        );
+        assert!(surface_submission(&packet, None, false, 8).is_err());
+        assert!(surface_submission(&packet, None, true, 9).is_err());
+        assert!(surface_submission(&packet[..packet.len() - 1], None, true, 8).is_err());
+        assert!(surface_submission(&packet, Some(upload), false, 9).is_ok());
+        for field in 0..3 {
+            let mut changed = packet;
+            changed[HEADER + field * 8] ^= 1;
+            assert!(surface_submission(&changed, Some(upload), true, 8).is_err());
+        }
     }
 
     #[test]

@@ -1,7 +1,6 @@
 //! Layout shared by rendering and pointer hit testing.
-#[path = "effects.rs"]
-mod effects;
-use super::world::{HEIGHT, Kind, Scene, WIDTH, World};
+use super::canvas::{Changes, Field};
+use super::world::{HEIGHT, Kind, Scene, WIDTH};
 use super::{Action, PREVIEW_H, PREVIEW_W, Rect, SCENE_CARDS, Window};
 use crate::app_menu::{BAR_HEIGHT, fill};
 use gultall_text::{Font, Surface};
@@ -238,21 +237,11 @@ const GLYPHS: [[u16; 9]; TOOL_COUNT] = [
     [68, 238, 124, 511, 511, 254, 124, 16, 56],
 ];
 
-fn water_opacity(distance: usize) -> u32 {
-    [112, 216].get(distance).copied().unwrap_or(256)
-}
-
-fn blend(background: u32, color: u32, opacity: u32) -> u32 {
-    let inverse = 256 - opacity;
-    let red_blue = ((background & 0x00ff00ff) * inverse + (color & 0x00ff00ff) * opacity) >> 8;
-    let green = ((background & 0x0000ff00) * inverse + (color & 0x0000ff00) * opacity) >> 8;
-    (red_blue & 0x00ff00ff) | (green & 0x0000ff00)
-}
-
 pub(super) struct Painter<'a> {
     pub(super) pixels: &'a mut [u32],
     pub(super) size: (usize, usize),
     pub(super) font: &'a mut Font,
+    pub(super) field: &'a mut Field,
 }
 
 impl Painter<'_> {
@@ -304,88 +293,6 @@ impl Painter<'_> {
             },
         );
         self.rect(r.inset(1), if selected { ACTIVE } else { CARD });
-    }
-
-    fn field(&mut self, r: Rect, world: &World) {
-        if r.w == 0 || r.h == 0 {
-            return;
-        }
-        let width = self.size.0;
-        let columns: [usize; WIDTH] = core::array::from_fn(|x| ((x + 1) * r.w).div_ceil(WIDTH));
-        let mut previous_y = usize::MAX;
-        let mut colors = [0; WIDTH];
-        let mut edges = [[false; 4]; WIDTH];
-        let mut vertical_edges = false;
-        for dy in 0..r.h {
-            let y = dy * HEIGHT / r.h;
-            let start = (r.y + dy) * width + r.x;
-            if y == previous_y && !vertical_edges {
-                self.pixels
-                    .copy_within(start - width..start - width + r.w, start);
-                continue;
-            }
-            if y != previous_y && r.w >= WIDTH {
-                for x in 0..WIDTH {
-                    colors[x] = world.color(x, y);
-                    edges[x] = world.water_edges(x, y);
-                }
-                vertical_edges = edges.iter().any(|edge| edge[2] || edge[3]);
-            }
-            let row = &mut self.pixels[start..start + r.w];
-            if r.w < WIDTH {
-                for (dx, pixel) in row.iter_mut().enumerate() {
-                    *pixel = world.color(dx * WIDTH / r.w, y);
-                }
-            } else {
-                let top = (y * r.h).div_ceil(HEIGHT);
-                let bottom = ((y + 1) * r.h).div_ceil(HEIGHT);
-                let mut from = 0;
-                for (x, to) in columns.into_iter().enumerate() {
-                    let span = &mut row[from..to];
-                    from = to;
-                    let [left, right, upper, lower] = edges[x];
-                    let color = colors[x];
-                    if !left && !right && !upper && !lower {
-                        span.fill(color);
-                        continue;
-                    }
-                    let vertical = if upper { water_opacity(dy - top) } else { 256 };
-                    let vertical = if lower {
-                        vertical.min(water_opacity(bottom - 1 - dy))
-                    } else {
-                        vertical
-                    };
-                    let last = span.len() - 1;
-                    let sky = World::sky(y);
-                    for (dx, pixel) in span.iter_mut().enumerate() {
-                        let horizontal = if left { water_opacity(dx) } else { 256 };
-                        let horizontal = if right {
-                            horizontal.min(water_opacity(last - dx))
-                        } else {
-                            horizontal
-                        };
-                        // Keep thin drips visible while rounding the open edges of the water.
-                        let opacity = (horizontal * vertical / 256).max(88);
-                        *pixel = blend(sky, color, opacity);
-                    }
-                }
-            }
-            previous_y = y;
-        }
-        for (x, y, kind, age) in world.animations() {
-            effects::draw(kind, age, x, y, |x, y, color| {
-                if !(0..WIDTH as isize).contains(&x) || !(0..HEIGHT as isize).contains(&y) {
-                    return;
-                }
-                let left = (x as usize * r.w).div_ceil(WIDTH);
-                let top = (y as usize * r.h).div_ceil(HEIGHT);
-                let bottom = ((y as usize + 1) * r.h).div_ceil(HEIGHT);
-                for row in top..bottom {
-                    let start = (r.y + row) * width + r.x;
-                    self.pixels[start + left..start + columns[x as usize]].fill(color);
-                }
-            });
-        }
     }
 
     fn preview(&mut self, r: Rect, pixels: &[u32]) {
@@ -534,16 +441,21 @@ impl Painter<'_> {
                 },
                 EDGE,
             );
-            self.draw_canvas(window, canvas);
+            self.draw_canvas(window, canvas, true);
         }
         let note = window.note.unwrap_or_else(|| window.tip());
         self.centered(layout.viewport, layout.footer, note, 14, MUTED)
     }
 
-    pub(super) fn draw_canvas(&mut self, window: &Window, canvas: Rect) {
-        self.field(canvas, &window.world);
-        if let Some((x, y)) = window.pointer.and_then(|p| Layout::cell_at(canvas, p)) {
-            let radius = window.radius() as usize;
+    pub(super) fn draw_canvas(&mut self, window: &Window, canvas: Rect, full: bool) -> Changes {
+        let brush = window
+            .pointer
+            .and_then(|p| Layout::cell_at(canvas, p))
+            .map(|(x, y)| (x, y, window.radius() as usize));
+        let changes =
+            self.field
+                .paint(self.pixels, self.size.0, canvas, &window.world, brush, full);
+        if let Some((x, y, radius)) = brush {
             let left = (x.saturating_sub(radius) * canvas.w).div_ceil(WIDTH);
             let top = (y.saturating_sub(radius) * canvas.h).div_ceil(HEIGHT);
             let right = ((x + radius + 1).min(WIDTH) * canvas.w).div_ceil(WIDTH);
@@ -558,5 +470,6 @@ impl Painter<'_> {
                 GOLD,
             );
         }
+        changes
     }
 }

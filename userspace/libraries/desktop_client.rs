@@ -232,6 +232,7 @@ pub(crate) struct Client<E: WindowEvents> {
     file_packets: Option<RefCell<Mapping>>,
     bulk: Option<RefCell<Mapping>>,
     shared: bool,
+    inline_acquire: bool,
     configure: Cell<Option<Configure>>,
     spares: RefCell<[Option<Spare>; SURFACE_SPARES]>,
     action_revision: Cell<u64>,
@@ -418,6 +419,7 @@ impl<E: WindowEvents> Client<E> {
     fn connect_managed(endpoint: u64, operation: u64, state: E, mut options: u64) -> Result<Self> {
         let bulk = Mapping::new(BULK_PACKET).ok().map(RefCell::new);
         let mut client = Self::unconnected(state, bulk, options & CONNECTION_FILE_DRAG != 0)?;
+        let visibility = options & CONNECTION_VISIBILITY;
         loop {
             let shared = options & CONNECTION_SURFACE != 0;
             let offered = options
@@ -429,16 +431,28 @@ impl<E: WindowEvents> Client<E> {
             match client.establish(endpoint, &header(operation, MANAGED_CONNECTION, offered)) {
                 Ok(()) => {
                     client.shared = shared;
+                    client.inline_acquire = offered & CONNECTION_INLINE_ACQUIRE != 0;
                     return Ok(client);
                 }
+                // Older servers reject unknown options. Keep their usual
+                // transport and assume the window remains exposed.
+                Err(ReplyError::Rejected(-22)) if options & CONNECTION_INLINE_ACQUIRE != 0 => {
+                    options &= !CONNECTION_INLINE_ACQUIRE;
+                }
+                Err(ReplyError::Rejected(-22)) if options & CONNECTION_VISIBILITY != 0 => {
+                    options &= !CONNECTION_VISIBILITY;
+                }
                 // A rejected CONNECT leaves the reply FIFO live and grants
-                // no updates handle. Drop bulk funding before the next offer.
+                // no updates handle. Retry visibility with each cheaper
+                // transport in case bulk or shared caused the rejection.
                 Err(ReplyError::Rejected(-22 | -12 | -95)) if client.bulk.is_some() => {
                     client.bulk = None;
+                    options |= visibility;
                 }
                 Err(ReplyError::Rejected(-22 | -12 | -95)) if shared => {
                     // Configure serials are independent of shared admission.
-                    options &= !CONNECTION_SURFACE;
+                    options =
+                        (options & !(CONNECTION_SURFACE | CONNECTION_INLINE_ACQUIRE)) | visibility;
                 }
                 Err(error) => return Err(error.errno()),
             }
@@ -488,6 +502,7 @@ impl<E: WindowEvents> Client<E> {
                 .transpose()?,
             bulk,
             shared: false,
+            inline_acquire: false,
             configure: Cell::new(None),
             spares: RefCell::new([const { None }; SURFACE_SPARES]),
             action_revision: Cell::new(0),
@@ -748,10 +763,16 @@ impl<E: WindowEvents> Client<E> {
             ptr: core::ptr::NonNull::new(address as *mut u8).ok_or(UploadError::Local(-5))?,
             size: length,
         };
-        let mut acquire = [0; HEADER + 8];
-        acquire[..HEADER].copy_from_slice(&header(SURFACE_ACQUIRE, configure.serial, slot as u64));
-        acquire[HEADER..].copy_from_slice(&revision.to_le_bytes());
-        self.upload_request(SURFACE_ACQUIRE, &acquire)?;
+        if !self.inline_acquire {
+            let mut acquire = [0; HEADER + 8];
+            acquire[..HEADER].copy_from_slice(&header(
+                SURFACE_ACQUIRE,
+                configure.serial,
+                slot as u64,
+            ));
+            acquire[HEADER..].copy_from_slice(&revision.to_le_bytes());
+            self.upload_request(SURFACE_ACQUIRE, &acquire)?;
+        }
         let result = if self.configure.get() != Some(configure) {
             Err(UploadError::Rejected(STALE_CONFIGURE))
         } else {
@@ -785,7 +806,9 @@ impl<E: WindowEvents> Client<E> {
             }
             Err(error) => {
                 drop(writable);
-                self.upload_request(SURFACE_CANCEL, &header(SURFACE_CANCEL, 0, 0))?;
+                if !self.inline_acquire {
+                    self.upload_request(SURFACE_CANCEL, &header(SURFACE_CANCEL, 0, 0))?;
+                }
                 return Err(error);
             }
         };

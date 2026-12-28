@@ -106,6 +106,10 @@ pub const CONNECTION_CLICK_TIMING: u64 = 1024;
 /// Opt in to per-button cancellation (`WINDOW_BUTTON_CANCEL`) when a departing
 /// input source drops a held button while another button survives.
 pub const CONNECTION_BUTTON_CANCEL: u64 = 2048;
+/// Top-level managed clients can request changes to content visibility.
+pub const CONNECTION_VISIBILITY: u64 = 16384;
+/// A sealed SURFACE_COMMIT can carry its own acquire on a shared connection.
+pub const CONNECTION_INLINE_ACQUIRE: u64 = 8192;
 pub const DEFAULT_DOUBLE_CLICK_NS: u64 = 500_000_000;
 
 /// Paint and its compositor share this build policy. The trace and comparison
@@ -176,6 +180,12 @@ pub const WINDOW_PREFER_HEIGHT: u64 = 51;
 pub const WINDOW_SET_ACTIONS: u64 = 52;
 /// Asynchronous event with selected ID in a and publication revision in b.
 pub const WINDOW_INVOKE_ACTION: u64 = 53;
+/// Coalesced after first publication. A is the current visibility, B is zero.
+/// Until notified, publish as exposed. Focus has no bearing on this state.
+pub const WINDOW_VISIBILITY: u64 = 57;
+pub const VISIBILITY_EXPOSED: u64 = 0;
+pub const VISIBILITY_COVERED: u64 = 1;
+pub const VISIBILITY_MINIMIZED: u64 = 2;
 pub const WINDOW_WHEEL: u64 = 16;
 pub const BEGIN_PATCH: u64 = 17;
 pub const WINDOW_SET_TITLE: u64 = 18;

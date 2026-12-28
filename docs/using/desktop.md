@@ -80,6 +80,10 @@ Open **Scenes** from the
 same material again to switch back to painting. Use **Undo** to rewind to
 before your last stroke.
 
+Running worlds keep advancing in the background, even under other windows.
+Minimize a window to suspend its world. Restore it to continue from the same
+point. If you pressed **Pause**, press **Play** to start it again.
+
 Resize or maximize the window for a larger canvas. **Save World** in the
 **World** menu uses the standard file dialog to save a `.sparks` file.
 Open a saved world from **World → Open World** or double-click the file in

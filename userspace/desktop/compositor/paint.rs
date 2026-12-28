@@ -447,7 +447,6 @@ impl<'a> Canvas<'a> {
         if rect.empty() {
             return;
         }
-        let radius = radius.min(rect.w.min(rect.h) / 2);
         let (_, top, _, end) = self.clipped(rect, bottom);
         let steps = (rect.h - 1).max(1) as u32;
         for y in top..end {
@@ -462,15 +461,7 @@ impl<'a> Canvas<'a> {
             } else {
                 channel(16) << 16 | channel(8) << 8 | channel(0)
             };
-            let dy = (index as i32).min(rect.h - 1 - index as i32);
-            let mut inset = 0;
-            if dy < radius {
-                let edge = radius - 1;
-                let distance = edge - dy;
-                while (edge - inset).pow(2) + distance.pow(2) > edge.pow(2) {
-                    inset += 1;
-                }
-            }
+            let inset = rect.rounded_inset(y as i32, radius);
             self.fill(
                 Rect::new(rect.x + inset, y as i32, rect.w - 2 * inset, 1),
                 color,
@@ -584,16 +575,34 @@ impl<'a> Canvas<'a> {
     ) {
         let bottom = self.work_height;
         let r = chrome.bounds;
-        if r.intersection(self.clip).empty() {
+        let damage = r.intersection(self.clip);
+        if damage.empty() {
             return;
         }
         let client = r.content();
+        // A client-only patch overwrites the chrome gradients and shade
+        // underneath it. During resize, the old image may cover less.
+        let size = surface.info();
+        let image = Rect::new(
+            client.x,
+            client.y,
+            client.w.min(size.width as i32),
+            client.h.min(size.height as i32),
+        );
+        if image.intersection(damage) == damage {
+            self.surface(client, surface.pixels(), size.width, size.height);
+            return;
+        }
         let (rim, shade) = if active {
             (0x00839aba, 0x004a5e7b)
         } else {
             (0x006b7a90, 0x00424d60)
         };
-        let radius: i32 = if maximized { 0 } else { 8 };
+        let radius = if maximized {
+            0
+        } else {
+            crate::desktop_geometry::WINDOW_RADIUS
+        };
         self.rounded_gradient(r, radius, rim, shade, bottom);
         self.rounded_gradient(
             Rect::new(r.x + 1, r.y + 1, r.w - 2, r.h - 2),
@@ -645,7 +654,6 @@ impl<'a> Canvas<'a> {
         }
 
         self.fill(client, SHADE, bottom);
-        let size = surface.info();
         self.surface(client, surface.pixels(), size.width, size.height);
     }
 
@@ -2214,6 +2222,49 @@ mod tests {
         assert_eq!(pixel(80, frame.y), 0x839aba);
         assert_eq!(pixel(frame.x + 1, 60), SHADE);
         assert_ne!(pixel(frame.x, 60), SHADE);
+    }
+
+    #[test]
+    fn client_patch_matches_full_paint_even_during_resize() {
+        let screen = Rect::new(0, 0, 160, 100);
+        let frame = Rect::new(10, 10, 140, 80);
+        let patch = Rect::new(19, 42, 70, 32);
+        for (width, height) in [(130, 46), (30, 20)] {
+            let image = ImageRef::new(width, height).unwrap();
+            let render = |clip| {
+                let mut pixels = vec![0xdeadbeef; 160 * 100];
+                Canvas::new(
+                    &mut pixels,
+                    160,
+                    100,
+                    100,
+                    0x123456,
+                    &mut ChromeFont::bitmap(),
+                    clip,
+                )
+                .window(
+                    Chrome {
+                        bounds: frame,
+                        title: Title::new(b"Test").unwrap(),
+                        controls: &crate::window::Control::ALL,
+                    },
+                    true,
+                    false,
+                    &image,
+                    None,
+                );
+                pixels
+            };
+            let reference = render(screen);
+            let partial = render(patch);
+            for (i, &pixel) in partial.iter().enumerate() {
+                let inside = patch.contains(crate::desktop_geometry::Point {
+                    x: (i % 160) as i32,
+                    y: (i / 160) as i32,
+                });
+                assert_eq!(pixel, if inside { reference[i] } else { 0xdeadbeef });
+            }
+        }
     }
 
     #[test]
