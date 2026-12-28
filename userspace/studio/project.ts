@@ -139,7 +139,7 @@ function manifest(root: Field, modules: Set<string>): Manifest {
     return root.raw as Manifest;
 }
 
-function validateDesign(root: Field, modules: Set<string>, symbols: Symbols, ids: Set<string>,
+function validateDesign(root: Field, modules: Set<string>, symbols: Partial<Symbols> & Pick<Symbols,"events">, ids: Set<string>,
                         designNames: Set<string>, owners: Set<string>): Design {
     root.version("format");
     root.object(["format", "id", "name", "module", "size", "children", "components", "bindings"]);
@@ -149,7 +149,8 @@ function validateDesign(root: Field, modules: Set<string>, symbols: Symbols, ids
     const module = root.at("module").module(base, modules);
     if (owners.has(module)) root.at("module").fail("module already owns a design");
     owners.add(module);
-    const handlers = symbols.handlers(module) ?? root.at("module").fail("expected default class export");
+    const handlers = symbols.handlers ? (symbols.handlers(module) ??
+        root.at("module").fail("expected default class export")) : undefined;
     root.at("size").geometry(2);
     const names = new Set<string>();
     const types = new Map([[owner, base.startsWith("forms/") ? "Form" : "UserControl"]]);
@@ -192,7 +193,7 @@ function validateDesign(root: Field, modules: Set<string>, symbols: Symbols, ids
         if (bound.has(key)) item.at("event").fail("duplicate binding");
         bound.add(key);
         const handler = item.at("handler").string(identifier);
-        if (!handlers.includes(handler) || names.has(handler))
+        if ((handlers && !handlers.includes(handler)) || names.has(handler))
             item.at("handler").fail("missing or conflicting handler " + handler);
     }
     return root.raw as Design;
@@ -201,6 +202,13 @@ function validateDesign(root: Field, modules: Set<string>, symbols: Symbols, ids
 // Read a closed snapshot. Neither project code nor arbitrary filesystem
 // lookups are needed during graph traversal.
 export function openProject(files: ReadonlyMap<string, string>, symbols: Symbols): Result<Project> {
+    return parseProject(files, symbols.events.bind(symbols), symbols.handlers.bind(symbols));
+}
+
+// Form modules must exist before the compiler can resolve the default class.
+// Use this structural pass only for generation, then reopen with real symbols.
+export function parseProject(files: ReadonlyMap<string, string>, events: Symbols["events"],
+                             handlers?: Symbols["handlers"]): Result<Project> {
     try {
         const modules = new Set<string>();
         const assets = new Set<string>();
@@ -217,7 +225,7 @@ export function openProject(files: ReadonlyMap<string, string>, symbols: Symbols
                 roots.set(path, root);
                 if (path.startsWith("controls/")) {
                     const name = root.at("name").string(identifier);
-                    if (symbols.events(name) || name === "Action") root.at("name").fail("reserved type");
+                    if (events(name) || name === "Action") root.at("name").fail("reserved type");
                     controls.set(name, root);
                 }
             }
@@ -229,9 +237,9 @@ export function openProject(files: ReadonlyMap<string, string>, symbols: Symbols
         const ids = new Set([config.id]);
         const names = new Set<string>();
         const owners = new Set<string>();
-        const metadata: Symbols = {
-            handlers: path => symbols.handlers(path),
-            events: type => symbols.events(controls.has(type) ? "UserControl" : type),
+        const metadata = {
+            handlers,
+            events: (type: string) => events(controls.has(type) ? "UserControl" : type),
         };
         for (const [path, root] of roots)
             designs.set(path, validateDesign(root, modules, metadata, ids, names, owners));

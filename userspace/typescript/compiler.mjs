@@ -47,12 +47,17 @@ function location(d) {
 }
 
 export function openProject(paths, declaration = false) {
+    return openSnapshot(paths.map(name => [name, load(projectPath(name).slice(9))]), declaration);
+}
+
+// Rad holds the saved contents (including virtual form modules) in memory.
+export function openSnapshot(inputs, declaration = false) {
     // The caller enumerates the graph. Never let module resolution open arbitrary files.
     const files = new Map();
-    for (const name of paths) {
+    for (const [name, text] of inputs) {
         const path = projectPath(name);
         if (files.has(path)) throw Error("duplicate input " + name);
-        files.set(path, {text: load(name), version: 0});
+        files.set(path, {text, version: 0});
     }
     if (!files.size) throw Error("expected at least one input");
     let revision = 0;
@@ -138,4 +143,11 @@ export function openProject(paths, declaration = false) {
         return {revision, diagnostics, outputs, ...(debug && {probes})};
     }
     return {request, dispose: () => service.dispose()};
+}
+
+// Inspect the emitted graph after the compiler has erased type imports.
+export function staticImports(path, text) {
+    const source = ts.createSourceFile(path, text, ts.ScriptTarget.ES2022);
+    return source.statements.filter(s => ts.isImportDeclaration(s) || ts.isExportDeclaration(s))
+        .filter(s => s.moduleSpecifier).map(s => s.moduleSpecifier.text);
 }

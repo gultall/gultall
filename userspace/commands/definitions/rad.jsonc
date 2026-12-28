@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "default": "rad",
+  "commands": [
+    {
+      "id": "rad",
+      "summary": "Create, check, build, run and clean App Studio projects",
+      "kind": "program",
+      "parser": "documentation-only",
+      "prose": [
+        {
+          "heading": "DESCRIPTION",
+          "path": "rad.md"
+        }
+      ]
+    }
+  ]
+}
