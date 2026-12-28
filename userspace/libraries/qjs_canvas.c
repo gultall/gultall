@@ -26,7 +26,8 @@ static JSValue draw(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     if (cmd.op == PUI_IMAGE) {
         cmd.data.data = JS_GetArrayBuffer(ctx, &cmd.data.len, argv[10]);
         if (!cmd.data.data) return JS_EXCEPTION;
-    } else if (cmd.op == PUI_DRAW_TEXT || cmd.op == PUI_MEASURE) {
+    } else if (cmd.op == PUI_DRAW_TEXT || cmd.op == PUI_MEASURE ||
+               cmd.op == PUI_SIZED_TEXT || cmd.op == PUI_SIZED_MEASURE) {
         if (!JS_IsString(argv[10])) return JS_ThrowTypeError(ctx, "expected UTF-8 text");
         text = JS_ToCStringLen(ctx, &cmd.data.len, argv[10]);
         if (!text) return JS_EXCEPTION;
@@ -47,17 +48,19 @@ static int put(JSContext *ctx, JSValue obj, const char *key, JSValue value) {
 int64_t qjs_canvas_event(void *context, uint64_t window, uint64_t id,
                          const gultall_ui_canvas_event_v2 *e) {
     static const char *const names[] = {
-        "paint", "pointerDown", "pointerUp", "pointerMove", "pointerCancel", "keyDown", "keyUp"
+        "paint", "pointerDown", "pointerUp", "pointerMove", "pointerCancel", "keyDown", "keyUp", "wheel"
     };
     JSContext *ctx = qjs_window_context(context);
-    if (e->type > PUI_KEY_UP) return -22;
+    if (e->type > PUI_WHEEL) return -22;
     JSValue obj = JS_NewObject(ctx);
     if (JS_IsException(obj)) return -1;
     if (put(ctx, obj, "type", JS_NewString(ctx, names[e->type])) ||
         put(ctx, obj, "width", JS_NewUint32(ctx, e->width)) ||
         put(ctx, obj, "height", JS_NewUint32(ctx, e->height)) ||
         put(ctx, obj, "focused", JS_NewBool(ctx, e->focused)) ||
-        put(ctx, obj, "code", JS_NewUint32(ctx, e->code)) ||
+        put(ctx, obj, "code", e->type == PUI_WHEEL ? JS_NewInt32(ctx, (int32_t)e->code)
+                                                   : JS_NewUint32(ctx, e->code)) ||
+        put(ctx, obj, "character", JS_NewInt32(ctx, e->x)) ||
         put(ctx, obj, "shift", JS_NewBool(ctx, e->shift)) ||
         put(ctx, obj, "ctrl", JS_NewBool(ctx, e->ctrl)) ||
         put(ctx, obj, "repeat", JS_NewBool(ctx, e->repeat)) ||

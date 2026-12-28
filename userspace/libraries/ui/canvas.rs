@@ -42,11 +42,18 @@ impl Form<'_> {
             ..Default::default()
         };
         let i = match op {
-            WINDOW_KEY if a != 15 || ctrl => {
+            WINDOW_KEY => {
                 let Some(i) = self.focus else {
                     return Ok(false);
                 };
                 if self.controls[i].control.kind != CANVAS {
+                    return Ok(false);
+                }
+                if self.controls[i].control.flags & 16 != 0 {
+                    event.x = printable_with_locks(a, shift, self.locks)
+                        .unwrap_or(0)
+                        .into();
+                } else if a == 15 && !ctrl {
                     return Ok(false);
                 }
                 event.kind = if b == 0 { 6 } else { 5 };
@@ -61,7 +68,7 @@ impl Form<'_> {
                 }
                 return Ok(false);
             }
-            WINDOW_BUTTON | WINDOW_MOTION => {
+            WINDOW_BUTTON | WINDOW_MOTION | WINDOW_WHEEL => {
                 if self.pressed.is_some() {
                     return Ok(false);
                 }
@@ -78,7 +85,15 @@ impl Form<'_> {
                 let r = self.bounds(i);
                 event.x = (a as i32).saturating_sub(r.x as i32);
                 event.y = ((a >> 32) as i32).saturating_sub(r.y as i32);
-                if op == WINDOW_MOTION {
+                if op == WINDOW_WHEEL {
+                    if self.controls[i].control.flags & 16 == 0
+                        || b as u32 != u32::from(p::REL_WHEEL)
+                    {
+                        return Ok(false);
+                    }
+                    event.kind = 7;
+                    event.code = (b >> 32) as u32;
+                } else if op == WINDOW_MOTION {
                     event.kind = 3;
                 } else {
                     event.code = b as u32;
@@ -177,7 +192,8 @@ unsafe extern "C" fn gultall_ui_v2_draw(id: u64, cmd: *const Draw) -> i64 {
 
 impl Target<'_, '_> {
     unsafe fn draw(&mut self, c: &Draw) -> Result<i64> {
-        if c.op > 4
+        if c.op > 6
+            || (c.op >= 5 && !(8..=64).contains(&c.w))
             || c.rgb > 0xffffff
             || c.cw < 0
             || c.ch < 0
@@ -202,8 +218,9 @@ impl Target<'_, '_> {
             return Err(-22);
         }
         let p = &mut self.paint;
-        if c.op == 4 {
-            return Ok((p.font.measure(15, text)? + 63) / 64);
+        let font = if c.op >= 5 { c.w as u32 } else { 15 };
+        if matches!(c.op, 4 | 6) {
+            return Ok((p.font.measure(font, text)? + 63) / 64);
         }
         let b = self.bounds;
         let stride = p.size.0;
@@ -277,7 +294,7 @@ impl Target<'_, '_> {
             _ => {
                 let mut surface =
                     Surface::new(&mut p.pixels[index(left, top)..], width, height, stride)?;
-                surface.draw_line(p.font, 15, (x - left, y - top), text, c.rgb)?;
+                surface.draw_line(p.font, font, (x - left, y - top), text, c.rgb)?;
             }
         }
         Ok(0)

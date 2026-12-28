@@ -772,7 +772,7 @@ unsafe fn build(
     widgets.reserve(count)?;
     for &c in input {
         if c.kind > TABS && !(canvas && c.kind == CANVAS)
-            || c.flags & !15 != 0
+            || c.flags & !(if c.kind == CANVAS { 31 } else { 15 }) != 0
             || c.width == 0
             || c.height == 0
             || c.x.checked_add(c.width).is_none_or(|x| x > width)

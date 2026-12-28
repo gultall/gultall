@@ -239,8 +239,11 @@ int64_t gultall_ui_v1_run(gultall_ui_span_v1 title, uint32_t width, uint32_t hei
  * Return zero or a negative errno. The event is borrowed for this call only.
  * Capture is automatic during a drag and ends on release or cancellation. */
 enum { PUI_CANVAS = 9 };
+/* Opt in to Tab, translated printable key bytes in x (zero if absent)
+ * and wheel events with signed vertical steps in code. */
+enum { PUI_COMPOSITE = 16 };
 enum { PUI_PAINT, PUI_POINTER_DOWN, PUI_POINTER_UP, PUI_POINTER_MOVE,
-       PUI_POINTER_CANCEL, PUI_KEY_DOWN, PUI_KEY_UP };
+       PUI_POINTER_CANCEL, PUI_KEY_DOWN, PUI_KEY_UP, PUI_WHEEL };
 typedef struct {
     uint32_t type, width, height, focused, code, shift, ctrl, repeat;
     int32_t x, y;
@@ -254,7 +257,9 @@ typedef int64_t (*gultall_ui_canvas_v2)(void *, uint64_t window, uint64_t id,
  * RGB is 0xRRGGBB. Image data is tightly packed RGBA8. Text uses UTF-8,
  * a baseline origin and 15px UI font. Measure returns advance in pixels.
  * Line uses width,height as signed endpoint coordinates. */
-enum { PUI_FILL, PUI_LINE, PUI_IMAGE, PUI_DRAW_TEXT, PUI_MEASURE };
+enum { PUI_FILL, PUI_LINE, PUI_IMAGE, PUI_DRAW_TEXT, PUI_MEASURE,
+       /* Sized variants take a pixel font size (8..64) in width. */
+       PUI_SIZED_TEXT, PUI_SIZED_MEASURE };
 typedef struct {
     uint32_t op, rgb;
     int32_t x, y, width, height;
