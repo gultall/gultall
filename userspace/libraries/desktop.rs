@@ -43,6 +43,11 @@ pub const SESSION_UNLOCKED_AFTER_PREEMPTION: u8 = 2;
 pub const MANAGED_CONNECTION: u64 = 1;
 pub const WINDOW_LOCK_STATE: u64 = 21;
 pub const OWNED_CONNECT: u64 = 22;
+/// A sibling connection uses the originating document's private updates queue.
+/// The compositor derives membership from that endpoint, never a wire ID.
+pub const GROUP_CONNECT: u64 = 54;
+/// Only GROUP_CONNECT accepts this option. Tools are not modal owners.
+pub const GROUP_TOOL: u64 = 4096;
 /// Owned dialogs may omit title-bar controls and use a fixed frame.
 pub const OWNED_PLAIN_CHROME: u64 = 4;
 /// Owned dialog with a movable title bar and only a Close control.

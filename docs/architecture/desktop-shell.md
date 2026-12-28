@@ -32,3 +32,41 @@ The protocol uses the existing desktop little-endian header and IPC capability t
 - **Ownership under SMP.** The compositor scene lock owns role routing, top-level state and frame publication. IPC waits and pixel decoding occur outside that lock. Renderer pins keep published pixels immutable and live. The shell UI owns hit testing and the presentation snapshot. Its one VFS worker owns discovery, spawn and preference writes. A release/acquire mailbox transfers a single work item at a time, and subsequent work remains queued in the shell process. Preference edits retain descriptor identity across catalog publication.
 
 The shell polls every 5 ms during normal use and transfers its pixels with run-length encoding. A poll after a window change transfers a full metadata snapshot. Buffered input, IPC packet size and raster size are bounded by the input policy and the compositor's accepted display budget. Window lists and queued work use fallible, dynamically funded storage. Failed catalog reads retain prior UI state where possible. Allocation or channel failures that end the shell leave window ownership with the compositor and trigger supervision.
+
+## Application groups and floating tools
+
+A managed document can delegate a sibling connection on its private updates
+endpoint with `GROUP_CONNECT` (54), `MANAGED_CONNECTION` and the serial option.
+The compositor derives a nonreused application identity from that document
+under the scene lock. An arbitrary task ID cannot grant group membership.
+The new connection retains its own event queue, uploads and failure lifetime.
+Membership survives closure and slot reuse of the original document.
+
+Documents remain separate taskbar and Alt+Tab targets. Activation raises the
+group, preserves each modal family, and focuses the selected document or its
+top modal child. A sibling with `GROUP_TOOL` has only a Close control and no
+task entry. It accepts focus on click and stays above the group's documents
+without blocking their input. Switching away hides tools while leaving the
+documents visible. Returning to a document restores its control focus.
+Tools with no visible document stay hidden until explicitly closed or the
+application exits. Owned dialogs retain their original owner lifetime.
+
+The [hosted API](../../userspace/libraries/ui.h) uses a single UI thread and
+reply watchdog. Each pump pass polls each connection in turn, limiting the
+queued input batch to eight per connection so a held key cannot monopolize a
+pass. Synchronous uploads can dispatch more events while waiting for replies.
+A closed form retires its clipboard worker and private endpoints before
+reporting its generation to the caller. The caller may then free descriptors
+and reject delayed work for the old generation. To profile transport cost
+for [#50](https://github.com/gultall/gultall/issues/50), compare the bundled
+`windows.c` example with one document and with all four windows under the
+same input and display settings. Each instance adds one managed connection.
+
+For the four 208×112 client areas exercised by the example, the configured
+worker stacks total 128 KiB (4 × 32 KiB), compared with 364 KiB of XRGB pixels
+for one complete frame across the four clients. The compositor attempts four
+heartbeats per second per connection. Each client sends one keepalive every
+5/3 seconds while regularly pumped. These are configuration costs, not CPU
+measurements. The first pump separates initial painting from the four
+`open` calls for measuring setup time. Keep the connection model until #50
+can compare scheduler, setup and upload costs on the actual designer workload.

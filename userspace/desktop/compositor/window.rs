@@ -4,12 +4,12 @@ use super::storage::Buffer;
 use crate::desktop::{
     CONNECTION_BUTTON_CANCEL, CONNECTION_CLICK_TIMING, CONNECTION_DESKTOP_DROP,
     CONNECTION_FILE_DRAG, CONNECTION_FIT_INITIAL_WINDOW, CONNECTION_LOCK_STATE,
-    CONNECTION_REPEAT_TAB, CONNECTION_SERIAL, Configure, FILE_DRAG_TIMEOUT, OWNED_CLOSE_CHROME,
-    OWNED_PLAIN_CHROME, WINDOW_BUTTON, WINDOW_BUTTON_CANCEL, WINDOW_CLOSE, WINDOW_CONFIGURE,
-    WINDOW_CONFIGURE_SERIAL, WINDOW_DESKTOP_DROP, WINDOW_FILE_DESTINATION, WINDOW_FILE_END,
-    WINDOW_FILE_HOVER, WINDOW_FILE_HOVER_COPY, WINDOW_FILE_HOVER_MOVE, WINDOW_FILE_LEAVE,
-    WINDOW_FILE_PRESS, WINDOW_FILE_RELEASE, WINDOW_KEY, WINDOW_LOCK_STATE, WINDOW_MENU_DISMISS,
-    WINDOW_MOTION, WINDOW_RESET, WINDOW_WHEEL, header,
+    CONNECTION_REPEAT_TAB, CONNECTION_SERIAL, Configure, FILE_DRAG_TIMEOUT, GROUP_TOOL,
+    OWNED_CLOSE_CHROME, OWNED_PLAIN_CHROME, WINDOW_BUTTON, WINDOW_BUTTON_CANCEL, WINDOW_CLOSE,
+    WINDOW_CONFIGURE, WINDOW_CONFIGURE_SERIAL, WINDOW_DESKTOP_DROP, WINDOW_FILE_DESTINATION,
+    WINDOW_FILE_END, WINDOW_FILE_HOVER, WINDOW_FILE_HOVER_COPY, WINDOW_FILE_HOVER_MOVE,
+    WINDOW_FILE_LEAVE, WINDOW_FILE_PRESS, WINDOW_FILE_RELEASE, WINDOW_KEY, WINDOW_LOCK_STATE,
+    WINDOW_MENU_DISMISS, WINDOW_MOTION, WINDOW_RESET, WINDOW_WHEEL, header,
 };
 use gultall_syscall::BTN_LEFT;
 
@@ -196,6 +196,10 @@ struct Window {
     id: u64,
     owner: Option<WindowKey>,
     root: WindowKey,
+    // Independent document roots share a non-recycled application ID.
+    // Modal descendants inherit both properties of their own root.
+    application: u64,
+    tool: bool,
     chrome: Chrome,
     // Minimizing only affects visibility. A maximized window retains the
     // normal rectangle, including while minimized.
@@ -378,6 +382,7 @@ pub(super) struct Windows {
     windows: Buffer<Option<Window>>,
     order: Buffer<usize>,
     recent: Buffer<usize>,
+    stacking: Buffer<usize>,
     switch_order: Buffer<usize>,
     switch_selected: usize,
     // Escape consumes the rest of the chord until the last Alt release.
@@ -413,6 +418,7 @@ impl Windows {
             windows: Buffer::new(),
             order: Buffer::new(),
             recent: Buffer::new(),
+            stacking: Buffer::new(),
             switch_order: Buffer::new(),
             switch_selected: 0,
             switch_cancelled: false,
@@ -460,6 +466,7 @@ impl Windows {
         self.windows.reserve(capacity)?;
         self.order.reserve(capacity)?;
         self.recent.reserve(capacity)?;
+        self.stacking.reserve(capacity)?;
         self.switch_order.reserve(capacity)
     }
 
@@ -473,6 +480,7 @@ impl Windows {
         self.windows = Buffer::new();
         self.order = Buffer::new();
         self.recent = Buffer::new();
+        self.stacking = Buffer::new();
         self.switch_order = Buffer::new();
     }
 
@@ -554,13 +562,37 @@ impl Windows {
         }
     }
 
+    /// The private endpoint can delegate membership as soon as its root
+    /// has been configured. Clients may create siblings before pumping.
+    pub fn document_application(&self, index: usize) -> Option<u64> {
+        self.windows[index]
+            .as_ref()
+            .filter(|w| w.owner.is_none() && !w.tool)
+            .map(|w| w.application)
+    }
+
+    pub fn join_application(&mut self, index: usize, application: u64) {
+        let window = self.windows[index].as_mut().unwrap();
+        debug_assert!(!window.published && window.owner.is_none());
+        window.application = application;
+    }
+
     fn visible(&self, index: usize) -> bool {
         self.window_key(index).is_some_and(|key| {
+            let window = self.windows[index].as_ref().unwrap();
             self.live(key)
-                && !self.windows[self.windows[index].as_ref().unwrap().root.index]
-                    .as_ref()
-                    .unwrap()
-                    .minimized
+                && (!window.tool
+                    || self
+                        .active
+                        .and_then(|i| self.windows[i].as_ref())
+                        .is_some_and(|active| active.application == window.application)
+                        && self.recent.iter().any(|&i| {
+                            // Removal revokes the window before pruning recent tasks.
+                            self.windows[i].as_ref().is_some_and(|document| {
+                                document.application == window.application && !document.minimized
+                            })
+                        }))
+                && !self.windows[window.root.index].as_ref().unwrap().minimized
         })
     }
 
@@ -643,8 +675,14 @@ impl Windows {
                 bounds,
             )
         };
+        let (application, tool) = owner.map_or((root.id, options & GROUP_TOOL != 0), |key| {
+            let parent = self.windows[key.index].as_ref().unwrap();
+            (parent.application, parent.tool)
+        });
         self.windows[index] = Some(Window {
             id: self.next_id,
+            application,
+            tool,
             owner,
             root,
             chrome: Chrome {
@@ -652,7 +690,7 @@ impl Windows {
                 title,
                 controls: if options & OWNED_PLAIN_CHROME != 0 {
                     &[]
-                } else if options & OWNED_CLOSE_CHROME != 0 {
+                } else if options & (OWNED_CLOSE_CHROME | GROUP_TOOL) != 0 {
                     &[Control::Close]
                 } else {
                     &Control::ALL
@@ -688,7 +726,7 @@ impl Windows {
             return;
         }
         window.published = true;
-        let (owner, root) = (window.owner, window.root);
+        let (owner, root, tool) = (window.owner, window.root, window.tool);
         let at = if owner.is_some() {
             self.group(root).end
         } else {
@@ -698,7 +736,7 @@ impl Windows {
         self.order.copy_within(at..self.count, at + 1);
         self.order[at] = index;
         self.count += 1;
-        if owner.is_none() {
+        if owner.is_none() && !tool {
             self.recent.push(index);
         }
         // Opening a dialog for a background app must not steal focus. If
@@ -711,6 +749,7 @@ impl Windows {
         }
         if (owner.is_some() && family_active)
             || (owner.is_none()
+                && !tool
                 && self.grab.is_none()
                 && !self.keyboard_captured()
                 && self.switch_order.is_empty())
@@ -777,17 +816,36 @@ impl Windows {
 
     fn focus(&mut self, next: Option<usize>) {
         let next = next.filter(|&i| self.visible(i)).and_then(|index| {
-            let root = self.windows[index].as_ref().unwrap().root;
-            let family = self.group(root);
-            let top = self.order[family.clone()]
+            let target = self.windows[index].as_ref().unwrap();
+            let root = target.root;
+            // Stable partition keeps modal families contiguous. Raise every
+            // sibling, then the requested family, keeping tools above documents.
+            // Scratch storage was funded at slot admission, outside dispatch.
+            self.stacking.clear();
+            for rank in 0..=4 {
+                for &i in &self.order[..self.count] {
+                    let w = self.windows[i].as_ref().unwrap();
+                    let layer = if w.application != target.application {
+                        0
+                    } else {
+                        1 + 2 * u8::from(w.tool) + u8::from(w.root == root)
+                    };
+                    if layer == rank {
+                        self.stacking.push(i);
+                    }
+                }
+            }
+            self.order[..self.count].copy_from_slice(&self.stacking);
+            let top = self.order[..self.count]
                 .iter()
                 .rev()
                 .copied()
-                .find(|&i| self.visible(i));
-            self.order[family.start..self.count].rotate_left(family.len());
-            let at = self.recent.iter().position(|&i| i == root.index).unwrap();
-            self.recent.copy_within(..at, 1);
-            self.recent[0] = root.index;
+                .find(|&i| self.windows[i].as_ref().unwrap().root == root && self.visible(i));
+            if !target.tool {
+                let at = self.recent.iter().position(|&i| i == root.index).unwrap();
+                self.recent.copy_within(..at, 1);
+                self.recent[0] = root.index;
+            }
             top
         });
         if self.active == next {
@@ -1506,7 +1564,7 @@ impl Windows {
                 // first publication advances the top-level revision.
                 let window = window
                     .as_ref()
-                    .filter(|window| window.published && window.owner.is_none())?;
+                    .filter(|window| window.published && !window.tool && window.owner.is_none())?;
                 let active = self
                     .active
                     .is_some_and(|i| self.windows[i].as_ref().unwrap().root == window.root);
@@ -1526,7 +1584,7 @@ impl Windows {
             .iter()
             .position(|window| {
                 window.as_ref().is_some_and(|window| {
-                    window.published && window.owner.is_none() && window.id == id
+                    window.published && !window.tool && window.owner.is_none() && window.id == id
                 })
             })
             .ok_or(-2)
@@ -1977,6 +2035,54 @@ mod tests {
             windows.add_slot();
         }
         windows
+    }
+
+    #[test]
+    fn documents_share_floating_tools_without_modal_routing_or_slot_ownership() {
+        let mut w = with_slots(6);
+        let title = Title::new(b"Test").unwrap();
+        w.display(800, 600, Point { x: 0, y: 0 });
+        w.create(0, title, 248, 148);
+        let application = w.document_application(0).unwrap();
+        for index in 1..=3 {
+            let flags = CONNECTION_SERIAL | if index == 3 { GROUP_TOOL } else { 0 };
+            w.create_with_options(index, title, 248, 148, flags, None);
+            w.join_application(index, application);
+            w.publish(index);
+        }
+        assert_eq!(w.active, Some(2));
+        assert_eq!(w.top_levels().count(), 3);
+        assert_eq!(w.recent.len(), 3);
+        assert!(w.document_application(3).is_none());
+        w.focus(Some(3));
+        assert_eq!(w.active, Some(3));
+        w.focus(Some(0));
+        assert_eq!(w.active, Some(0));
+        assert_eq!(w.top_visible(), Some(3));
+        w.create(4, title, 248, 148);
+        assert!(!w.visible(3) && w.visible(0) && w.visible(1) && w.visible(2));
+        w.activate(1);
+        assert_eq!(w.active, Some(1));
+        assert_eq!(&w.order[..5], &[4, 2, 0, 1, 3]);
+        w.create_with_options(5, title, 248, 148, 0, w.window_key(1));
+        w.focus(Some(1));
+        assert_eq!(w.active, Some(5));
+        w.focus(Some(2));
+        assert_eq!(w.active, Some(2));
+        w.remove(0);
+        w.create(0, title, 248, 148);
+        assert!(!w.visible(3));
+        w.activate(1);
+        assert!(w.visible(3));
+        assert_eq!(w.active, Some(5));
+        w.remove(1);
+        assert!(w.visible(2) && w.visible(3));
+        w.focus(Some(3));
+        w.grab = Some(Grab::Client(3));
+        w.remove(2);
+        assert!(w.grab.is_none());
+        assert!(!w.visible(3));
+        assert_eq!(w.active, Some(0));
     }
 
     #[test]

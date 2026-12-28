@@ -223,6 +223,51 @@ int64_t gultall_ui_v1_run(gultall_ui_span_v1 title, uint32_t width, uint32_t hei
     const gultall_ui_control_v1 *controls, size_t count,
     gultall_ui_form_event_v1 event, void *context);
 
+/* Independently pumped forms. Use one UI thread for the entire process.
+ * A v2 session starts with the first successful open and ends after the
+ * last disposal. Do not overlap it with v1_run, v1_run_menus or v1_crash.
+ * Calls from callbacks fail with -16. Queue other UI operations until pump
+ * returns. The event callback follows the v1 return and text conventions.
+ *
+ * Set size to sizeof(*config), reserved to zero. Each control has a unique
+ * nonzero caller-assigned ID in the parallel ids array. Keep the arrays,
+ * title and referenced data live and unchanged until disposal, except for
+ * label/button captions as in v1. The config itself is read only during open.
+ * group=0 starts an independent group. Supply any live document handle in
+ * that group to add another modeless document or PUI_TOOL floating window.
+ * Closing the first document leaves its siblings live. Dispose tools when
+ * done with them, including those hidden after their last document closes.
+ */
+enum { PUI_TOOL = 1 };
+typedef int64_t (*gultall_ui_form_event_v2)(void *context, uint64_t window,
+    uint64_t control_id, uint32_t value, gultall_ui_span_v1 text);
+typedef struct {
+    size_t size;
+    gultall_ui_span_v1 title;
+    uint32_t width, height;
+    const gultall_ui_control_v1 *controls;
+    const uint64_t *ids;
+    size_t count;
+    uint64_t group;
+    uint32_t flags, reserved;
+    gultall_ui_form_event_v2 event;
+    void *context;
+} gultall_ui_form_v2;
+
+/* Open returns 0 and a process-unique handle, or negative errno and zero.
+ * Pump regularly (at least once a second) while forms exist. It does not
+ * wait for input. A pass handles up to eight queued events per window plus
+ * events received during synchronous desktop requests. Returns 1 for work,
+ * 0 if idle or a negative error. A nonzero *closed identifies the single
+ * disposed window, including callback errors. Zero means none retired.
+ * close synchronously discards pending input. invalidate schedules a paint.
+ * Both return 0 on success. Unknown or retired handles return -116, as
+ * does pump with no session. Outputs must be writable and unaliased. */
+int64_t gultall_ui_v2_open(const gultall_ui_form_v2 *config, uint64_t *window);
+int64_t gultall_ui_v2_pump(uint64_t *closed);
+int64_t gultall_ui_v2_close(uint64_t window);
+int64_t gultall_ui_v2_invalidate(uint64_t window);
+
 /* Standalone error dialog. Close returns zero. More details calls the
  * provider once on the UI thread. Retain the returned UTF-8 text and name
  * until return. Do not reenter a hosted form or dialog in the callback. */
