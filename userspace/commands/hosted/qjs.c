@@ -7,6 +7,7 @@
 #include <strings.h>
 #include <unistd.h>
 #include "quickjs-libc.h"
+#include "qjs_app.h"
 
 extern void hosted_line_input(void);
 
@@ -14,6 +15,7 @@ static int usage(FILE *out) {
     fprintf(out, "QuickJS " CONFIG_VERSION "\n"
                  "usage: qjs [-m] [--] [file|- [args...]]\n"
                  "       qjs [-m] -e code [args...]\n"
+                 "       qjs --app [--] file [args...]\n"
                  "       qjs --help | --version\n");
     return out == stdout ? 0 : 2;
 }
@@ -23,13 +25,18 @@ static void display(void *out, const char *bytes, size_t length) {
 }
 
 static int evaluate(JSContext *ctx, const char *name, const char *code, size_t length,
-                    bool module, bool file, bool repl) {
+                    bool module, bool file, bool repl, bool app) {
     JSValue result;
     if (module || JS_DetectModule(code, length)) {
         result = JS_Eval(ctx, code, length, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
         if (!JS_IsException(result)) {
             if (js_module_set_import_meta(ctx, result, file, true) < 0) {
                 JS_FreeValue(ctx, result);
+                result = JS_EXCEPTION;
+            } else if (app) {
+                int status = qjs_app_run(ctx, result, NULL);
+                if (status >= 0)
+                    return status;
                 result = JS_EXCEPTION;
             } else {
                 result = js_std_await(ctx, JS_EvalFunction(ctx, result));
@@ -51,9 +58,9 @@ static int evaluate(JSContext *ctx, const char *name, const char *code, size_t l
     return 0;
 }
 
-static int run(JSContext *ctx, const char *expr, const char *path, bool module) {
+static int run(JSContext *ctx, const char *expr, const char *path, bool module, bool app) {
     if (expr)
-        return evaluate(ctx, "<eval>", expr, strlen(expr), module, false, false);
+        return evaluate(ctx, "<eval>", expr, strlen(expr), module, false, false, false);
     bool repl = !path && isatty(STDIN_FILENO);
     bool file = path && strcmp(path, "-");
     FILE *input = file ? fopen(path, "rb") : stdin;
@@ -82,7 +89,7 @@ static int run(JSContext *ctx, const char *expr, const char *path, bool module) 
                     status = 1;
                 break;
             }
-            evaluate(ctx, name, buffer, count, module, false, true);
+            evaluate(ctx, name, buffer, count, module, false, true, false);
         }
     } else {
         for (;;) {
@@ -112,7 +119,7 @@ static int run(JSContext *ctx, const char *expr, const char *path, bool module) 
         }
         if (!status) {
             buffer[length] = 0;
-            status = evaluate(ctx, name, buffer, length, module, file, false);
+            status = evaluate(ctx, name, buffer, length, module, file, false, app);
         }
     }
     free(buffer);
@@ -120,7 +127,7 @@ static int run(JSContext *ctx, const char *expr, const char *path, bool module) 
 }
 
 int main(int argc, char **argv) {
-    bool module = false;
+    bool module = false, app = false;
     const char *expr = NULL;
     int i = 1;
     for (; i < argc && argv[i][0] == '-' && argv[i][1]; ++i) {
@@ -136,6 +143,8 @@ int main(int argc, char **argv) {
         }
         if (!strcmp(argv[i], "-m") || !strcmp(argv[i], "--module"))
             module = true;
+        else if (!strcmp(argv[i], "--app"))
+            module = app = true;
         else if ((!strcmp(argv[i], "-e") || !strcmp(argv[i], "--eval")) && i + 1 < argc) {
             expr = argv[i + 1];
             i += 2;
@@ -144,6 +153,8 @@ int main(int argc, char **argv) {
             return usage(stderr);
     }
 
+    if (app && (expr || !argv[i] || !strcmp(argv[i], "-")))
+        return usage(stderr);
     hosted_line_input();
     JSRuntime *rt = JS_NewRuntime();
     if (!rt) {
@@ -158,7 +169,7 @@ int main(int argc, char **argv) {
         JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes, NULL);
         JS_SetHostPromiseRejectionTracker(rt, js_std_promise_rejection_tracker, NULL);
         js_std_add_helpers(ctx, argc - i, argv + i);
-        status = run(ctx, expr, argv[i], module);
+        status = run(ctx, expr, argv[i], module, app);
     } else {
         fprintf(stderr, "qjs: cannot initialize context\n");
     }

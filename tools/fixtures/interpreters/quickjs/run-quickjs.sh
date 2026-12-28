@@ -25,4 +25,16 @@ mv Case.MJS Case.mJs && qjs Case.mJs Case.mJs > qjs-result && cmp qjs-result qjs
 mv Case.mJs Case.MJS.js || exit 22
 qjs Case.MJS.js Case.MJS.js 2> qjs-diagnostic && exit 23
 grep 'SyntaxError' qjs-diagnostic || exit 24
+echo stream | qjs --app qjs-app.js 'two words' > qjs-result
+echo $? > qjs-status
+echo 23 > qjs-expected && cmp qjs-status qjs-expected || exit 25
+echo 'application OK' > qjs-expected && cmp qjs-result qjs-expected || exit 26
+echo 'await new Promise(() => {})' > pending.js || exit 27
+qjs --app pending.js 2> qjs-diagnostic && exit 28
+grep 'no runnable jobs' qjs-diagnostic || exit 29
+echo 'Application.timer(Application.peer({}), 0, async () => {' > callback.js || exit 30
+echo '    await 1; throw Error("async failure"); })' >> callback.js || exit 31
+qjs --app callback.js 2> qjs-diagnostic && exit 32
+grep 'callback.js:2:' qjs-diagnostic || exit 33
+clang qjs-app-native.c -lqjs_app -lquickjs -o qjs-app-native && ./qjs-app-native || exit 34
 echo 'M48a QuickJS PASS'

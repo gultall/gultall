@@ -1,0 +1,29 @@
+#ifndef GULTALL_QJS_APP_H
+#define GULTALL_QJS_APP_H
+
+#include <quickjs.h>
+#include <stdbool.h>
+#include <stdatomic.h>
+
+/* Optional adapters live through qjs_app_run. poll is a nonblocking, bounded
+ * UI-thread batch. Return positive while a window/event source is live,
+ * zero when idle and closed, negative on error (with a pending JS exception).
+ * request runs off-thread, must observe cancellation, and returns errno or
+ * zero with a malloc'd UTF-8 buffer. Never enter QuickJS from request. */
+typedef struct {
+    void *opaque;
+    int (*poll)(JSContext *, void *);
+    int (*request)(void *, const char *url, const atomic_bool *cancelled,
+                   char **data, size_t *length);
+} QJSAppHooks;
+
+/* One fresh context and runtime per app. Consumes the compiled entry module.
+ * Reserves the context opaque and runtime rejection tracker. Destroy the
+ * context/runtime after return. All JS values passed to dispatch are borrowed.
+ * A positive peer ID comes from Application.peer. Dispatch returns 0 for a
+ * stale peer, 1 after delivery or -1 with a pending exception. */
+int qjs_app_run(JSContext *ctx, JSValue module, const QJSAppHooks *hooks);
+int qjs_app_dispatch(JSContext *ctx, int32_t peer, JSValueConst callback,
+                     int argc, JSValueConst *argv);
+
+#endif
