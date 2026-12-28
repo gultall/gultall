@@ -9,17 +9,21 @@ UI = Path(__file__).resolve().parents[2] / "userspace/studio/ui"
 SOURCES = sorted(UI.glob("*.ts"))
 PROJECT = [UI.parent / name for name in ("project.ts", "json.ts", "edit.ts")]
 RAD = sorted((UI.parent / "rad").glob("*.mjs"))
-INPUTS = (Path(__file__), *SOURCES, *PROJECT, *RAD)
+# All IDE imports use relative .js names. Compile against the same sources
+# shipped to the guest, without requiring an existing App Studio installation.
+IDE = sorted((UI.parent / "ide").glob("*.ts"))
+INPUTS = (Path(__file__), *SOURCES, *PROJECT, *RAD, *IDE)
 
 
 def build(host, root, jobs):
     command(["make", "-C", host, f"-j{jobs}", "CONFIG_CLANG=y", "qjs"])
     toolkit = root / "usr/share/gultall"
     toolkit.mkdir(parents=True, exist_ok=True)
-    for source in SOURCES:
+    workspace = SOURCES + PROJECT + IDE
+    for source in workspace:
         shutil.copyfile(source, toolkit / source.name)
     command([host / "qjs", root / "usr/share/typescript/bootstrap.mjs", "--declaration",
-             *(source.name for source in SOURCES)], cwd=toolkit)
+             *(source.name for source in workspace)], cwd=toolkit)
 
     rad = root / "usr/share/rad"
     rad.mkdir()
