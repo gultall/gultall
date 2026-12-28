@@ -399,6 +399,7 @@ struct Peer {
     managed: bool,
     options: u64,
     owner: Option<window::WindowKey>,
+    application: Option<u64>,
     receive_buffer: Option<Mapping>,
     releases: Option<releases::Releases>,
     title: Option<Title>,
@@ -1114,6 +1115,9 @@ fn update(
                     if peer.options & CONNECTION_SERIAL != 0 {
                         s.windows
                             .create_configured(index, title, b, peer.options, peer.owner)?;
+                        if let Some(application) = peer.application {
+                            s.windows.join_application(index, application);
+                        }
                     } else if b != 0 {
                         return Err(-22);
                     }
@@ -1594,6 +1598,23 @@ extern "C" fn worker(index: u64) -> ! {
                     }
                     continue;
                 }
+                if let Some((GROUP_CONNECT, a, options)) = decode(&bytes[..n]) {
+                    let valid = n == HEADER
+                        && a == MANAGED_CONNECTION
+                        && pending.is_none()
+                        && surface.is_none()
+                        && options & CONNECTION_SERIAL != 0
+                        && options
+                            & !(GROUP_TOOL
+                                | CONNECTION_BULK
+                                | CONNECTION_FIT_INITIAL_WINDOW
+                                | CONNECTION_SERIAL
+                                | CONNECTION_LOCK_STATE
+                                | CONNECTION_CLICK_TIMING)
+                            == 0;
+                    connect_related(index, child, options, valid, true);
+                    continue;
+                }
                 if let Some((OWNED_CONNECT, a, options)) = decode(&bytes[..n]) {
                     let valid = n == HEADER
                         && a == 0
@@ -1610,7 +1631,7 @@ extern "C" fn worker(index: u64) -> ! {
                     let valid = valid
                         && options & (OWNED_PLAIN_CHROME | OWNED_CLOSE_CHROME)
                             != (OWNED_PLAIN_CHROME | OWNED_CLOSE_CHROME);
-                    connect_owned(index, child, options, valid);
+                    connect_related(index, child, options, valid, false);
                     continue;
                 }
                 pending = None;
@@ -1781,7 +1802,7 @@ extern "C" fn tray_listener(rendezvous: u64) -> ! {
         let Some(response) = attachment else { continue };
         let result = if n == HEADER && decode(&bytes) == Some((CONNECT, 0, 0)) {
             match SCENE.with(Scene::reserve_slot) {
-                Ok(index) => match admit(index, response, false, TRAY_CONNECTION, None) {
+                Ok(index) => match admit(index, response, false, TRAY_CONNECTION, None, None) {
                     Ok(()) => continue,
                     Err((error, response)) => {
                         if SCENE.with(|s| s.release_slot(index)) {
@@ -1806,6 +1827,7 @@ fn admit(
     managed: bool,
     options: u64,
     owner: Option<window::WindowKey>,
+    application: Option<u64>,
 ) -> core::result::Result<(), (i64, Handle)> {
     let packet = if options == TRAY_CONNECTION {
         tray_wire::PACKET_BYTES
@@ -1848,6 +1870,7 @@ fn admit(
             managed,
             options,
             owner,
+            application,
             receive_buffer,
             releases: None,
             title: None,
@@ -1875,7 +1898,7 @@ fn admit(
 
 /// The request arrives on the private updates queue of the parent, so the
 /// caller must hold SEND authority to that window. No wire ID selects a parent.
-fn connect_owned(parent: usize, response: Handle, options: u64, valid: bool) {
+fn connect_related(parent: usize, response: Handle, options: u64, valid: bool, sibling: bool) {
     let reserved = SCENE.with(|s| {
         if !valid
             || !s.slots[parent]
@@ -1885,22 +1908,32 @@ fn connect_owned(parent: usize, response: Handle, options: u64, valid: bool) {
         {
             return Err(-22);
         }
-        let owner = s
-            .windows
-            .window_key(parent)
-            .filter(|&owner| s.windows.live(owner))
-            .ok_or(-22)?;
+        // A sibling needs only the immutable group identity. It remains
+        // independent even if the document closes before the first frame.
+        let (owner, application) = if sibling {
+            (
+                None,
+                Some(s.windows.document_application(parent).ok_or(-22)?),
+            )
+        } else {
+            let owner = s
+                .windows
+                .window_key(parent)
+                .filter(|&owner| s.windows.live(owner))
+                .ok_or(-22)?;
+            (Some(owner), None)
+        };
         let index = s.reserve_slot()?;
-        Ok((index, owner))
+        Ok((index, owner, application))
     });
-    let (index, owner) = match reserved {
+    let (index, owner, application) = match reserved {
         Ok(reserved) => reserved,
         Err(error) => {
             let _ = reply(response.0, CONNECT, error);
             return;
         }
     };
-    if let Err((error, response)) = admit(index, response, true, options, Some(owner)) {
+    if let Err((error, response)) = admit(index, response, true, options, owner, application) {
         if SCENE.with(|s| s.release_slot(index)) {
             REPAINT.signal();
         }
@@ -1956,7 +1989,7 @@ extern "C" fn listener(rendezvous: u64) -> ! {
             Ok(index) => {
                 #[cfg(m17_test)]
                 let fault = fixture::admission_start();
-                if let Err((e, response)) = admit(index, response, managed, options, None) {
+                if let Err((e, response)) = admit(index, response, managed, options, None, None) {
                     if SCENE.with(|s| s.release_slot(index)) {
                         REPAINT.signal();
                     }

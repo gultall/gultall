@@ -57,6 +57,7 @@ struct Form<'a> {
     controls: Buffer<Widget>,
     captions: *const Control,
     callback: Option<Callback>,
+    instance: Option<windows::Instance>,
     context: Context,
     menus: Menus<'a>,
     menu: MenuBar,
@@ -109,13 +110,17 @@ impl Form<'_> {
 
     fn notify(&mut self, index: usize) {
         self.dirty = true;
-        if let Some(callback) = self.callback {
+        if self.callback.is_some() || self.instance.is_some() {
             let w = &self.controls[index];
             let text = w
                 .field
                 .as_ref()
                 .map_or(Span::default(), |f| Span::from(&f.bytes[..]));
-            let result = callback(self.context, index, w.control.value, text);
+            let result = if let Some(instance) = &self.instance {
+                instance.notify(self.context, index, w.control.value, text)
+            } else {
+                self.callback.unwrap()(self.context, index, w.control.value, text)
+            };
             if result != 0 {
                 self.closed = true;
                 self.error = (result < 0).then_some(result);
@@ -214,8 +219,8 @@ impl Form<'_> {
             }
             let focused = self.focus == Some(i);
             let c = w.control;
-            // SAFETY: run borrows the caller's descriptors and current UTF-8
-            // captions through return. No callback runs during drawing.
+            // SAFETY: the live form borrows the descriptors and current UTF-8
+            // captions until disposal. No callback runs during drawing.
             let label = unsafe { (*self.captions.add(i)).caption.utf8()? };
             match c.kind {
                 LABEL => paint.text(r, label, INK)?,
@@ -529,30 +534,62 @@ fn run(form: Form<'_>) -> Result<()> {
     let size = form.size;
     let client = Client::connect_fitted(directory.0, form)?;
     client.open_configured(title.as_bytes(), &[], size)?;
-    let mut transfer = None;
-    let mut menu_open = false;
-    let mut keepalive = 0;
+    let mut window = Window::new(client);
     loop {
         watchdog.check()?;
-        let now = p::monotonic_time();
-        if now >= keepalive {
-            client.keepalive(now)?;
-            keepalive = now.saturating_add(IDLE_DEADLINE / 3);
-        }
-        textbox::step(&client, &mut transfer);
-        let mut state = client.state.borrow_mut();
+        let worked = window.step(&mut font)?;
+        let state = window.client.state.borrow();
         if state.closed {
             return state.error.map_or(Ok(()), Err);
         }
-        if menu_open != state.menu.is_open() {
-            menu_open = state.menu.is_open();
+        drop(state);
+        if !worked {
+            window.client.wait_event()?;
+        }
+    }
+}
+
+// Drop a clipboard worker before closing the endpoint it borrows.
+struct Window<'a> {
+    transfer: Option<textbox::Transfer>,
+    client: Client<Form<'a>>,
+    menu_open: bool,
+    keepalive: u64,
+}
+
+impl<'a> Window<'a> {
+    fn new(client: Client<Form<'a>>) -> Self {
+        Self {
+            transfer: None,
+            client,
+            menu_open: false,
+            keepalive: 0,
+        }
+    }
+
+    fn step(&mut self, font: &mut gultall_text::Font) -> Result<bool> {
+        let client = &self.client;
+        let now = p::monotonic_time();
+        if now >= self.keepalive {
+            client.keepalive(now)?;
+            self.keepalive = now.saturating_add(IDLE_DEADLINE / 3);
+        }
+        if !client.state.borrow().closed {
+            textbox::step(client, &mut self.transfer);
+        }
+        let mut state = client.state.borrow_mut();
+        if state.closed {
+            return Ok(false);
+        }
+        if self.menu_open != state.menu.is_open() {
+            self.menu_open = state.menu.is_open();
             drop(state);
-            if let Err(error) = client.set_menu_state(menu_open)
+            if let Err(error) = client.set_menu_state(self.menu_open)
                 && !client.state.borrow().closed
             {
                 return Err(error);
             }
-            continue;
+            return Ok(true);
         }
         if core::mem::take(&mut state.dirty) {
             let (width, height) = state.size;
@@ -564,7 +601,7 @@ fn run(form: Form<'_>) -> Result<()> {
             state.draw(&mut Paint {
                 pixels,
                 size: state.size,
-                font: &mut font,
+                font,
             })?;
             drop(state);
             match client.present(width, height, |i| pixels[i]) {
@@ -574,10 +611,9 @@ fn run(form: Form<'_>) -> Result<()> {
                 Err(STALE_CONFIGURE) => client.state.borrow_mut().dirty = true,
                 result => result?,
             }
-            continue;
+            return Ok(true);
         }
-        drop(state);
-        client.wait_event()?;
+        Ok(false)
     }
 }
 
@@ -626,80 +662,99 @@ unsafe extern "C" fn gultall_ui_v1_run_menus(
         // SAFETY: the caller retains title and control array until the
         // synchronous event loop has retired the window and all workers.
         let title = unsafe { title.utf8()? };
-        let size = (width as usize, height as usize);
-        if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 4 * 1024 * 1024 {
-            return Err(-22);
-        }
-        let mut widgets = Buffer::new();
-        // SAFETY: the API borrows this initialized array until run returns.
-        let input = unsafe {
-            Span {
-                data: controls,
-                len: count,
-            }
-            .get()?
-        };
-        widgets.reserve(count)?;
-        for &c in input {
-            if c.kind > TABS
-                || c.flags & !15 != 0
-                || c.width == 0
-                || c.height == 0
-                || c.x.checked_add(c.width).is_none_or(|x| x > width)
-                || c.y
-                    .checked_add(c.height)
-                    .is_none_or(|y| y > height.saturating_sub(app_menu::BAR_HEIGHT as u32))
-                || (matches!(c.kind, CHECK | RADIO) && c.value > 1)
-                || (c.kind == SLIDER && c.value > 100)
-            {
-                return Err(-22);
-            }
-            // SAFETY: caller supplies a live caption for each control.
-            let label = unsafe { c.caption.utf8()? };
-            if c.kind >= LIST
-                && (label.is_empty()
-                    || label.len() > 8192
-                    || c.value as usize >= label.split('\n').count()
-                    || (c.kind == TABS && c.height != 24)
-                    || (c.kind == LIST && c.height < ROW as u32))
-            {
-                return Err(-22);
-            }
-            let field = if c.kind == TEXT {
-                Some(Field::new(label.as_bytes())?)
-            } else {
-                None
-            };
-            widgets.push(Widget { control: c, field });
-        }
         // Item storage outlives every borrowed menu view, including during callbacks.
         let mut items = Buffer::new();
         // SAFETY: the synchronous caller retains all menu descriptors and strings.
         let menus = unsafe { Menus::build(title, config, &mut items)? };
-        let mut form = Form {
-            initial: size,
-            size,
-            controls: widgets,
-            captions: controls,
-            callback,
-            context,
-            menus,
-            menu: MenuBar::new(),
-            clipboard: Default::default(),
-            focus: None,
-            pressed: None,
-            popup: None,
-            dirty: true,
-            locks: 0,
-            closed: false,
-            error: None,
-        };
-        form.tab(false);
+        // SAFETY: the v1 caller retains all controls until run returns.
+        let mut form = unsafe { build(width, height, controls, count, context, menus)? };
+        form.callback = callback;
         run(form)
     })();
     ACTIVE.store(false, Ordering::Release);
     outcome.map_or_else(|e| e, |_| 0)
 }
+
+/// The caller lends the layout array and strings until the form is disposed.
+unsafe fn build(
+    width: u32,
+    height: u32,
+    controls: *const Control,
+    count: usize,
+    context: Context,
+    menus: Menus<'_>,
+) -> Result<Form<'_>> {
+    let size = (width as usize, height as usize);
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > 4 * 1024 * 1024 {
+        return Err(-22);
+    }
+    let mut widgets = Buffer::new();
+    // SAFETY: the API borrows this initialized array until run returns.
+    let input = unsafe {
+        Span {
+            data: controls,
+            len: count,
+        }
+        .get()?
+    };
+    widgets.reserve(count)?;
+    for &c in input {
+        if c.kind > TABS
+            || c.flags & !15 != 0
+            || c.width == 0
+            || c.height == 0
+            || c.x.checked_add(c.width).is_none_or(|x| x > width)
+            || c.y
+                .checked_add(c.height)
+                .is_none_or(|y| y > height.saturating_sub(app_menu::BAR_HEIGHT as u32))
+            || (matches!(c.kind, CHECK | RADIO) && c.value > 1)
+            || (c.kind == SLIDER && c.value > 100)
+        {
+            return Err(-22);
+        }
+        // SAFETY: caller supplies a live caption for each control.
+        let label = unsafe { c.caption.utf8()? };
+        if c.kind >= LIST
+            && (label.is_empty()
+                || label.len() > 8192
+                || c.value as usize >= label.split('\n').count()
+                || (c.kind == TABS && c.height != 24)
+                || (c.kind == LIST && c.height < ROW as u32))
+        {
+            return Err(-22);
+        }
+        let field = if c.kind == TEXT {
+            Some(Field::new(label.as_bytes())?)
+        } else {
+            None
+        };
+        widgets.push(Widget { control: c, field });
+    }
+    let mut form = Form {
+        initial: size,
+        size,
+        controls: widgets,
+        captions: controls,
+        callback: None,
+        instance: None,
+        context,
+        menus,
+        menu: MenuBar::new(),
+        clipboard: Default::default(),
+        focus: None,
+        pressed: None,
+        popup: None,
+        dirty: true,
+        locks: 0,
+        closed: false,
+        error: None,
+    };
+    form.tab(false);
+    Ok(form)
+}
+
+#[path = "windows.rs"]
+mod windows;
 
 #[path = "crash_dialog.rs"]
 mod crash_dialog;

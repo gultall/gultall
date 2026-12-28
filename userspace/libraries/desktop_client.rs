@@ -1,5 +1,5 @@
-//! Shared managed-surface transport. One client connection per process uses
-//! the process's reply watchdog; applications own their window event policy.
+//! Shared managed-surface transport. One UI continuation serializes requests
+//! across its connections using the process reply watchdog.
 #[path = "desktop_client/revocation_probe.rs"]
 mod revocation_probe;
 
@@ -399,9 +399,24 @@ impl<E: WindowEvents> Client<E> {
     }
 
     #[allow(dead_code)] // Used by multi-button clients opting into per-button cancellation.
-    pub(crate) fn connect_bulk_options(directory: u64, state: E, mut options: u64) -> Result<Self> {
-        let bulk = Mapping::new(BULK_PACKET).ok().map(RefCell::new);
+    pub(crate) fn connect_bulk_options(directory: u64, state: E, options: u64) -> Result<Self> {
         let service = lookup(directory)?;
+        Self::connect_managed(service.0, CONNECT, state, options)
+    }
+
+    #[allow(dead_code)] // Only hosted multi-window clients request siblings.
+    pub(crate) fn connect_sibling(parent: &Self, state: E, tool: bool) -> Result<Self> {
+        let endpoint = parent.updates.as_ref().ok_or(-5)?.0;
+        let options = CONNECTION_LOCK_STATE
+            | CONNECTION_SERIAL
+            | CONNECTION_FIT_INITIAL_WINDOW
+            | CONNECTION_CLICK_TIMING
+            | if tool { GROUP_TOOL } else { 0 };
+        Self::connect_managed(endpoint, GROUP_CONNECT, state, options)
+    }
+
+    fn connect_managed(endpoint: u64, operation: u64, state: E, mut options: u64) -> Result<Self> {
+        let bulk = Mapping::new(BULK_PACKET).ok().map(RefCell::new);
         let mut client = Self::unconnected(state, bulk, options & CONNECTION_FILE_DRAG != 0)?;
         loop {
             let shared = options & CONNECTION_SURFACE != 0;
@@ -411,7 +426,7 @@ impl<E: WindowEvents> Client<E> {
                 } else {
                     0
                 };
-            match client.establish(service.0, &header(CONNECT, MANAGED_CONNECTION, offered)) {
+            match client.establish(endpoint, &header(operation, MANAGED_CONNECTION, offered)) {
                 Ok(()) => {
                     client.shared = shared;
                     return Ok(client);

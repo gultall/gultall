@@ -25,3 +25,14 @@ View. Ctrl+D toggles the independent checkmark and Ctrl+U selects Summer
 under Season even when the menu is closed. Reopen View to see both states.
 The first menu descriptor supplies application commands. The toolkit adds
 About and Exit. Set PUI_NO_ABOUT in the config flags to omit About.
+
+Build windows.c to exercise the shared pump and independent form instances.
+
+clang /usr/share/examples/windows.c /lib/libgultall_ui.so.1 -o windows
+./windows
+
+Type in both documents and Find. Each field keeps its own text. Click
+Terminal to hide the floating Toolbox. Alt+Tab back to restore the group.
+Close Document A while the other windows are still open. Each edit prints
+the instance number and text to standard output. The example exits when
+both documents and Find are closed, even if the Toolbox is still open.

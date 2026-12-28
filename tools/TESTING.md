@@ -88,3 +88,13 @@ different prerequisites. They are outside the default host suite.
 | `desktop-files` | Session preferences, screen saver and locking |
 | `tabs` | Window behavior across desktop applications |
 | `previews` | Taskbar previews and window selection |
+
+### Hosted native windows
+
+Run `just test window-policy` for compositor group, modal and slot-reuse
+checks. With an unmodified system image built from the current tree, run
+`just test native-ui build/gultall-system.img build/native-windows --accel tcg --windows`
+to compile the bundled windows example inside the guest and exercise the
+shared pump, floating toolbox, focus and stale-handle handling. Run the same
+command without `--windows` in a fresh output directory for the v1 examples
+and terminal dialogs.

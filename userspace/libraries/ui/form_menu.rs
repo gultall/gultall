@@ -70,6 +70,33 @@ pub(super) struct Menus<'a> {
 }
 
 impl<'a> Menus<'a> {
+    #[cfg(not(test))]
+    pub fn standard(title: &'a str) -> Result<Self> {
+        const ITEMS: &[Item<'static, usize>] = &[
+            Item::ABOUT,
+            Item {
+                icon: MenuIcon::Exit,
+                label: "Exit",
+                action: Some(EXIT),
+                shortcut: Some(Shortcut::WINDOW_CLOSE),
+            },
+        ];
+        let mut views = Buffer::new();
+        views.reserve(1)?;
+        views.push(MenuView {
+            about: Some(AboutInfo::DEFAULT),
+            label: title,
+            mnemonic: b'a',
+            parent: None,
+            items: ITEMS,
+        });
+        Ok(Self {
+            views,
+            states: Buffer::new(),
+            callback: None,
+        })
+    }
+
     pub fn enabled(&self, id: usize) -> bool {
         id == EXIT || self.states[id].flags & DISABLED == 0
     }

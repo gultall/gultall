@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and run both bundled GUI examples on a disposable production image."""
+"""Build and run hosted GUI examples on a disposable production image."""
 import argparse
 import json
 from pathlib import Path
@@ -16,7 +16,7 @@ from tests.desktop.check_terminal import type_text
 from tests.accounts.check_session_accounts import read
 from tests.desktop.check_desktop_shell import close_welcome
 from tests.accounts.check_runas_administrator import command, wait_file
-from tests.applications.check_file_manager import launch_terminal, wait_dialog
+from tests.applications.check_file_manager import dialog_active, launch_terminal, wait_dialog
 from tests.desktop.check_file_dialogs import active_application, terminal_focus
 from tests.desktop.check_icons_desktop import click
 
@@ -67,7 +67,55 @@ def terminal_controls(screen, terminal):
     active_application(screen, (512, 312), "return-to-shell")
 
 
-def verify(guest, disk, out):
+def windows(guest, screen, terminal, disk, out):
+    """Exercise independent forms on the normal desktop through the public C API."""
+    command(guest, "cd ~")
+    command(guest, "clang /usr/share/examples/windows.c /lib/libgultall_ui.so.1 "
+                   "-o windows 2> errors && write windows-ready yes")
+    wait_file(guest, disk, out, "/home/user/windows-ready", b"yes", timeout=180)
+    command(guest, "./windows > result && write windows-ok yes")
+
+    # The only preceding windows are Welcome and Terminal. All four new
+    # windows fit at their native cascade positions on the 800x600 desktop.
+    x, y = terminal
+    first, second, find, tool = [(x + step * 56, y + step * 56) for step in range(1, 5)]
+    size = (208, 112)
+    tx, ty = tool
+    opened = screen.see("group-open", lambda im: dialog_active(im, find, size)
+                        and pixel(im, tx, ty - 24) == bytes.fromhex("394d65"))
+    # Compare a part of the toolbox below Terminal to distinguish hiding
+    # a tool from merely moving it behind the active application.
+    def toolbox(im):
+        return region(im, tx, ty + 96, 100, 10)
+
+    screen.key("x")
+    screen.click(x + 12, y - 12)
+    screen.see("group-hidden", lambda im: dialog_active(im, terminal, (512, 312))
+               and toolbox(im) != toolbox(opened))
+    screen.chord("alt", "tab")
+    screen.see("group-restored", lambda im: dialog_active(im, find, size)
+               and toolbox(im) == toolbox(opened))
+    screen.key("y")
+
+    # Close the original group member from a callback while the key-up
+    # event is pending. The other instances must still receive input.
+    for name, position, key in (("first", first, "a"), ("second", second, "b")):
+        screen.click(position[0] + 16, position[1] - 12)
+        screen.see(name + "-active", lambda im: dialog_active(im, position, size))
+        screen.key(key)
+        screen.key("tab")
+        screen.key("ret")
+        screen.see(name + "-closed", lambda im: not dialog_active(im, position, size))
+    screen.click(find[0] + 16, find[1] - 12)
+    screen.see("find-alone", lambda im: dialog_active(im, find, size))
+    screen.key("z")
+    screen.chord("alt", "f4")
+    snapshot = wait_file(guest, disk, out, "/home/user/windows-ok", b"yes")
+    assert read(snapshot, "/home/user/result") == b"2 x\n2 xy\n0 a\n1 b\n2 xyz\n"
+    terminal_focus(screen, terminal)
+
+
+def verify(guest, disk, out, windows_only=False):
     guest.wait("BOOT 1: kernel entry", timeout=90)
     label_pixels(guest.capture("version", display=0), expected_version.LABEL, 181)
     guest.wait("init: automatic login admitted account=1000", timeout=120)
@@ -75,6 +123,8 @@ def verify(guest, disk, out):
     close_welcome(guest, screen, "welcome")
     launch_terminal(screen)
     terminal = active_application(screen, (512, 312), "terminal")
+    if windows_only:
+        return windows(guest, screen, terminal, disk, out)
     screen.menu()
     type_text(guest, "term")
     screen.chord("ctrl", "a")
@@ -206,6 +256,7 @@ def main():
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--windows", action="store_true", help="exercise the multi-window pump and tools")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -213,7 +264,10 @@ def main():
     shutil.copyfile(args.image, disk)
     with Guest(4, "forms", root=out, system_image=disk, graphics=True, ram=4096,
                accel=args.accel, graphics_size=(800, 600), debug_exit=False) as guest:
-        verify(guest, disk, out)
+        verify(guest, disk, out, args.windows)
+    if args.windows:
+        print(f"{args.accel} multi-window example passed.")
+        return
     print(f"{args.accel} native examples ran. Inspect keyboard, resized, about and win captures.")
 
 

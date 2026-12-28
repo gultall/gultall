@@ -1,4 +1,4 @@
 {
-    global: gultall_ui_v1_*;
+    global: gultall_ui_v1_*; gultall_ui_v2_*;
     local: *;
 };
