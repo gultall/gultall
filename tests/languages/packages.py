@@ -23,10 +23,10 @@ def package(code, graphical=False, *, extras=(), api=1, version=1, mutate=None):
     return struct.pack("<8sII", b"GULTAPP!", version, len(text)) + text + payload
 
 
-def form(name, module, identity, bindings=()):
+def form(name, module, identity, bindings=(), *, children=(), components=()):
     return (name + ".form.json", "form", json.dumps({
         "format": 1, "id": identity, "name": name, "module": module,
-        "size": [300, 200], "children": [], "bindings": bindings,
+        "size": [300, 200], "children": children, "components": components, "bindings": bindings,
     }))
 
 
@@ -47,9 +47,18 @@ Application.exit(23);''',
 std.in.getline();
 if (std.open("on-disk", "rb")) throw Error("path still present");
 print(Package.resource("saved")[0]);''', extras=[("saved", "asset", b"Q")])
+    action_form = form(
+        "Main", "main.ts", "main",
+        bindings=[{"id": "bind", "source": "save", "event": "execute", "handler": "onSave"}],
+        components=[{"id": "save", "name": "Save", "type": "Action", "properties": {}}],
+        children=[{"id": "button", "name": "SaveButton", "type": "Button", "action": "save",
+                   "bounds": [10, 10, 80, 24], "anchors": ["left", "top"], "tabIndex": 0,
+                   "properties": {}}],
+    )
     mark = package('''import * as std from "std";
+export default class Main { onSave() {} }
 const f = std.open("/home/user/opened", "w");
-f.puts("opened"); f.close();''', graphical=True)
+f.puts("opened"); f.close();''', graphical=True, extras=[action_form])
     first = form("First", "main.ts", "first")
     pair = 'import "./other";' + canary
     other = ("other.js", "module", "export const x = 1;")

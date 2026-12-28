@@ -104,7 +104,7 @@
         const actions = new Set();
         for (const item of form.components ?? []) {
             peer(item.id);
-            if (item.type === "Action") actions.peer(item.id);
+            if (item.type === "Action") actions.add(item.id);
         }
         const queue = [...form.children];
         for (const child of queue) {
