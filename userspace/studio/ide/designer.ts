@@ -1,4 +1,4 @@
-import {Button, Canvas, Label, TextBox, type PointerEvent} from "./ui.js";
+import {Application, Button, Canvas, Label, TextBox, type PointerEvent} from "./ui.js";
 import type {Workspace, Designer} from "./contract.js";
 import type {Control} from "./project.js";
 import {clickHandler} from "./handler.js";
@@ -31,7 +31,7 @@ export function designer(ws:Workspace):Designer {
     const surface=new Canvas(1,0,0,ws.form.width,ws.form.height-24,3);
     let selected:Control|undefined, gesture:Gesture|undefined;
     let preview:Bounds|undefined, drop:Bounds|undefined, armed:Tool|undefined;
-    let last:{id:string; time:number; x:number; y:number}|undefined;
+    let last:{id:string; x:number; y:number}|undefined;
     const width=()=>Math.min(ws.design.size[0],surface.bounds.width);
     const height=()=>Math.min(ws.design.size[1]-24,surface.bounds.height);
     const refresh=()=>{ if (ws.form.visible) surface.invalidate(); };
@@ -169,12 +169,16 @@ export function designer(ws:Workspace):Designer {
             ws.changed();
             select(control);
         } else if (control.type==="Button" && !resize) {
-            const time=Date.now();
-            if (last?.id===control.id && time>=last.time && time-last.time<=650 &&
+            if (last?.id===control.id &&
                 Math.abs(e.x-last.x)+Math.abs(e.y-last.y)<=6) {
                 last=undefined;
                 try { clickHandler(ws,control); } catch (error) { ws.status(String(error)); }
-            } else last={id:control.id,time,x:e.x,y:e.y};
+            } else {
+                // Gultall wall time has whole-second granularity. Application
+                // timers use the monotonic clock and expire with the form.
+                const click=last={id:control.id,x:e.x,y:e.y};
+                Application.timer(ws.form.peer,650,()=>{ if (last===click) last=undefined; });
+            }
         } else last=undefined;
     };
     surface.onKeyDown=e=>{if (e.code===1) cancel();};

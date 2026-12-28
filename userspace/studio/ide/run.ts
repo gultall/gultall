@@ -1,4 +1,4 @@
-import {Application, MessageBox} from "./ui.js";
+import {Application} from "./ui.js";
 import type {Workspace} from "./contract.js";
 
 declare const StudioRun:{
@@ -18,10 +18,7 @@ export function run(ws:Workspace):void {
         return;
     }
     function failed(reason:string):void {
-        const first=reason.split("\n")[0].slice(0,256);
-        ws.status(first);
-        MessageBox.show(ws.owner,first.match(/.{1,45}/gu)?.join("\n") || "Build failed",
-                        {title:"Run",icon:"error"});
+        ws.showError(reason.split("\n")[0] || "Build failed");
     }
     try {
         ws.save();

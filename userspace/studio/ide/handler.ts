@@ -13,7 +13,7 @@ export function clickHandler(ws:Workspace,button:Control):void {
     if (binding) {
         const name=binding.handler.replaceAll("$","\\$");
         const method=new RegExp("^[ \\t]*(?:(?:public|async|override)\\s+)*"+name+
-            "\\s*\\([^)]*\\)\\s*(?::[^{};]*)?\\{\\s*","mu").exec(text);
+            "\\s*\\((?:[^()]|\\([^()]*\\))*\\)\\s*(?::[^{};]*)?\\{\\s*","mu").exec(text);
         ws.edit(path,method ? method.index+method[0].length : 0);
         if (!method) ws.status("Check the existing binding to "+binding.handler);
         return;
