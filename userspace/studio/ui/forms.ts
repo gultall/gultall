@@ -147,6 +147,7 @@ export class Form {
         }
     };
 
+    private preparingPaint=false;
     private measured=new Map<Canvas,[number,number]>();
     private clientWidth=0;
     private clientHeight=0;
@@ -186,16 +187,24 @@ export class Form {
             }
         };
         order(this.controls);
-        if (!this.focused || !eligible.has(this.focused)) {
-            this.focused?.dismissPopup();
-            this.focused=stops[0];
-        }
-        if (this.capture && !eligible.has(this.capture)) {
-            const c=this.capture;
-            this.capture=undefined;
-            c.dispatch({type:"pointerCancel",width:c.bounds.width,height:c.bounds.height,
-                        x:0,y:0,code:0,ctrl:false,shift:false,focused:false});
-            if (!this.handle || event.type==="pointerUp" || event.type==="pointerCancel") return;
+        // Dismissing a popup or cancelling a press can request a repaint.
+        // The pending paint already covers these changes, and the host
+        // prohibits window operations while the frame is borrowed.
+        this.preparingPaint=event.type==="paint";
+        try {
+            if (!this.focused || !eligible.has(this.focused)) {
+                this.focused?.dismissPopup();
+                this.focused=stops[0];
+            }
+            if (this.capture && !eligible.has(this.capture)) {
+                const c=this.capture;
+                this.capture=undefined;
+                c.dispatch({type:"pointerCancel",width:c.bounds.width,height:c.bounds.height,
+                            x:0,y:0,code:0,ctrl:false,shift:false,focused:false});
+                if (!this.handle || event.type==="pointerUp" || event.type==="pointerCancel") return;
+            }
+        } finally {
+            this.preparingPaint=false;
         }
         if (event.type==="paint" && g) {
             const {height,draw}=event;
@@ -287,7 +296,9 @@ export class Form {
                         NativeWindow.capturePointer(this.handle,1,enabled);
                         this.capture=enabled?control:undefined;
                     },
-                    invalidate:()=>NativeWindow.invalidate(this.handle),
+                    invalidate:()=>{
+                        if (!this.preparingPaint) NativeWindow.invalidate(this.handle);
+                    },
                 });
                 this.bound.set(id,control);
             }

@@ -122,11 +122,14 @@ function checkRouting() {
     check(probe.activeControl===shown,"queued tab");
     send("pointerDown",272,60,10);
     send("pointerUp",272,105,10);
-    send("pointerDown",272,60,10);
-    pane.enabled=false;
-    send("pointerUp",272,60,10);
-    check(clicks===0,"ineligible release");
-    pane.enabled=true;
+    for (const repaint of [false,true]) {
+        send("pointerDown",272,60,10);
+        pane.enabled=false;
+        if (repaint) ui.Application.updateDisplay();
+        send("pointerUp",272,60,10);
+        check(clicks===0,"ineligible release");
+        pane.enabled=true;
+    }
     click(60,10);
     check(clicks===1,"capture recovery");
     click(10,55);
@@ -138,6 +141,9 @@ function checkRouting() {
     click(10,125);
     send("wheel",-3,10,155);
     check(combo.topIndex===3 && list.topIndex===0,"combo wheel");
+    combo.enabled=false;
+    ui.Application.updateDisplay();
+    check(!combo.popup(260),"disabled popup");
     probe.close();
 }
 
