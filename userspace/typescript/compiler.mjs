@@ -47,7 +47,13 @@ function location(d) {
 }
 
 export function openProject(paths, declaration = false) {
-    return openSnapshot(paths.map(name => [name, load(projectPath(name).slice(9))]), declaration);
+    const sources = new Map();
+    for (const name of paths) {
+        projectPath(name);
+        if (sources.has(name)) throw Error("duplicate input " + name);
+        sources.set(name, load(name));
+    }
+    return openSnapshot(sources, declaration);
 }
 
 // Rad holds the saved contents (including virtual form modules) in memory.

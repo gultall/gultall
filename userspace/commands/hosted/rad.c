@@ -144,9 +144,14 @@ static JSValue directory(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     const char *path = JS_ToCString(ctx, args[0]);
     if (!path) return JS_EXCEPTION;
     struct stat info;
-    JSValue result = JS_UNDEFINED;
-    if (mkdir(path, 0700) && (errno != EEXIST || lstat(path, &info) || !S_ISDIR(info.st_mode)))
+    JSValue result = JS_TRUE;
+    bool ensure = JS_ToBool(ctx, args[1]);
+    if (ensure && mkdir(path, 0700) && errno != EEXIST)
         result = failure(ctx, path);
+    else if (lstat(path, &info))
+        result = !ensure && errno == ENOENT ? JS_FALSE : failure(ctx, path);
+    else if (!S_ISDIR(info.st_mode))
+        result = JS_ThrowInternalError(ctx, "%s: expected directory without symlink", path);
     JS_FreeCString(ctx, path);
     return result;
 }
@@ -337,7 +342,7 @@ static int spawn(char **command) {
 static int run(JSContext *ctx, int argc, char **argv) {
     static const JSCFunctionListEntry methods[] = {
         JS_CFUNC_DEF("scan", 2, scan), JS_CFUNC_DEF("create", 2, create),
-        JS_CFUNC_DEF("directory", 1, directory), JS_CFUNC_DEF("publish", 3, publish),
+        JS_CFUNC_DEF("directory", 2, directory), JS_CFUNC_DEF("publish", 3, publish),
         JS_CFUNC_DEF("encode", 1, encode), JS_CFUNC_DEF("launch", 2, launch),
     };
     JSValue api = JS_NewObject(ctx);

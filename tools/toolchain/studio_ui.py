@@ -27,7 +27,3 @@ def build(host, root, jobs):
         shutil.copyfile(source, rad / source.name)
     command([host / "qjs", root / "usr/share/typescript/bootstrap.mjs", "--declaration",
              *(source.name for source in PROJECT)], cwd=rad)
-    if not (toolkit / "palette.js").exists():
-        # Before the Standard palette ships, the toolkit provides Button.
-        (toolkit / "palette.js").write_text(
-            'export const palette = {Button:{events:["click"],properties:{text:""}}};\n')

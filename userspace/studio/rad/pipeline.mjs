@@ -119,13 +119,15 @@ export async function execute(host, {operation, root = ".", console, release, ou
     });
     if (operation === "clean") {
         const {manifest} = checked(parseProject(files, registry(palette)));
-        return host.publish(root + "/build/" + filename(manifest.name), manifest.id, null);
+        if (host.directory(root + "/build", false))
+            host.publish(root + "/build/" + filename(manifest.name), manifest.id, null);
+        return;
     }
     if (!["check","build","run"].includes(operation)) throw Error("unknown operation");
     const {manifest, chunks} = await compile(host, files, assets, release);
     if (operation === "check") return;
     const path = output ?? root + "/build/" + manifest.name;
-    if (output === undefined) host.directory(root + "/build");
+    if (output === undefined) host.directory(root + "/build", true);
     host.publish(path, manifest.id, chunks);
     if (operation === "run") return host.launch(path, args);
     return path;

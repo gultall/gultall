@@ -139,6 +139,7 @@ the compiler and standalone interpreter from a disposable copy. The
 [debugger](../docs/development/typescript.md#debug-sessions) needs both.
 
 ```sh
+just test interpreters --only rad --accel tcg --output build/rad-run
 just test interpreters --only package-ui --only packages --accel tcg --output build/studio-packages
 just test interpreters --only debugger --accel tcg --output build/studio-debugger
 ```

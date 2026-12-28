@@ -19,7 +19,7 @@ declare module "std" {
         puts(text: string): void;
         flush(): void;
     }
-    export const inStream: Stream;
+    const inStream: Stream;
     export {inStream as in};
     export const out: Stream, err: Stream;
 }
@@ -52,7 +52,6 @@ export function generate(project, palette, inputs) {
             const target = "this." + name;
             fields.push(`    readonly ${name}: ui.${type};`);
             const args = [controls.size, ...bounds];
-            if (type === "Button") args.push(quote(properties.text ?? ""));
             initialize.push(`${target} = new ui.${type}(${args.join(", ")});`);
             controls.set(id, target);
             for (const [key, value] of Object.entries(properties)) {
@@ -60,10 +59,8 @@ export function generate(project, palette, inputs) {
                     fail("unknown property " + name + "." + key);
                 initialize.push(`${target}[${quote(key)}] = ${quote(value)};`);
             }
-            if (metadata.group) {
-                initialize.push(`${target}.anchors = ${quote(anchors)};`,
-                                `${target}.tabIndex = ${tabIndex};`);
-            }
+            initialize.push(`${target}.anchors = ${quote(anchors)};`,
+                            `${target}.tabIndex = ${tabIndex};`);
             if (child.children?.length) {
                 if (!metadata.container) fail(name + " cannot contain children");
                 initialize.push(`${target}.children = [${child.children.map(construct).join(", ")}];`);
@@ -73,10 +70,13 @@ export function generate(project, palette, inputs) {
         const roots = design.children.map(construct);
         for (const {source, event, handler} of design.bindings) {
             const slot = "on" + event[0].toUpperCase() + event.slice(1);
-            events.push(`${controls.get(source)}.${slot} = (this as ${design.name}Form as Owner).${handler};`);
+            events.push(`${controls.get(source)}.${slot} = (this as ${design.name}Form as Controller).${handler};`);
         }
         add(module.replace(/\.ts$/, ".generated.ts"), `import * as ui from "gultall/ui";
 import type Owner from ${quote("./" + js(module.split("/").at(-1)))};
+
+type RequireForm<T extends ${design.name}Form> = T;
+type Controller = RequireForm<Owner>;
 
 export abstract class ${design.name}Form extends ui.Form {
 ${fields.join("\n")}
