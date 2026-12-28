@@ -46,6 +46,9 @@ pub const OWNED_CONNECT: u64 = 22;
 /// A sibling connection uses the originating document's private updates queue.
 /// The compositor derives membership from that endpoint, never a wire ID.
 pub const GROUP_CONNECT: u64 = 54;
+/// Own normal frame origin and client extent. Restore only before publication.
+pub const WINDOW_RESTORE: u64 = 55;
+pub const WINDOW_PLACEMENT: u64 = 56;
 /// Only GROUP_CONNECT accepts this option. Tools are not modal owners.
 pub const GROUP_TOOL: u64 = 4096;
 /// Owned dialogs may omit title-bar controls and use a fixed frame.

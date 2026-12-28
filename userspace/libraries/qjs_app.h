@@ -15,6 +15,10 @@ typedef struct {
     int (*poll)(JSContext *, void *);
     int (*request)(void *, const char *url, const atomic_bool *cancelled,
                    char **data, size_t *length);
+    /* Like request, may also run synchronously. NULL json loads a snapshot.
+     * A non-NULL json updates the personal layer. Return positive errno. */
+    int (*preferences)(const char *home, const char *name, const char *json,
+                           size_t length, char **output, size_t *size);
 } QJSAppHooks;
 
 /* One fresh context and runtime per app. Consumes the compiled entry module.

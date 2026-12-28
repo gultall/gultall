@@ -558,3 +558,62 @@ mod tests {
         unsafe { gultall_ui_v1_destroy(handle) };
     }
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gultall_ui_v2_preferences(
+    home: Span<u8>,
+    name: Span<u8>,
+    json: Span<u8>,
+    output: *mut u8,
+    capacity: usize,
+) -> i64 {
+    use gultall_settings::{
+        Personal, Settings, patch_object_override, save_override, update_overrides,
+    };
+    (|| -> Result<i64> {
+        // SAFETY: all input ranges are borrowed through the ABI call.
+        let (home, name, json) = unsafe { (home.get()?, name.get()?, json.option()?) };
+        let mut parts = name.splitn(2, |&b| b == b'#');
+        let name = parts.next().ok_or(-22)?;
+        let geometry = parts.next();
+        let dev = name.starts_with(b"studio-dev-");
+        if !name.starts_with(b"studio-") || name.contains(&b'/') {
+            return Err(-22);
+        }
+        let policy = Personal {
+            home,
+            keys: &["preferences", "geometry"],
+        };
+        if let Some(bytes) = json {
+            if bytes.is_empty() && dev {
+                update_overrides(name, policy, |_, edit| {
+                    edit("preferences", None)?;
+                    edit("geometry", None)
+                })?;
+            } else {
+                Settings::from_jsonc(bytes)?;
+                if let Some(key) = geometry {
+                    let key = core::str::from_utf8(key).map_err(|_| -22)?;
+                    patch_object_override(name, policy, "geometry", &[key], Some(bytes))?;
+                } else {
+                    save_override(name, policy, "preferences", Some(bytes))?;
+                }
+            }
+            return Ok(0);
+        }
+        let loaded = match Settings::load(name, Some(policy)) {
+            Ok(data) => data,
+            Err(-2) => Settings::from_jsonc(b"{}")?,
+            Err(e) => return Err(e),
+        };
+        let result = loaded.json()?;
+        let bytes = result.as_bytes();
+        if bytes.len() > capacity || output.is_null() {
+            return Err(-27);
+        }
+        // SAFETY: the caller owns a writable range disjoint from the private JSON.
+        unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len()) };
+        Ok(bytes.len() as i64)
+    })()
+    .unwrap_or_else(|e| e)
+}

@@ -27,7 +27,9 @@ static void display(void *out, const char *bytes, size_t length) {
 
 static JSModuleDef *app_loader(JSContext *ctx, const char *name, void *opaque,
                                JSValueConst attributes) {
-    if (!strcmp(name, "gultall/ui"))
+    if (!strcmp(name, "gultall/services"))
+        name = "/usr/share/gultall/services.js";
+    else if (!strcmp(name, "gultall/ui"))
         name = "/usr/share/gultall/ui.js";
     else if (!strcmp(name, "gultall/graphics"))
         name = "/usr/share/gultall/graphics.js";
@@ -44,7 +46,7 @@ static int evaluate(JSContext *ctx, const char *name, const char *code, size_t l
                 JS_FreeValue(ctx, result);
                 result = JS_EXCEPTION;
             } else if (app) {
-                QJSAppHooks hooks = {.poll = qjs_window_poll};
+                QJSAppHooks hooks = {.poll = qjs_window_poll, .preferences = qjs_window_preferences};
                 int status = qjs_app_run(ctx, result, &hooks);
                 if (status >= 0)
                     return status;

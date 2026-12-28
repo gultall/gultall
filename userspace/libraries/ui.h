@@ -31,6 +31,17 @@ typedef struct {
     size_t len;
 } gultall_ui_span_v1;
 
+/* Query normal placement or restore before first publication (restore=1).
+ * xywh contains outer origin and client dimensions in pixels. */
+int64_t gultall_ui_v2_placement(uint64_t handle, uint32_t restore, uint32_t xywh[4]);
+
+/* Thread-independent layered app settings. Pass a NULL json span for load
+ * (returns byte count in output), otherwise a JSON object for save (zero).
+ * Append #key to the filename to patch one geometry member instead.
+ * Empty non-NULL json resets only a development file. */
+int64_t gultall_ui_v2_preferences(gultall_ui_span_v1 home, gultall_ui_span_v1 name,
+                                  gultall_ui_span_v1 json, uint8_t *output, size_t capacity);
+
 typedef struct {
     const gultall_ui_span_v1 *data;
     size_t len;

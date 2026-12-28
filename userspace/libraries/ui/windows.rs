@@ -396,3 +396,34 @@ extern "C" fn gultall_ui_v2_capture_pointer(handle: u64, id: u64, enabled: u32) 
     }
     canvas_control(handle, id, Some(enabled != 0))
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gultall_ui_v2_placement(
+    handle: u64,
+    restore: u32,
+    xywh: *mut [u32; 4],
+) -> i64 {
+    // SAFETY: caller lends an exclusive four-element array through this call.
+    let Some(xywh) = (unsafe { xywh.as_mut() }) else {
+        return -22;
+    };
+    access(false, |session, _| {
+        let client = &session.peers[session.index(handle)?].window.client;
+        match restore {
+            1 => {
+                let [x, y, w, h] = *xywh;
+                client.request(
+                    WINDOW_RESTORE,
+                    Configure::extent(x, y),
+                    Configure::extent(w, h),
+                )?;
+            }
+            0 => {
+                client.request(WINDOW_PLACEMENT, 0, 0)?;
+                *xywh = client.state.borrow_mut().placement.take().ok_or(-5)?;
+            }
+            _ => return Err(-22),
+        }
+        Ok(0)
+    })
+}

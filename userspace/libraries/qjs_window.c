@@ -4,8 +4,26 @@
 #include "qjs_window.h"
 #include "qjs_canvas.h"
 #include "ui.h"
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
+
+int qjs_window_preferences(const char *home, const char *name, const char *json,
+                           size_t length, char **output, size_t *size) {
+    if (!home || !*home)
+        return EINVAL;
+    size_t capacity = json ? 0 : 4 * 1024 * 1024;
+    if (capacity && !(*output = malloc(capacity)))
+        return ENOMEM;
+    int64_t rc = gultall_ui_v2_preferences(
+        (gultall_ui_span_v1){(const uint8_t *)home, strlen(home)},
+        (gultall_ui_span_v1){(const uint8_t *)name, strlen(name)},
+        (gultall_ui_span_v1){(const uint8_t *)json, length}, (uint8_t *)*output, capacity);
+    if (rc < 0)
+        return -rc;
+    *size = rc;
+    return 0;
+}
 
 typedef struct Window {
     struct Window *next;
@@ -278,7 +296,31 @@ static JSValue operation(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     return rc < 0 ? failure(ctx, rc) : JS_UNDEFINED;
 }
 
+static JSValue placement(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    uint32_t handle, rect[4] = {0};
+    if (painting || (argc != 1 && argc != 5) || number(ctx, args[0], &handle))
+        return failure(ctx, -22);
+    for (int i = 1; i < argc; ++i)
+        if (number(ctx, args[i], &rect[i - 1]))
+            return failure(ctx, -22);
+    int64_t rc = gultall_ui_v2_placement(handle, argc == 5, rect);
+    if (rc < 0)
+        return failure(ctx, rc);
+    if (argc == 5)
+        return JS_UNDEFINED;
+    JSValue array = JS_NewArray(ctx);
+    if (JS_IsException(array))
+        return array;
+    for (int i = 0; i < 4; ++i)
+        if (JS_SetPropertyUint32(ctx, array, i, JS_NewUint32(ctx, rect[i])) < 0) {
+            JS_FreeValue(ctx, array);
+            return JS_EXCEPTION;
+        }
+    return array;
+}
+
 static const JSCFunctionListEntry methods[] = {
+    JS_CFUNC_DEF("placement", 1, placement),
     JS_CFUNC_MAGIC_DEF("open", 6, create, 0),
     JS_CFUNC_MAGIC_DEF("message", 7, create, 1),
     JS_CFUNC_MAGIC_DEF("close", 1, operation, CLOSE),

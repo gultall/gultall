@@ -65,6 +65,7 @@ struct Form<'a> {
     menus: Menus<'a>,
     menu: MenuBar,
     clipboard: textbox::Input,
+    placement: Option<[u32; 4]>,
     initial: (usize, usize),
     size: (usize, usize),
     focus: Option<usize>,
@@ -371,6 +372,10 @@ impl WindowEvents for Form<'_> {
         self.closed
     }
     fn event(&mut self, op: u64, a: u64, b: u64) -> Result<()> {
+        if op == WINDOW_PLACEMENT {
+            self.placement = Some([a as u32, (a >> 32) as u32, b as u32, (b >> 32) as u32]);
+            return Ok(());
+        }
         if self.closed || op == textbox::COMPLETED {
             return Ok(());
         }
@@ -798,6 +803,7 @@ unsafe fn build(
         widgets.push(Widget { control: c, field });
     }
     let mut form = Form {
+        placement: None,
         initial: size,
         size,
         controls: widgets,

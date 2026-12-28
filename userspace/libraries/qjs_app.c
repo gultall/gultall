@@ -10,7 +10,7 @@
 #include <unistd.h>
 
 enum { JOB_BATCH = 32, MAX_TASKS = 256, MAX_IO = 8, MAX_FILE = 4 * 1024 * 1024 };
-enum { TIMER, READ, REQUEST };
+enum { TIMER, READ, REQUEST, WRITE, LOAD, SAVE };
 
 typedef struct Peer {
     struct Peer *next;
@@ -27,7 +27,9 @@ typedef struct {
        above. Worker results below are published via done, then joined. */
     pthread_t worker;
     const QJSAppHooks *hooks;
-    const char *input;
+    const char *input, *value;
+    char *home;
+    size_t value_length;
     atomic_bool cancelled, done;
     int error;
     char *data;
@@ -92,10 +94,27 @@ static int read_text(Task *task) {
     return error;
 }
 
+static int write_text(Task *task) {
+    FILE *file = fopen(task->input, "wb");
+    if (!file)
+        return errno;
+    int error = fwrite(task->value, 1, task->value_length, file) == task->value_length
+        ? 0 : EIO;
+    if (fclose(file) && !error)
+        error = EIO;
+    return error;
+}
+
 static void *perform(void *arg) {
     Task *task = arg;
     if (task->kind == READ)
         task->error = read_text(task);
+    else if (task->kind == WRITE)
+        task->error = write_text(task);
+    else if (task->kind == LOAD || task->kind == SAVE)
+        task->error = task->hooks && task->hooks->preferences
+            ? task->hooks->preferences(task->home, task->input, task->value, task->value_length,
+                                        &task->data, &task->length) : ENOTSUP;
     else if (task->hooks && task->hooks->request)
         task->error = task->hooks->request(task->hooks->opaque, task->input,
                                           &task->cancelled, &task->data, &task->length);
@@ -109,6 +128,9 @@ static void release(JSContext *ctx, Task *task) {
     JS_FreeValue(ctx, task->callback);
     if (task->input)
         JS_FreeCString(ctx, task->input);
+    if (task->value)
+        JS_FreeCString(ctx, task->value);
+    free(task->home);
     free(task->data);
     free(task);
 }
@@ -152,14 +174,16 @@ static JSValue schedule(JSContext *ctx, JSValueConst self, int argc,
                         JSValueConst *argv, int kind) {
     App *app = JS_GetContextOpaque(ctx);
     int32_t id, delay = 0;
-    if (!integer(argv[0], &id) || !*lookup(app, id) || !JS_IsFunction(ctx, argv[2]))
+    bool sync = kind != TIMER && kind != REQUEST && JS_IsNull(argv[0]);
+    id = 0;
+    if (!sync && (!integer(argv[0], &id) || !*lookup(app, id) || !JS_IsFunction(ctx, argv[2])))
         return JS_ThrowTypeError(ctx, "expected live peer and callback");
     if (kind == TIMER ? !integer(argv[1], &delay) : !JS_IsString(argv[1]))
         return JS_ThrowTypeError(ctx, "invalid delay or path");
     int slot = 0;
     while (slot < MAX_TASKS && app->tasks[slot])
         ++slot;
-    if (app->exiting || slot == MAX_TASKS || (kind != TIMER && app->io == MAX_IO)
+    if (app->exiting || (!sync && (slot == MAX_TASKS || (kind != TIMER && app->io == MAX_IO)))
         || app->last_id == INT32_MAX)
         return JS_ThrowRangeError(ctx, "application cannot schedule more work");
     Task *task = calloc(1, sizeof(*task));
@@ -189,6 +213,35 @@ static JSValue schedule(JSContext *ctx, JSValueConst self, int argc,
         if (!n || memchr(task->input, 0, n)) {
             release(ctx, task);
             return JS_ThrowTypeError(ctx, "empty or NUL-containing path");
+        }
+        if (kind == LOAD || kind == SAVE) {
+            /* Environment mutation belongs to the interpreter thread. */
+            const char *home = getenv("HOME");
+            if (!home || !*home || !(task->home = strdup(home))) {
+                release(ctx, task);
+                return home && *home ? JS_ThrowOutOfMemory(ctx)
+                                     : JS_ThrowTypeError(ctx, "missing HOME");
+            }
+        }
+        if (kind == WRITE || kind == SAVE) {
+            if (!JS_IsString(argv[3])) {
+                release(ctx, task);
+                return JS_ThrowTypeError(ctx, "expected text");
+            }
+            task->value = JS_ToCStringLen(ctx, &task->value_length, argv[3]);
+            if (!task->value || task->value_length > MAX_FILE) {
+                bool large = task->value != NULL;
+                release(ctx, task);
+                return large ? JS_ThrowRangeError(ctx, "text exceeds 4 MiB") : JS_EXCEPTION;
+            }
+        }
+        if (sync) {
+            perform(task);
+            JSValue result = task->error
+                ? JS_ThrowInternalError(ctx, "%s: I/O error %d", task->input, task->error)
+                : task->data ? JS_NewStringLen(ctx, task->data, task->length) : JS_UNDEFINED;
+            release(ctx, task);
+            return result;
         }
         int err = pthread_create(&task->worker, NULL, perform, task);
         if (err) {
@@ -258,6 +311,9 @@ static const JSCFunctionListEntry methods[] = {
     JS_CFUNC_DEF("peer", 1, peer),
     JS_CFUNC_MAGIC_DEF("timer", 3, schedule, TIMER),
     JS_CFUNC_MAGIC_DEF("readText", 3, schedule, READ),
+    JS_CFUNC_MAGIC_DEF("writeText", 4, schedule, WRITE),
+    JS_CFUNC_MAGIC_DEF("loadPreferences", 3, schedule, LOAD),
+    JS_CFUNC_MAGIC_DEF("savePreferences", 4, schedule, SAVE),
     JS_CFUNC_MAGIC_DEF("request", 3, schedule, REQUEST),
     JS_CFUNC_MAGIC_DEF("cancel", 1, cancel, 0),
     JS_CFUNC_MAGIC_DEF("dispose", 1, cancel, 1),
@@ -288,7 +344,7 @@ static int deliver(JSContext *ctx, Task *task) {
     if (task->kind == TIMER)
         return qjs_app_dispatch(ctx, task->peer, task->callback, 0, NULL);
     JSValue args[] = {JS_NewInt32(ctx, task->error), JS_UNDEFINED};
-    if (!task->error) {
+    if (!task->error && task->data) {
         args[1] = JS_NewStringLen(ctx, task->data, task->length);
         if (JS_IsException(args[1]))
             return -1;

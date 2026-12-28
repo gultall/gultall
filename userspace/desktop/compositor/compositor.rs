@@ -1090,6 +1090,12 @@ fn update(
             PANEL_PREVIEW if body.is_empty() && b == 0 && pending.is_none() => {
                 power::preview(index, a)?;
             }
+            WINDOW_RESTORE if body.is_empty() && pending.is_none() => {
+                SCENE.with(|s| s.windows.restore_placement(index, a, b))?;
+            }
+            WINDOW_PLACEMENT if body.is_empty() && a == 0 && b == 0 && pending.is_none() => {
+                SCENE.with(|s| s.windows.placement(index)).ok_or(-22)?;
+            }
             WINDOW_OPEN if pending.is_none() => {
                 let (title, artwork) = if a == 0 {
                     (body, &[][..])
@@ -1681,7 +1687,15 @@ extern "C" fn worker(index: u64) -> ! {
             let probe = m36i::PendingRejection::capture(index, decode(&bytes[..n]));
             let (op, result) = m36i::reject(index, &bytes[..n], &mut pending, bulk)
                 .unwrap_or_else(|| update(index, &bytes[..n], &mut pending, bulk));
-            if op == WINDOW_OPEN
+            if op == WINDOW_PLACEMENT && result.is_ok() {
+                let Some((a, b)) = SCENE.with(|s| s.windows.placement(index)) else {
+                    break;
+                };
+                if bounded_send(response, &header(WINDOW_PLACEMENT, a, b), None).is_err() {
+                    break;
+                }
+            }
+            if matches!(op, WINDOW_OPEN | WINDOW_RESTORE)
                 && result.is_ok()
                 && let Some(configure) = SCENE.with(|s| s.windows.configure(index))
                 && bounded_send(response, &configure.event(), None).is_err()

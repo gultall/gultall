@@ -51,6 +51,16 @@ Subsequent configure notifications use this same layout. A client retains
 the largest serial received on the connection so an event racing the
 opening response cannot replace newer geometry.
 
+Before first publication a serial-aware, unowned window can send
+WINDOW_RESTORE (55) with a packed outer-frame origin (signed x first,
+then y) and a packed unsigned client extent. Both pairs use 32-bit
+components, first in the low half. The compositor fits the frame inside
+the work area and returns a configure event before acknowledgement.
+WINDOW_PLACEMENT (56) with zero arguments requests that connection's
+normal placement. Its same-opcode event precedes acknowledgement and
+uses the same layout, clamping negative origins to zero. Neither
+operation accepts a body or a target window identifier.
+
 BEGIN_SERIAL, BEGIN_PATCH_SERIAL, and PATCH_COMMIT_SERIAL keep the legacy
 header arguments and prefix the packet body with the serial as one
 little-endian 64-bit word. Staged DATA and COMMIT use their original

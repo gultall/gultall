@@ -163,3 +163,56 @@ The bridge limits forms to 4096 controls to bound duplicate-ID checks, and
 dispatches up to 64 queued events per turn before yielding to timers. It
 checks the window generation on each dequeue, including after nested calls.
 A synchronous paint borrows the frame only until the callback returns.
+
+## Files and personal settings
+
+In an application module, import `File` and `Preferences` from
+`gultall/services`. A source run selects its project before opening forms.
+A packaged application uses the immutable manifest UUID supplied by the
+runner and omits the `useDevelopment` call.
+
+```ts
+import { File, Preferences } from "gultall/services";
+
+Preferences.useDevelopment("8e7b4778-807d-4086-9a8c-d122ae364356");
+const settings = Preferences.load({editor: {wrap: true}, recent: ["notes"]});
+try {
+    const text = await File.readTextAsync(settings.recent[0]);
+    File.writeText("copy", text);
+    await Preferences.saveAsync(settings);
+} catch (error) {
+    // Keep the document open and report the failed operation to the user.
+    throw error;
+}
+```
+
+`File.readText` and `File.writeText` operate on ordinary paths with the
+process's access, working directory and a 4 MiB UTF-8 text limit. A write
+creates or truncates the file and can leave partial contents on failure.
+The synchronous calls can block UI dispatch. The corresponding
+`readTextAsync`, `writeTextAsync`, `loadAsync` and `saveAsync` promises use
+the same eight-worker limit as application reads. Errors throw or reject.
+Await dependent writes before reading or exiting. Serialization and JS
+callbacks run on the interpreter thread. Embedders install
+`qjs_window_preferences` in `QJSAppHooks.preferences` for settings access.
+
+Settings use the filename `studio-<uuid>.jsonc` in the ordinary system,
+machine and `$HOME/etc` layers. Each operation captures HOME at submission.
+`Preferences.save(value)` atomically replaces the personal `preferences`
+member with a JSON object. `load(defaults)` overlays saved values recursively
+on a fresh copy of the defaults. Arrays and scalars replace inherited values.
+Malformed or unreadable layers report errors. A UUID scopes data and grants
+no access. Copying, renaming or rebuilding with the same UUID keeps settings.
+Use a fresh UUID when instantiating a template.
+
+Source runs use `studio-dev-<uuid>.jsonc`. Pass `true` as the second argument
+to `useDevelopment` to share normal preferences. Even while sharing,
+`Preferences.resetDevelopment()` removes only the two personal development
+overrides for the selected project. Production runs reject reset.
+
+Set `form.geometryKey = "main"` before showing an independent form to opt
+in. Give each window a distinct key of ASCII letters, digits, underscores
+or hyphens. Closing after veto checks saves its normal frame origin and
+client dimensions under `geometry`. The compositor fits restored bounds
+to the current work area before first paint. Modal dialogs remain centered
+on their owner. Saving preferences preserves separately stored window keys.
