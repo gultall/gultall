@@ -38,12 +38,12 @@ export class Graphics {
         this.submit(2,0,x,y,width,height,rgba);
     }
 
-    text(x:number,baseline:number,text:string,color:number):void {
-        this.submit(3,color,x,baseline,0,0,text);
+    text(x:number,baseline:number,text:string,color:number,fontSize=15):void {
+        this.submit(5,color,x,baseline,fontSize,0,text);
     }
 
-    measureText(text:string):number {
-        return this.submit(4,0,0,0,0,0,text);
+    measureText(text:string,fontSize=15):number {
+        return this.submit(6,0,0,0,fontSize,0,text);
     }
 }
 
@@ -62,9 +62,10 @@ export interface KeyEvent extends Geometry {
     shift:boolean;
     ctrl:boolean;
     repeat:boolean;
+    character?:number;
 }
 export interface PointerEvent extends Geometry {
-    type:"pointerDown" | "pointerUp" | "pointerMove" | "pointerCancel";
+    type:"pointerDown" | "pointerUp" | "pointerMove" | "pointerCancel" | "wheel";
     x:number;
     y:number;
     code:number;
@@ -79,18 +80,56 @@ interface Peer {
     invalidate():void;
 }
 
+export type Edge = "left"|"top"|"right"|"bottom";
+export type Measure = (text:string,size:number)=>number;
+export interface Rect {x:number; y:number; width:number; height:number}
+
 export class Canvas {
+    anchors:Edge[];
+    align:"none"|"client"|Edge = "none";
+    minWidth=0; minHeight=0; maxWidth=0; maxHeight=0;
+    autoSize=false;
+    fontSize=15;
+    margin=0;
+    page=0;
+    visible=true;
+    enabled=true;
+    accessibleName="";
+    tabStop=true;
+    tabIndex=0;
+    siblings:readonly Canvas[]=[];
+    bounds:Rect;
+
+    popup(_height:number):Rect|undefined { return undefined; }
+    dismissPopup():void {}
+    paintPopup(_graphics:Graphics,_bounds:Rect):void {}
+    choosePopup(_y:number):void {}
+    preferredSize(_measure:Measure):[number,number] { return [this.width,this.height]; }
+    protected refresh():void { this.binding?.invalidate(); }
+    protected change(handler?:Function):void {
+        this.refresh();
+        this.binding?.form.dispatch(this,{type:"change"},handler);
+    }
+
     private binding:Peer|null = null;
     onPaint?:(event:Bound<PaintEvent>)=>void;
     onKeyDown?:(event:Bound<KeyEvent>)=>void;
     onKeyUp?:(event:Bound<KeyEvent>)=>void;
+    onWheel?:(event:Bound<PointerEvent>)=>void;
     onPointerDown?:(event:Bound<PointerEvent>)=>void;
     onPointerUp?:(event:Bound<PointerEvent>)=>void;
     onPointerMove?:(event:Bound<PointerEvent>)=>void;
     onPointerCancel?:(event:Bound<PointerEvent>)=>void;
 
     constructor(readonly id:number, readonly x:number, readonly y:number,
-                readonly width:number, readonly height:number, readonly flags=0) {}
+                readonly width:number, readonly height:number, readonly flags=0) {
+        this.bounds={x,y,width,height};
+        this.anchors=[];
+        if (!(flags&4)) this.anchors.push("left");
+        if (!(flags&8)) this.anchors.push("top");
+        if (flags&5) this.anchors.push("right");
+        if (flags&10) this.anchors.push("bottom");
+    }
 
     attach(peer:Peer|null):void {
         if (peer && this.binding) throw new Error("control already attached");
@@ -115,7 +154,7 @@ export class Canvas {
             form.dispatch(this,paint,this.onPaint);
         } else {
             const handlers = {
-                keyDown:this.onKeyDown, keyUp:this.onKeyUp,
+                wheel:this.onWheel, keyDown:this.onKeyDown, keyUp:this.onKeyUp,
                 pointerDown:this.onPointerDown, pointerUp:this.onPointerUp,
                 pointerMove:this.onPointerMove, pointerCancel:this.onPointerCancel,
             };

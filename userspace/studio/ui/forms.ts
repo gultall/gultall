@@ -1,5 +1,6 @@
 import {windowSettings, type Geometry} from "./services.js";
-import type {Canvas, CanvasEvent} from "./graphics.js";
+import {Canvas,Graphics,type CanvasEvent,type Rect} from "./graphics.js";
+import {controlsIn,layout,Panel,type Placement} from "./layout.js";
 
 interface Host {
     peer(receiver:object):number;
@@ -140,15 +141,98 @@ export class Form {
         if (this.child && event.type !== "paint" && event.type !== "pointerCancel") return;
         painting = event.type === "paint";
         try {
-            this.bound.get(id)?.dispatch(event);
+            this.route(event);
         } finally {
             painting = false;
         }
     };
 
+    private placements:Placement[]=[];
+    private focused?:Canvas;
+    private capture?:Canvas;
+    private stops:Canvas[]=[];
+    get activeControl():Canvas|undefined { return this.focused; }
+
+    private select(c?:Canvas):void {
+        if (this.focused===c) return;
+        this.focused?.dismissPopup();
+        this.focused=c;
+        NativeWindow.invalidate(this.handle);
+    }
+
+    private route(event:CanvasEvent):void {
+        if (event.type==="paint") {
+            const {width,height,draw}=event;
+            const g=new Graphics(draw,0,0,width,height);
+            const placements=this.placements=layout(this.controls,this.width,this.height-24,
+                                                     width,height,(s,n)=>g.measureText(s,n));
+            const eligible=new Set(placements.filter(p=>p.enabled && p.clip.width && p.clip.height)
+                                              .map(p=>p.control));
+            this.stops=[];
+            const order=(controls:Canvas[])=>{
+                for (const c of [...controls].sort((a,b)=>a.tabIndex-b.tabIndex)) {
+                    if (eligible.has(c) && c.tabStop) this.stops.push(c);
+                    if (c instanceof Panel) order(c.children);
+                }
+            };
+            order(this.controls);
+            if (!this.focused || !eligible.has(this.focused)) this.focused=this.stops[0];
+            for (const {control:c,bounds:b,clip} of placements) {
+                if (!clip.width || !clip.height) continue;
+                // Keep drawing local, even for controls clipped on the leading edge.
+                c.dispatch({type:"paint",width:b.width,height:b.height,focused:this.focused===c,
+                    draw:(op,color,x,y,w,h,cx,cy,cw,ch,data)=>{
+                        const l=Math.max(b.x+cx,clip.x),t=Math.max(b.y+cy,clip.y);
+                        return draw(op,color,b.x+x,b.y+y,op===1?w+b.x:w,op===1?h+b.y:h,
+                            l,t,Math.max(0,Math.min(b.x+cx+cw,clip.x+clip.width)-l),
+                            Math.max(0,Math.min(b.y+cy+ch,clip.y+clip.height)-t),data);
+                    }});
+            }
+            const popup=this.focused?.popup(height);
+            if (popup) this.focused!.paintPopup(g,popup);
+            return;
+        }
+        if (event.type==="keyDown" || event.type==="keyUp") {
+            if (event.code===15 && !event.ctrl) {
+                if (event.type==="keyDown" && this.stops.length) {
+                    const n=this.stops.length,i=this.focused?this.stops.indexOf(this.focused):-1;
+                    this.select(this.stops[(i+n+(event.shift?-1:1))%n]);
+                }
+                return;
+            }
+            if (this.focused) this.focused.dispatch({...event,width:this.focused.bounds.width,
+                                                       height:this.focused.bounds.height,focused:true});
+            return;
+        }
+        if (!("x" in event)) return;
+        const hit=(r:Rect)=>event.x>=r.x && event.x<r.x+r.width &&
+                           event.y>=r.y && event.y<r.y+r.height;
+        if (event.type==="pointerDown" && this.focused) {
+            const popup=this.focused.popup(event.height);
+            if (popup && hit(popup)) {
+                this.focused.choosePopup(event.y-popup.y);
+                return;
+            }
+            if (popup && !hit(this.focused.bounds)) this.focused.dismissPopup();
+        }
+        const target=this.capture ?? [...this.placements].reverse()
+            .find(p=>p.enabled && hit(p.clip))?.control;
+        if (event.type==="pointerUp" || event.type==="pointerCancel") this.capture=undefined;
+        if (!target) return;
+        if (event.type==="pointerDown") {
+            this.capture=target;
+            if (target.tabStop) this.select(target);
+        }
+        const b=target.bounds;
+        target.dispatch({...event,x:event.x-b.x,y:event.y-b.y,width:b.width,height:b.height,
+                         focused:target===this.focused});
+    }
+
     protected create(owner:number):number {
+        // Native forms reserve the first 24 pixels for the application menu.
+        const surface=new Canvas(1,0,0,this.width,this.height-24,1|2|16);
         return NativeWindow.open(this.title,this.width,this.height,owner,
-                                 [...this.bound.values()],this.receive);
+                                 this.bound.size?[surface]:[],this.receive);
     }
 
     protected get listener():Listener { return this.receive; }
@@ -164,13 +248,19 @@ export class Form {
         this.opened = true;
         this.receiver = host.peer(this);
         try {
-            for (const control of this.controls) {
+            for (const control of controlsIn(this.controls)) {
                 const id = control.id;
                 if (this.bound.has(id)) throw new Error("duplicate control ID");
                 control.attach({
                     form:this,
-                    focus:()=>NativeWindow.focus(this.handle,id),
-                    capturePointer:enabled=>NativeWindow.capturePointer(this.handle,id,enabled),
+                    focus:()=>{
+                        NativeWindow.focus(this.handle,1);
+                        this.select(control);
+                    },
+                    capturePointer:enabled=>{
+                        NativeWindow.capturePointer(this.handle,1,enabled);
+                        this.capture=enabled?control:undefined;
+                    },
                     invalidate:()=>NativeWindow.invalidate(this.handle),
                 });
                 this.bound.set(id,control);

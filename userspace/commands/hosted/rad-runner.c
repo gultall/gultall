@@ -86,6 +86,9 @@ static JSValue compile(JSContext *ctx, const char *name, Loader *loader, bool ma
     if (!strcmp(name, "gultall/forms")) system = "/usr/share/gultall/forms.js";
     if (!strcmp(name, "gultall/graphics")) system = "/usr/share/gultall/graphics.js";
     if (!strcmp(name, "gultall/services")) system = "/usr/share/gultall/services.js";
+    if (!strcmp(name, "gultall/layout")) system = "/usr/share/gultall/layout.js";
+    if (!strcmp(name, "gultall/palette")) system = "/usr/share/gultall/palette.js";
+    if (!strcmp(name, "gultall/widgets")) system = "/usr/share/gultall/widgets.js";
     size_t size;
     if (system) {
         uint8_t *source = js_load_file(ctx, &size, system);
