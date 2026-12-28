@@ -23,5 +23,6 @@ export interface Designer {
     surface:Canvas;
     tools:Canvas[];
     run():void;
+    select(control?:Control):void;
     refresh():void;
 }

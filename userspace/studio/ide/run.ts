@@ -18,6 +18,12 @@ export function run(ws:Workspace):void {
         return;
     }
     function failed(reason:string):void {
+        // QuickJS prints the string thrown by rad as a quoted literal.
+        // Keep plain native errors and truncated diagnostics readable too.
+        if (reason.startsWith('"')) {
+            try { reason=JSON.parse(reason); }
+            catch { /* Keep the original diagnostic. */ }
+        }
         ws.showError(reason.split("\n")[0] || "Build failed");
     }
     try {

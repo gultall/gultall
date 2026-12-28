@@ -62,6 +62,16 @@ surface.onPaint({form:ws.form,graphics:new Graphics((op,color,x,y,w,h,l,t,cw,ch,
     return 12;
 },0,0,400,216)});
 check(painted,"stock drawing in translated viewport");
+const reopened=designer(ws);
+let inspected,handle=false;
+ws.inspect=control=>{inspected=control;};
+reopened.surface.invalidate=()=>{};
+reopened.select(box);
+reopened.surface.onPaint({form:ws.form,graphics:new Graphics((op,color,x,y,w,h)=>{
+    if (op===0 && color===0x91d5ff && x===210 && y===38 && w===10 && h===10) handle=true;
+    return 12;
+},0,0,400,216)});
+check(inspected===box && handle,"restored selection in inspector and design surface");
 function doubleClick() {
     for (let i=0;i<2;i++) {
         surface.onPointerDown(pointer(surface,70,85));
@@ -71,6 +81,10 @@ function doubleClick() {
 doubleClick();
 check(design.bindings.length===1 && source.endsWith(".ts") && position>0,"create handler");
 const text=files.get(source);
+const empty=position;
+position=0;
+doubleClick();
+check(position===empty && files.get(source)===text,"reopen empty handler");
 const call="MessageBox.show(this, this.textBox1.text);";
 files.set(source,text.slice(0,position)+call+text.slice(position));
 const expected=position;
@@ -91,6 +105,10 @@ run();
 check(request===1,"parallel Run suppression");
 complete(0,"-"+source+":6:10: TS2322");
 check(!started && reason.includes(source),"no stale launch");
+run();
+const message=source+":6:10: TS2322";
+complete(0,"-"+JSON.stringify(message+"\nsecond error")+"\n");
+check(!started && reason===message,"show first diagnostic without QuickJS quoting");
 const result="+"+root+"/build/Test Project\n";
 run();
 ws.revision++;

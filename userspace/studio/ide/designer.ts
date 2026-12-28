@@ -182,5 +182,5 @@ export function designer(ws:Workspace):Designer {
         } else last=undefined;
     };
     surface.onKeyDown=e=>{if (e.code===1) cancel();};
-    return {surface,tools,run:()=>run(ws),refresh};
+    return {surface,tools,select,run:()=>run(ws),refresh};
 }
