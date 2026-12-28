@@ -97,6 +97,15 @@ def windows(guest, screen, terminal, disk, out):
                and toolbox(im) == toolbox(opened))
     screen.key("y")
 
+    # Minimize Find while its siblings keep the toolbox visible. Returning
+    # via Find's task must restore Find even though the tool took focus.
+    screen.click(find[0] + size[0] - 82, find[1] - 12)
+    screen.see("find-minimized", lambda im: dialog_active(im, tool, size))
+    screen.click(x + 12, y - 12)
+    screen.see("terminal-active", lambda im: dialog_active(im, terminal, (512, 312)))
+    screen.chord("alt", "tab")
+    screen.see("find-restored", lambda im: dialog_active(im, find, size))
+
     screen.click(tx + 16, ty - 12)
     screen.see("tool-active", lambda im: dialog_active(im, tool, size))
     screen.key("u")

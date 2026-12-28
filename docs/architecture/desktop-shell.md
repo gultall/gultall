@@ -48,7 +48,8 @@ top modal child. A sibling with `GROUP_TOOL` has only a Close control and no
 task entry. It accepts focus on click and stays above the group's documents
 without blocking their input. Switching away hides tools while leaving the
 documents visible. Alt+Tab back to the group's most recent document restores
-the previously focused tool if it is still live and visible on return.
+the previously focused tool if both are visible on return. Selecting a
+minimized document restores and activates it.
 Selecting a document directly focuses that document or its top modal child.
 Tools with no visible document stay hidden until explicitly closed or the
 application exits. Owned dialogs retain their original owner lifetime.
