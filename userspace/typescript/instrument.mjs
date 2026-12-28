@@ -99,7 +99,12 @@ export function instrument(ts, runtime, probes) {
                 const inner = visit(node.tryBlock);
                 const protectedBody = node.catchClause
                     ? block([f.createTryStatement(inner, visit(node.catchClause), undefined)]) : inner;
-                return guard(protectedBody, visit(node.finallyBlock));
+                const pending = name("__pending");
+                return guard(protectedBody, block([
+                    declare(pending, call("cleanup", frame)),
+                    ...statements(node.finallyBlock.statements),
+                    statement("cleaned", frame, pending),
+                ]));
             }
             if (ts.isAwaitExpression(node)) {
                 return call("resume", frame,

@@ -174,10 +174,17 @@ The [transform](../../userspace/typescript/instrument.mjs) records lexical
 catch coverage at each statement and uses guards inside cleanup boundaries.
 An escaping synchronous exception stops with the throwing statement's
 scope before user cleanup. Continue propagates the original value. A
-later `finally` can still suppress or replace it. The application runner
-retains the scope of each tracked rejection until handled or reported.
+later `finally` can still suppress or replace it. A replacement throw gets
+a fresh stop even for the same value. A synchronous generator uses the
+catch coverage of the caller resuming it.
+
+The runner retains each tracked rejection’s scope until handled or reported.
 Unhandled async failures stop at the job checkpoint. Captured variables
-are live bindings and can reflect cleanup by then.
+are live bindings and can reflect cleanup by then. In debug builds a
+wrapper around `Promise.prototype.then` carries the original scope through
+chains without a rejection handler. When QuickJS has no rejection record,
+for example when a chain is attached while its promise is pending, the
+debugger uses the forwarding statement's scope.
 
 Compared with the original synchronous experiment, this supports nested
 functions, recursion, interleaved awaits, native application callbacks,

@@ -384,6 +384,14 @@ static void rejection(JSContext *ctx, JSValueConst promise, JSValueConst reason,
     }
 }
 
+JSValueConst qjs_app_rejection_site(JSContext *ctx, JSValueConst promise) {
+    App *app = JS_GetContextOpaque(ctx);
+    for (Rejection *r = app ? app->rejections : NULL; r; r = r->next)
+        if (JS_SameValue(ctx, r->promise, promise))
+            return r->site;
+    return JS_UNDEFINED;
+}
+
 static int unhandled(JSContext *ctx, App *app, JSValue reason, JSValueConst site) {
     if (app->debug && JS_IsFunction(ctx, app->debug->unhandled)) {
         // The callback can itself handle the promise and retire its record.

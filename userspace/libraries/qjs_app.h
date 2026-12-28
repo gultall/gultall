@@ -37,6 +37,8 @@ typedef struct {
     JSValue site, unhandled;
     bool job;
 } QJSAppDebug;
+/* Borrowed until the promise is handled or the run ends. */
+JSValueConst qjs_app_rejection_site(JSContext *ctx, JSValueConst promise);
 int qjs_app_run_debug(JSContext *ctx, JSValue module, const QJSAppHooks *hooks,
                       QJSAppDebug *debug);
 
