@@ -1,0 +1,103 @@
+// Run with the bootstrapped QuickJS and the SDK share directory as scriptArgs[1].
+// Simulate only the native input and process edges. The project, stock controls,
+// TypeScript checker and rad packager come from the normal image build.
+function check(result,message) {
+    if (!result) throw Error(message);
+}
+let source,position,complete;
+let ids=0,started=0,request=0;
+const memory=new Map();
+globalThis.Rad={
+    randomIdBytes:()=>new Uint8Array(16).fill(++ids).buffer,
+    create:(_,files)=>{for (const [path,text] of files) memory.set(path,text);},
+    scan:(_,read)=>memory.forEach((text,path)=>read(path,text)),
+};
+globalThis.Application={timer(){},request:(_,root,done)=>{request++; complete=done;}};
+globalThis.StudioRun={start:()=>++started,poll:()=>0};
+const sdk=scriptArgs[1];
+const {designer}=await import(sdk+"/gultall/designer.js");
+const {newProject,Session,id}=await import(sdk+"/gultall/session.js");
+const {compile}=await import(sdk+"/rad/pipeline.mjs");
+const {Graphics}=await import(sdk+"/gultall/ui.js");
+const root="/home/user/Test Project";
+newProject(root);
+const session=new Session(root);
+const path=session.forms[0],design=session.project.designs.get(path);
+const {files}=session;
+const ws={
+    root,path,design,files,id,revision:0,
+    owner:{peer:1},form:{visible:false,width:400,height:240,placement:()=>[200,120]},
+    toolbox:{placement:()=>[10,100]},
+    changed(){this.revision++; files.set(path,JSON.stringify(design));},
+    save(){},inspect(){},status(){},edit(file,offset){source=file;position=offset;},
+};
+const {surface,tools,run}=designer(ws);
+surface.invalidate=()=>{};
+ws.form.visible=true;
+function pointer(target,x,y) {
+    return {x,y,code:272,inside:false,source:target};
+}
+function drag(tool,x,y) {
+    tool.onPointerDown(pointer(tool,20,15));
+    tool.onPointerUp(pointer(tool,x+190-tool.x,y+20-tool.y));
+}
+drag(tools[0],-10,0);
+check(!design.children.length,"outside drop");
+drag(tools[0],20,16);
+drag(tools[1],20,64);
+const [box,button]=design.children;
+check(box.name==="textBox1" && button.name==="button1","generated names");
+surface.onPointerDown(pointer(surface,55,74));
+surface.onPointerMove(pointer(surface,60,78));
+surface.onPointerCancel();
+check(button.bounds[0]===20,"cancel move");
+surface.onPointerDown(pointer(surface,55,74));
+surface.onPointerUp(pointer(surface,60,78));
+surface.onPointerDown(pointer(surface,134,96));
+surface.onPointerUp(pointer(surface,160,102));
+check(String(button.bounds)==="25,68,138,38","move and resize");
+let painted=false;
+surface.onPaint({form:ws.form,graphics:new Graphics((op,color,x,y,w,h,l,t,cw,ch,text)=>{
+    if (op===5 && text===box.name && x>=20 && y>=16 && l>=20 && t>=16) painted=true;
+    return 12;
+},0,0,400,216)});
+check(painted,"stock drawing in translated viewport");
+function doubleClick() {
+    for (let i=0;i<2;i++) {
+        surface.onPointerDown(pointer(surface,70,85));
+        surface.onPointerUp(pointer(surface,70,85));
+    }
+}
+doubleClick();
+check(design.bindings.length===1 && source.endsWith(".ts") && position>0,"create handler");
+const text=files.get(source);
+const call="MessageBox.show(this, this.textBox1.text);";
+files.set(source,text.slice(0,position)+call+text.slice(position));
+const expected=position;
+position=0;
+doubleClick();
+check(design.bindings.length===1 && expected===position,"reopen existing handler");
+check(files.get("main.ts")===memory.get("main.ts"),"preserve entry module");
+const host={encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer};
+await compile(host,files,new Map());
+files.set(source,text.slice(0,position)+"this.textBox1.text = 42;"+text.slice(position));
+let diagnostic;
+try { await compile(host,files,new Map()); } catch (e) { diagnostic=e.diagnostics[0]; }
+check(diagnostic?.code===2322 && diagnostic.path===source,"source diagnostic");
+let reason;
+ws.showError=message=>{reason=message;};
+run();
+run();
+check(request===1,"parallel Run suppression");
+complete(0,"-"+source+":6:10: TS2322");
+check(!started && reason.includes(source),"no stale launch");
+const result="+"+root+"/build/Test Project\n";
+run();
+ws.revision++;
+complete(0,result);
+check(!started,"discard stale build completion");
+files.set(source,text.slice(0,position)+call+text.slice(position));
+run();
+complete(0,result);
+check(started===1,"launch repaired project");
+print("Designer PASS");

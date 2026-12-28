@@ -169,6 +169,10 @@ The bridge limits forms to 4096 controls to bound duplicate-ID checks, and
 dispatches up to 64 queued events per turn before yielding to timers. It
 checks the window generation on each dequeue, including after nested calls.
 A synchronous paint borrows the frame only until the callback returns.
+Use `graphics.viewport(x,y,width,height)` to give a nested painter local
+coordinates. The new origin is `(x,y)` in the parent. The view intersects
+the parent's clip and expires with the same callback. The
+[App Studio designer](studio-designer.md) uses this to paint inert controls.
 
 ## Standard controls and containers
 
