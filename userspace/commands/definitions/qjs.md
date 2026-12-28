@@ -26,7 +26,7 @@ if (out.close() < 0) throw Error("write failed");
 print(std.loadFile("answer.txt"));
 ```
 
-The Gultall shell drains pending promise jobs. It omits the upstream
+The default shell mode drains pending promise jobs. It omits the upstream
 `os` module, workers, timers, native module loading and the `std.urlGet`,
 `std.popen` and `std.fdopen` functions. Standard streams remain open.
 A module waiting with no runnable job reports an error.
@@ -40,3 +40,29 @@ The SDK starts with a 32 KiB recursion budget on the default 64 KiB host
 stack. To match the shell, link with `-Wl,-z,stack-size=2097152` and
 call `JS_SetMaxStackSize(rt, 1024 * 1024)` before creating the context.
 See `/usr/share/licenses/developer/quickjs` for the upstream license.
+
+## Application modules
+
+Use `qjs --app main.js arg` to run a file as an ES module with asynchronous
+dispatch. The path remains `scriptArgs[0]`. The application inherits the
+caller's files, pipes and working directory. It finishes when module evaluation,
+promise jobs and native work complete, or after `Application.exit(status)`
+requests a status from 0 to 255.
+
+```js
+const id = Application.peer({ name: "notes" });
+Application.readText(id, "notes.txt", function (error, text) {
+    if (error) Application.exit(1);
+    else print(this.name, text);
+    Application.dispose(id);
+});
+```
+
+Use `Application.timer(id, milliseconds, callback)` for a one-shot timer.
+Both operations return a work ID for `Application.cancel(workId)`. Disposal
+cancels all future deliveries to that peer. Async functions already running
+must recheck their own state after suspension. `Application.request(id, url,
+callback)` requires a native transport. The shell currently reports an
+unsupported operation through the callback. Read and request callbacks
+receive a numeric error (zero for success) and UTF-8 text on success.
+See the QuickJS development guide for limits and native adapters.

@@ -7,7 +7,8 @@ from toolchain.native_toolchain import command
 
 
 SHELL = Path(__file__).resolve().parents[2] / "userspace/commands/hosted/qjs.c"
-INPUTS = (Path(__file__), SHELL)
+APP = SHELL.parents[2] / "libraries/qjs_app.c"
+INPUTS = (Path(__file__), SHELL, APP, APP.with_suffix(".h"))
 
 
 def build(source, work, cc, root, console, lines, install_binary):
@@ -24,9 +25,13 @@ def build(source, work, cc, root, console, lines, install_binary):
     library = root / "usr/lib/libquickjs.a"
     command(["llvm-ar", "rcs", library, *objects])
     shutil.copyfile(source / "quickjs.h", root / "usr/include/quickjs.h")
+    host = work / "qjs_app.o"
+    command([*flags, "-c", APP, "-o", host])
+    command(["llvm-ar", "rcs", root / "usr/lib/libqjs_app.a", host])
+    shutil.copyfile(APP.with_suffix(".h"), root / "usr/include/qjs_app.h")
     target = work / "qjs"
     # Keep the upstream shell's 1 MiB recursion budget and reserve equal
     # space for native callbacks and startup on a demand-paged stack.
     command([*flags, "-Wl,-z,stack-size=2097152", source / "quickjs-libc.c",
-             SHELL, console, lines, library, "-o", target])
+             "-I", APP.parent, SHELL, console, lines, host, library, "-o", target])
     install_binary(target, root, "qjs")
