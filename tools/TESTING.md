@@ -114,9 +114,23 @@ through a cover, reveal and resize, drag outside the control, then activate
 the public Button by keyboard. The program checks stale paint and detached
 control errors before the shell records success.
 
+### App Studio desktop services
+
 Run `PYTHONPATH=.:tools python3 tests/applications/check_studio_services.py build/gultall-system.img build/studio-services --accel tcg`
 for UTF-8 text, I/O failures, layered settings, development reset, separate
 home directories, independent UUIDs, a moved script and fitted window
 restoration. This uses two HOME paths in one account and a fixture manifest
 identity in the restarted script. The window-policy suite also checks
 pre-publication placement and extreme saved dimensions.
+
+### App Studio packages and debugging
+
+Use separate guest runs for the runtime and the development tools. On the
+[package](../docs/development/studio-packages.md) target the driver removes
+the compiler and standalone interpreter from a disposable copy. The
+[debugger](../docs/development/typescript.md#debug-sessions) needs both.
+
+```sh
+just test interpreters --only package-ui --only packages --accel tcg --output build/studio-packages
+just test interpreters --only debugger --accel tcg --output build/studio-debugger
+```
