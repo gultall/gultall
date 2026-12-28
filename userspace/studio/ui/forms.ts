@@ -1,5 +1,5 @@
 import {windowSettings, type Geometry} from "./services.js";
-import {Canvas,Graphics,type CanvasEvent,type Rect} from "./graphics.js";
+import {Canvas,Graphics,type CanvasEvent,type KeyEvent,type Rect} from "./graphics.js";
 import {controlsIn,arrangeControls,Panel} from "./layout.js";
 
 interface Host {
@@ -14,7 +14,7 @@ type WindowEvent = CanvasEvent | {type:"close"; choice:number};
 // A null event means the native pump has already retired this window.
 type Listener = (id:number, event:WindowEvent|null)=>void;
 declare const NativeWindow:{
-    open(title:string,width:number,height:number,owner:number,controls:Canvas[],callback:Listener):number;
+    open(title:string,width:number,height:number,owner:number,controls:Canvas[],callback:Listener,tool?:boolean):number;
     message(title:string,icon:number,buttons:number,owner:number,lines:string[],callback:Listener,choice:number):number;
     placement(handle:number):Geometry;
     placement(handle:number,...bounds:Geometry):void;
@@ -85,7 +85,10 @@ export interface MessageOptions {
 
 export class Form {
     geometryKey?:string;
-    private placement?:ReturnType<typeof windowSettings>;
+    initialBounds?:Geometry;
+    onKeyDown?:(event:KeyEvent)=>boolean;
+    private group?:{handle:number; tool:boolean};
+    private savedPlacement?:ReturnType<typeof windowSettings>;
     private handle = 0;
     private receiver = 0;
     private parent?:Form;
@@ -225,6 +228,7 @@ export class Form {
             return;
         }
         if (event.type==="keyDown" || event.type==="keyUp") {
+            if (event.type==="keyDown" && this.onKeyDown?.(event)) return;
             if (event.code===15 && !event.ctrl) {
                 if (event.type==="keyDown" && stops.length) {
                     const n=stops.length,i=this.focused?stops.indexOf(this.focused):-1;
@@ -267,6 +271,9 @@ export class Form {
     protected create(owner:number):number {
         // Native forms reserve the first 24 pixels for the application menu.
         const surface=new Canvas(1,0,0,this.width,this.height-24,1|2|16);
+        if (this.group)
+            return NativeWindow.open(this.title,this.width,this.height,this.group.handle,
+                                     this.bound.size?[surface]:[],this.receive,this.group.tool);
         return NativeWindow.open(this.title,this.width,this.height,owner,
                                  this.bound.size?[surface]:[],this.receive);
     }
@@ -305,10 +312,10 @@ export class Form {
                 this.bound.set(id,control);
             }
             if (!parent && this.geometryKey !== undefined)
-                this.placement = windowSettings(this.geometryKey);
+                this.savedPlacement = windowSettings(this.geometryKey);
             this.handle = this.create(parent?.handle ?? 0);
-            if (this.placement?.bounds)
-                NativeWindow.placement(this.handle,...this.placement.bounds);
+            const bounds=this.savedPlacement?.bounds ?? this.initialBounds;
+            if (!parent && bounds) NativeWindow.placement(this.handle,...bounds);
             this.parent = parent;
             if (parent) parent.child = this;
             live.add(this);
@@ -321,6 +328,20 @@ export class Form {
     }
 
     show():void { this.open(); }
+
+    // Grouping shares desktop activation without modal routing or ownership.
+    showGrouped(document:Form,tool=false):void {
+        interactive();
+        if (!document.visible || document===this) throw new Error("expected live document");
+        Application.updateDisplay();
+        this.group={handle:document.handle,tool};
+        this.open();
+    }
+
+    placement():Geometry {
+        interactive();
+        return NativeWindow.placement(this.handle);
+    }
 
     showModal(owner:Form):string {
         this.open(owner);
@@ -381,7 +402,7 @@ export class Form {
             if (shutdown && group.length !== live.size) return false;
             if (group.some(f=>!f.handle || (f.child && !group.includes(f.child)))) return false;
             for (const form of group)
-                form.placement?.save(NativeWindow.placement(form.handle));
+                form.savedPlacement?.save(NativeWindow.placement(form.handle));
             const root = group[0];
             for (const form of group.reverse())
                 form.finish(form === root ? result : "cancel");

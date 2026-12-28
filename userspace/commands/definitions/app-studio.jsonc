@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "default": "app-studio",
+  "commands": [
+    {
+      "id": "app-studio",
+      "summary": "Design forms and edit TypeScript projects",
+      "kind": "program",
+      "parser": "documentation-only",
+      "prose": [
+        {
+          "heading": "DESCRIPTION",
+          "path": "app-studio.md"
+        }
+      ]
+    }
+  ]
+}
