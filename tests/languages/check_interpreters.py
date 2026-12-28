@@ -27,7 +27,7 @@ from tests.applications.check_highlighting import KEYWORD
 
 HOME = "/home/user"
 CASES = {"lua": b"M48a Lua PASS", "quickjs": b"M48a QuickJS PASS",
-         "typescript": b"TypeScript PASS",
+         "typescript": b"TypeScript PASS", "debugger": b"Debugger PASS",
          "micropython": b"M48a MicroPython PASS", "format": b"format_probe: PASS"}
 
 
@@ -64,6 +64,7 @@ def stage(disk, out, cases):
             if case == "studio":
                 sources.extend(sorted((gultall.ROOT / "userspace/studio").glob("*.ts")))
                 sources.append(gultall.ROOT / "userspace/typescript/compiler.mjs")
+                sources.append(gultall.ROOT / "userspace/typescript/instrument.mjs")
             owner = "user"
             mode = 0o644
         acl = out / f"{owner}-{mode}.acl"

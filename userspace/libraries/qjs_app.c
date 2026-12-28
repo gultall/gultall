@@ -38,11 +38,12 @@ typedef struct {
 
 typedef struct Rejection {
     struct Rejection *next;
-    JSValue promise, reason;
+    JSValue promise, reason, site;
 } Rejection;
 
 typedef struct {
     const QJSAppHooks *hooks;
+    QJSAppDebug *debug;
     Peer *peers;
     Rejection *rejections;
     Task *tasks[MAX_TASKS];
@@ -365,7 +366,8 @@ static void rejection(JSContext *ctx, JSValueConst promise, JSValueConst reason,
             app->lost_rejection = true;
             return;
         }
-        *r = (Rejection){app->rejections, JS_DupValue(ctx, promise), JS_DupValue(ctx, reason)};
+        *r = (Rejection){app->rejections, JS_DupValue(ctx, promise), JS_DupValue(ctx, reason),
+                         app->debug ? JS_DupValue(ctx, app->debug->site) : JS_UNDEFINED};
         app->rejections = r;
         return;
     }
@@ -375,33 +377,56 @@ static void rejection(JSContext *ctx, JSValueConst promise, JSValueConst reason,
             *link = r->next;
             JS_FreeValue(ctx, r->promise);
             JS_FreeValue(ctx, r->reason);
+            JS_FreeValue(ctx, r->site);
             free(r);
             return;
         }
     }
 }
 
+static int unhandled(JSContext *ctx, App *app, JSValue reason, JSValueConst site) {
+    if (app->debug && JS_IsFunction(ctx, app->debug->unhandled)) {
+        // The callback can itself handle the promise and retire its record.
+        JSValue args[] = {JS_DupValue(ctx, site), reason};
+        JSValue result = JS_Call(ctx, app->debug->unhandled, JS_UNDEFINED, 2, args);
+        JS_FreeValue(ctx, args[0]);
+        if (JS_IsException(result))
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, result);
+    }
+    JS_Throw(ctx, reason);
+    return -1;
+}
+
 static int pump(JSContext *ctx, App *app, JSValue entry, int mode) {
     JSRuntime *rt = JS_GetRuntime(ctx);
     for (;;) {
         for (int i = 0; !app->exiting && i < JOB_BATCH; ++i) {
+            bool previous = app->debug && app->debug->job;
+            if (app->debug)
+                app->debug->job = true;
             int ran = JS_ExecutePendingJob(rt, NULL);
+            if (app->debug)
+                app->debug->job = previous;
             if (ran < 0)
                 return -1;
             if (!ran)
                 break;
         }
         if (mode == MAIN && JS_PromiseState(ctx, entry) == JS_PROMISE_REJECTED) {
-            JS_Throw(ctx, JS_PromiseResult(ctx, entry));
-            return -1;
+            JSValue site = app->debug ? app->debug->site : JS_UNDEFINED;
+            for (Rejection *r = app->rejections; r; r = r->next)
+                if (JS_SameValue(ctx, r->promise, entry))
+                    site = r->site;
+            return unhandled(ctx, app, JS_PromiseResult(ctx, entry), site);
         }
         if (app->lost_rejection) {
             JS_ThrowOutOfMemory(ctx);
             return -1;
         }
         if (mode == MAIN && app->rejections && (!JS_IsJobPending(rt) || app->exiting)) {
-            JS_Throw(ctx, JS_DupValue(ctx, app->rejections->reason));
-            return -1;
+            Rejection *r = app->rejections;
+            return unhandled(ctx, app, JS_DupValue(ctx, r->reason), r->site);
         }
         if (app->exiting)
             return app->status;
@@ -469,7 +494,12 @@ static int pump(JSContext *ctx, App *app, JSValue entry, int mode) {
 }
 
 int qjs_app_run(JSContext *ctx, JSValue module, const QJSAppHooks *hooks) {
-    App app = {.hooks = hooks};
+    return qjs_app_run_debug(ctx, module, hooks, NULL);
+}
+
+int qjs_app_run_debug(JSContext *ctx, JSValue module, const QJSAppHooks *hooks,
+                      QJSAppDebug *debug) {
+    App app = {.hooks = hooks, .debug = debug};
     JSRuntime *rt = JS_GetRuntime(ctx);
     JS_SetContextOpaque(ctx, &app);
     JS_SetHostPromiseRejectionTracker(rt, rejection, &app);
@@ -513,6 +543,7 @@ int qjs_app_run(JSContext *ctx, JSValue module, const QJSAppHooks *hooks) {
         app.rejections = r->next;
         JS_FreeValue(ctx, r->promise);
         JS_FreeValue(ctx, r->reason);
+            JS_FreeValue(ctx, r->site);
         free(r);
     }
     return status;

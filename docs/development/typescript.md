@@ -128,3 +128,67 @@ control. Retaining a view past the callback or across an await makes drawing
 throw ReferenceError. Detached controls likewise reject window operations.
 The [native ABI](../../userspace/libraries/ui.h) returns -116 for a retired
 paint token. Older v2 descriptors remain valid for their original controls.
+
+## Debug sessions
+
+Request `{"op":"debug","revision":0}` on a project, or supply `--debug`
+before the inputs to bootstrap.mjs. The project reply adds `probes` with
+original `path`, `line`, `column`, `offset` and `length`. Keep the reply
+and maps with their revision and launch from a private copy of its outputs.
+Use the maps' `sourcesContent` to show that revision after edits. Ordinary
+emit and bootstrap omit the probes, evaluator and debugger import.
+
+Launch `qjs --debug main.js` as a child with two fresh anonymous pipes.
+Give the child only the command read end on FD 3 and event write end on
+FD 4. Close the parent's copies of those ends after spawn. Keep standard
+streams separate. See the [guest client](../../tools/fixtures/interpreters/debugger/client.c).
+Use one UTF-8 JSON object per line. Always drain events and reap the child.
+
+* The first event is `{"event":"stopped","reason":"entry","stop":1}`.
+  Set initial breakpoints and send `{"op":"continue","stop":1}`.
+* Send `{"op":"break","path":"main.ts","line":5}` or `clear` at any time.
+  Check the launch's probe table for valid files and **zero-based** lines.
+  Commands are acknowledged by name. A line without a probe produces
+  `unmapped` when its module registers, or immediately if already loaded.
+* `{"op":"pause"}` stops at a statement. A source stop identifies the
+  frame, probe location, reason and a new stop number. Send `continue`,
+  `into`, `over`, `out` or `eval` with that number. Into takes the next
+  probe, Over waits for this activation or its caller and Out waits for
+  its caller. Explicit breakpoints take priority.
+* `{"op":"eval","stop":2,"expression":"count = 5"}` executes JavaScript
+  in the paused scope with application authority. Only send trusted code.
+  A `result` carries a string value. An `error` preserves the stop.
+  Expressions may mutate state or block, and do not recursively break.
+* `print` and `console.log` produce `output` events with `text`. The runner
+  limits messages and displayed values to 2,048 UTF-16 units and console
+  text to 65,536 per run, then signals `truncated`.
+* Send the literal line `stop` or close the command pipe to terminate even
+  between probes or during a blocked evaluation. A separate native reader
+  exits the process with status 130. Keep commands within 4,096 bytes and
+  at most 16 outstanding. Overflow aborts the session with status 2 so
+  a full queue cannot block Stop.
+
+### Exception boundary and limitations
+
+The [transform](../../userspace/typescript/instrument.mjs) records lexical
+catch coverage at each statement and uses guards inside cleanup boundaries.
+An escaping synchronous exception stops with the throwing statement's
+scope before user cleanup. Continue propagates the original value. A
+later `finally` can still suppress or replace it. The application runner
+retains the scope of each tracked rejection until handled or reported.
+Unhandled async failures stop at the job checkpoint. Captured variables
+are live bindings and can reflect cleanup by then.
+
+Compared with the original synchronous experiment, this supports nested
+functions, recursion, interleaved awaits, native application callbacks,
+dynamic commands and process cancellation. It remains statement-level
+instrumentation. Parameter initializers, implicit iteration, uninstrumented
+libraries and code evaluated dynamically lack independent probes. A native
+library that catches an instrumented callback's exception internally can
+cause an early stop. Module declaration initializers retain module scope
+and may reach the module rejection boundary. Pause waits for the next probe
+in long expressions and empty loops. Engine diagnostics on stderr still
+refer to emitted files.
+
+Run `just test interpreters --only debugger --accel tcg --output build/debugger`
+after rebuilding the system image.
