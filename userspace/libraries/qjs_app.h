@@ -30,4 +30,14 @@ int qjs_app_run(JSContext *ctx, JSValue module, const QJSAppHooks *hooks);
 int qjs_app_dispatch(JSContext *ctx, int32_t peer, JSValueConst callback,
                      int argc, JSValueConst *argv);
 
+/* Optional debugger state owned by the runner on the UI thread. Initialize
+ * both values to JS_UNDEFINED and release them after the run. Each pending
+ * rejection retains its own site until it is handled or reported. */
+typedef struct {
+    JSValue site, unhandled;
+    bool job;
+} QJSAppDebug;
+int qjs_app_run_debug(JSContext *ctx, JSValue module, const QJSAppHooks *hooks,
+                      QJSAppDebug *debug);
+
 #endif

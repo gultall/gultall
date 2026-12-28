@@ -8,15 +8,17 @@
 #include <unistd.h>
 #include "quickjs-libc.h"
 #include "qjs_app.h"
+#include "qjs_debug.h"
 #include "qjs_window.h"
 
 extern void hosted_line_input(void);
+static QJSAppDebug *debug;
 
 static int usage(FILE *out) {
     fprintf(out, "QuickJS " CONFIG_VERSION "\n"
                  "usage: qjs [-m] [--] [file|- [args...]]\n"
                  "       qjs [-m] -e code [args...]\n"
-                 "       qjs --app [--] file [args...]\n"
+                 "       qjs --app|--debug [--] file [args...]\n"
                  "       qjs --help | --version\n");
     return out == stdout ? 0 : 2;
 }
@@ -47,7 +49,7 @@ static int evaluate(JSContext *ctx, const char *name, const char *code, size_t l
                 result = JS_EXCEPTION;
             } else if (app) {
                 QJSAppHooks hooks = {.poll = qjs_window_poll, .preferences = qjs_window_preferences};
-                int status = qjs_app_run(ctx, result, &hooks);
+                int status = qjs_app_run_debug(ctx, result, &hooks, debug);
                 if (status >= 0)
                     return status;
                 result = JS_EXCEPTION;
@@ -140,7 +142,7 @@ static int run(JSContext *ctx, const char *expr, const char *path, bool module, 
 }
 
 int main(int argc, char **argv) {
-    bool module = false, app = false;
+    bool module = false, app = false, debugging = false;
     const char *expr = NULL;
     int i = 1;
     for (; i < argc && argv[i][0] == '-' && argv[i][1]; ++i) {
@@ -156,6 +158,8 @@ int main(int argc, char **argv) {
         }
         if (!strcmp(argv[i], "-m") || !strcmp(argv[i], "--module"))
             module = true;
+        else if (!strcmp(argv[i], "--debug"))
+            module = app = debugging = true;
         else if (!strcmp(argv[i], "--app"))
             module = app = true;
         else if ((!strcmp(argv[i], "-e") || !strcmp(argv[i], "--eval")) && i + 1 < argc) {
@@ -182,7 +186,9 @@ int main(int argc, char **argv) {
         JS_SetModuleLoaderFunc2(rt, NULL, app ? app_loader : js_module_loader, js_module_check_attributes, NULL);
         JS_SetHostPromiseRejectionTracker(rt, js_std_promise_rejection_tracker, NULL);
         js_std_add_helpers(ctx, argc - i, argv + i);
-        if (app && qjs_window_init(ctx) < 0)
+        if (debugging && !(debug = qjs_debug_start(ctx)))
+            fprintf(stderr, "qjs: debugger startup failed\n");
+        else if (app && qjs_window_init(ctx) < 0)
             js_std_dump_error(ctx);
         else {
             status = run(ctx, expr, argv[i], module, app);
@@ -191,6 +197,10 @@ int main(int argc, char **argv) {
         }
     } else {
         fprintf(stderr, "qjs: cannot initialize context\n");
+    }
+    if (debug) {
+        JS_FreeValue(ctx, debug->site);
+        JS_FreeValue(ctx, debug->unhandled);
     }
     js_std_free_handlers(rt);
     if (ctx)

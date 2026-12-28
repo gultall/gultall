@@ -80,3 +80,13 @@ Use `readText` and `writeText` for UTF-8 files up to 4 MiB. Use
 `load(defaults)` and `save(value)`. Each operation has an `Async` variant.
 Pass a second argument of `true` to share normal preferences. Reset with
 `Preferences.resetDevelopment()` affects only the development copy.
+
+## Debug sessions
+
+Use `qjs --debug main.js` with an instrumented TypeScript build. The
+launcher must give the process a private command pipe on descriptor 3 and
+an event pipe on descriptor 4. It must drain events, send Continue at
+entry and keep the command pipe open for the run. Closing the command pipe
+or sending a line containing `stop` ends the process with status 130.
+Immediate accepts trusted JavaScript with the application's full authority.
+See the TypeScript development guide for the protocol.

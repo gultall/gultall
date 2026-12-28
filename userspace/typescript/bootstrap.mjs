@@ -3,8 +3,9 @@ import * as std from "std";
 import {openProject} from "./compiler.mjs";
 
 const declaration = scriptArgs[1] === "--declaration";
-const project = openProject(scriptArgs.slice(declaration ? 2 : 1), declaration);
-const {diagnostics, outputs} = project.request({op: "emit", revision: 0});
+const debug = scriptArgs[1] === "--debug";
+const project = openProject(scriptArgs.slice(debug || declaration ? 2 : 1), declaration);
+const {diagnostics, outputs} = project.request({op: debug ? "debug" : "emit", revision: 0});
 project.dispose();
 for (const d of diagnostics) {
     const where = d.path ? d.path + ":" + (d.line + 1) + ":" + (d.column + 1) : "project";

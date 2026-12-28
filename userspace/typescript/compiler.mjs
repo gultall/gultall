@@ -1,5 +1,6 @@
 // The only executable input to the compiler is the SDK beside this module.
 // Project sources and declarations are snapshots, never imports on this host.
+import {instrument} from "./instrument.mjs";
 import * as std from "std";
 
 const sdk = import.meta.url.replace(/^file:\/\//, "").replace(/[^/]*$/, "");
@@ -119,18 +120,22 @@ export function openProject(paths, declaration = false) {
                         (ts.ModifierFlags.Private | ts.ModifierFlags.Protected))));
             return {revision, handlers: methods.map(m => m.name)};
         }
-        if (op !== "check" && op !== "emit") throw Error("unknown operation");
+        const debug = op === "debug";
+        if (!debug && op !== "check" && op !== "emit") throw Error("unknown operation");
         const program = service.getProgram();
         const diagnostics = ts.getPreEmitDiagnostics(program).map(location);
         const outputs = [];
-        if (op === "emit" && !diagnostics.length) {
+        const probes = [];
+        if ((debug || op === "emit") && !diagnostics.length) {
             const result = program.emit(undefined, (name, text) => {
                 if (!name.startsWith("/project/")) throw Error("unexpected output " + name);
                 outputs.push({path: name.slice(9), text});
-            });
+            }, undefined, false, debug ? {
+                before: [instrument(ts, sdk + "debugger.mjs", probes)],
+            } : undefined);
             if (result.emitSkipped) throw Error("emit failed");
         }
-        return {revision, diagnostics, outputs};
+        return {revision, diagnostics, outputs, ...(debug && {probes})};
     }
     return {request, dispose: () => service.dispose()};
 }
