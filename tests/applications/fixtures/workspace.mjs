@@ -51,4 +51,32 @@ project.remove(unit);
 project.save();
 check(!disk.has(second) && !disk.has("forms/Form2.ts") && !disk.has(unit));
 check(disk.get("main.ts")===original);
+
+// Deliver a sibling editor change during the nested confirmation pump.
+const windows=new Map();
+let handle=0;
+globalThis.Application={peer(form){windows.set(form.title,form);return ++handle;},dispose(){}};
+globalThis.NativeWindow={
+    open:()=>handle,close(){},placement:()=>[0,0,400,264],updateDisplay(){},invalidate(){},
+};
+const {MessageBox}=await import(scriptArgs[1]+"/ui.js");
+await import(scriptArgs[1]+"/studio.js");
+const toolbar=windows.get("App Studio").controls;
+const browser=windows.get("Project").controls;
+browser[1].onClick(); // Add Form2
+toolbar[8].onClick(); // Open Form2 source
+const editor=windows.get("forms/Form2.ts").controls[0];
+toolbar[7].onClick(); // Reselect Form2
+let edits=0;
+MessageBox.show=()=>{
+    editor.text+="// change "+(++edits)+"\n";
+    editor.onChange();
+    return "discard";
+};
+browser[3].onClick();
+check(windows.get("Form2").visible && toolbar[1].text.includes("canceled"));
+toolbar[5].onClick(); // Close
+check(windows.get("Form2").visible && toolbar[1].text.includes("canceled"));
+toolbar[4].onClick(); // Save both newer edits
+check(edits===2 && disk.get("forms/Form2.ts").endsWith("// change 1\n// change 2\n"));
 print("workspace passed");

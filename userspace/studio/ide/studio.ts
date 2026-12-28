@@ -209,9 +209,15 @@ class Studio implements Workspace {
     }
 
     private remove():void {
-        const removed=this.session.removal(this.selected);
+        // A toolbar dialog pumps events for the other documents.
+        const {selected,revision}=this;
+        const removed=this.session.removal(selected);
         if (ask("Remove on save?\n"+removed.join("\n"),"discardCancel")!=="discard") return;
-        this.session.remove(this.selected);
+        if (current!==this || this.revision!==revision || this.selected!==selected) {
+            this.status("Remove canceled. Project or selection changed. Review and try again.");
+            return;
+        }
+        this.session.remove(selected);
         if (removed.includes(this.editorPath)) this.editor?.close();
         this.show(removed.includes(this.path)?this.session.forms[0]:this.path);
         this.dirty();
@@ -230,8 +236,13 @@ function active():Studio {
 
 function closeProject():boolean {
     if (current?.session.dirty) {
+        const project=current,revision=project.revision;
         const answer=ask("Save changes to the project?","saveDiscardCancel");
-        if (answer==="save") current.save();
+        if (current!==project || project.revision!==revision) {
+            project.status("Close canceled. Project changed. Review and try again.");
+            return false;
+        }
+        if (answer==="save") project.save();
         else if (answer!=="discard") return false;
     }
     current?.dispose();
