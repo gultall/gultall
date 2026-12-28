@@ -857,6 +857,7 @@ pub(crate) fn clockevent(now: u64) {
 }
 
 pub fn bootstrap() -> Result<(), Error> {
+    crate::executable::formats::bootstrap()?;
     clock::monotonic_ns()?; // No-error public clock requires a qualified source.
     let p = task::construct_worker(timer_worker as *const () as u64)?;
     TIMERS.lock().worker = p;

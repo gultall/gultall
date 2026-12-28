@@ -326,6 +326,31 @@ fn shebang_target(header: &[u8]) -> Option<&[u8]> {
     name.starts_with(b"/").then_some(name)
 }
 
+// Only a presentation hint. Kernel admission and the runner use the
+// separately captured image, even if this path changes during launch.
+fn package_console(file: &crate::desktop::Handle, header: &[u8]) -> Result<bool> {
+    let count = u32::from_le_bytes(header.get(12..16).ok_or(-22)?.try_into().unwrap()) as usize;
+    if count > 1024 * 1024 {
+        return Err(-27);
+    }
+    let mut index = Buffer::new();
+    index.reserve(count)?;
+    for _ in 0..count {
+        index.push(0);
+    }
+    let mut at = 0;
+    while at < count {
+        let end = (at + 65536).min(count);
+        let n = fs::read(file, 16 + at, &mut index[at..end])?;
+        if n == 0 {
+            return Err(-5);
+        }
+        at += n;
+    }
+    let settings = gultall_settings::Settings::from_jsonc(&index)?;
+    Ok(settings.object("manifest")?.ok_or(-22)?.string("type")? == Some(b"console"))
+}
+
 fn spawn_program(path: &[u8], session: u64, env: &p::Environment) -> Result<()> {
     let file = fs::open(path, p::FS_REGULAR | p::FS_NOFOLLOW, p::FS_READ, None)?;
     let mut header = [0; 256];
@@ -333,6 +358,8 @@ fn spawn_program(path: &[u8], session: u64, env: &p::Environment) -> Result<()> 
     let header = &header[..len];
     let console = if header.starts_with(b"\x7fELF") {
         !crate::program_icon::gui(&file)
+    } else if header.starts_with(b"GULTAPP!") {
+        package_console(&file, header).unwrap_or(true)
     } else if header.starts_with(b"#!") {
         !shebang_target(header)
             .and_then(|target| fs::open(target, p::FS_REGULAR, p::FS_READ, None).ok())

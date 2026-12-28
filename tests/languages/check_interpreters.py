@@ -21,6 +21,7 @@ from tests.accounts.check_runas_administrator import command, wait_file
 from tests.accounts.check_runas_corrections import account_ids
 from tests.desktop.check_crashes import verify_version
 from tests.desktop.check_file_dialogs import active_application
+from tests.languages import packages
 from tests.languages.check_toolchain import check_lua_terminal, terminal_session
 from tests.applications.check_highlighting import KEYWORD
 
@@ -34,11 +35,25 @@ def stage(disk, out, cases):
     with disk.open("rb") as stream:
         part = disk_layout.read_layout(stream).parts[2]
     data = disk_layout.extract_partition(disk, part, out / "data.ext4")
+    if set(cases) <= {"packages", "package-ui"}:
+        # Remove development entry points on the disposable target, retaining
+        # the installed native runtime, system controls and shared libraries.
+        with disk.open("rb") as stream:
+            root = disk_layout.read_layout(stream).parts[1]
+        volume = disk_layout.extract_partition(disk, root, out / "runtime.ext4")
+        for path in ("/bin/qjs", "/bin/clang", "/usr/share/typescript/typescript.js"):
+            subprocess.run(["debugfs", "-w", "-R", "rm " + path, volume], check=True)
+            assert not debugfs(volume, "stat " + path)[0]
+        replace_partition(disk, root, volume)
     accounts = account_ids(data)
     files = {}
     commands = []
     for case in cases:
-        if case == "format":
+        if case in ("packages", "package-ui"):
+            sources = packages.fixtures(out) if case == "packages" else [packages.ui_fixture(out)]
+            owner = "user"
+            mode = 0o700
+        elif case == "format":
             sample = out / "format-test"
             sample.write_bytes(b"M48a sample\n")
             sources = [sample]
@@ -51,7 +66,7 @@ def stage(disk, out, cases):
                 sources.append(gultall.ROOT / "userspace/typescript/compiler.mjs")
             owner = "user"
             mode = 0o644
-        acl = out / f"{owner}.acl"
+        acl = out / f"{owner}-{mode}.acl"
         acl.write_bytes(gultall.acl_value(False, mode, owner=accounts[owner].bytes))
         for source in sources:
             if not source.is_file():
@@ -114,7 +129,17 @@ def exercise(guest, disk, out, cases):
         print(log.decode(), flush=True)
 
     for case in cases:
-        if case == "format":
+        if case == "package-ui":
+            check(case, "./window-package", b"Package window PASS")
+        elif case == "packages":
+            from tests.applications.check_file_manager import Manager
+            check(case, "shell run-packages.sh", b"Packages PASS")
+            manager = Manager(screen)
+            manager.go(HOME + "/folder", 1)
+            manager.double(0)
+            wait_file(guest, disk, out, HOME + "/opened", b"opened")
+            screen.chord("alt", "f4")
+        elif case == "format":
             check("denied", "/bin/format_probe denied", b"format_probe: denied PASS")
             check(case, "runas Administrator /bin/format_probe", CASES[case], admin=True)
         else:
@@ -143,7 +168,7 @@ def main():
                         help="defaults to build/m48a-probe.img for format checks, otherwise the standard image")
     parser.add_argument("--output", type=Path, default=gultall.BUILD / "m48a-qualification")
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
-    parser.add_argument("--only", choices=[*CASES, "studio"], action="append")
+    parser.add_argument("--only", choices=[*CASES, "studio", "packages", "package-ui"], action="append")
     args = parser.parse_args()
     cases = args.only or CASES
     out = args.output.resolve()

@@ -25,6 +25,24 @@ impl Rule {
 }
 static RULES: Lock<Index<Rule>> = Lock::new(Index::new());
 
+/// Seed the ordinary removable rule before any user task can update the
+/// registry. No launcher lookup or authority is retained across spawns.
+pub(crate) fn bootstrap() -> Result<(), gultall_core::Error> {
+    let mut magic = [0; LIMIT];
+    let signature = b"GULTAPP!";
+    magic[..signature.len()].copy_from_slice(signature);
+    let path = b"/bin/rad-runner";
+    let mut launcher = Segmented::new(path.len())?;
+    launcher.write(0, path)?;
+    let rule = Node::prepare(Rule {
+        magic,
+        len: signature.len(),
+        launcher: Strong::new(launcher)?,
+    })?;
+    RULES.lock().insert(rule, |a, b| a.key().cmp(b.key()));
+    Ok(())
+}
+
 pub(crate) fn update(t: &Task, address: u64) -> Result<u64, i64> {
     if !t
         .space

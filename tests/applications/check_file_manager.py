@@ -206,8 +206,8 @@ def manager_origins(im):
         y, x = divmod(at // 3, width)
         if x < 5 or y < 99 or x + 100 >= width or y + 18 >= height:
             continue
-        x, y = x - 5, y - 75
-        if (pixel(im, x + 6, y + 76) == INSET and pixel(im, x + 7, y + 77) == INSET
+        x, y = x - 5, y - 99
+        if (pixel(im, x + 6, y + 100) == INSET and pixel(im, x + 7, y + 101) == INSET
                 and pixel(im, x + 4, y + 70) == FACE
                 and pixel(im, x + 100, y - 24) == ACTIVE):
             yield x, y
@@ -230,7 +230,7 @@ class Manager:
         self.screen.click(self.x + x, self.y + y)
 
     def row_point(self, index):
-        return 235, 103 + 35 * index + 16
+        return 235, 127 + 35 * index + 16
 
     def row(self, index):
         self.click(*self.row_point(index))
@@ -245,7 +245,7 @@ class Manager:
 
     def wait_rows(self, name, count):
         def filled(im, index):
-            return pixel(im, self.x + 142, self.y + 105 + 35*index) in {
+            return pixel(im, self.x + 142, self.y + 129 + 35*index) in {
                 INSET, BLUE, bytes.fromhex('192433')}
         return self.screen.see(name, lambda im: filled(im, count - 1) and not filled(im, count))
 
