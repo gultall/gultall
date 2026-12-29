@@ -210,7 +210,14 @@ impl Attachment {
                 "USB: storage transport interrupted on port {}",
                 self.port.path
             );
-            entry.transport = None;
+            if online.host.recover_read(self.port, operation) {
+                return result;
+            }
+            online
+                .attachment(self.port.path)
+                .as_mut()
+                .unwrap()
+                .transport = None;
             if let Err(error) = online.host.release_port(self.port) {
                 let mut removed = live.take().unwrap();
                 let _ = removed.host.stop();

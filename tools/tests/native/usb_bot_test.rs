@@ -14,6 +14,7 @@ mod xhci {
     }
 
     pub(super) struct Interface {
+        pub(crate) number: u8,
         pub configuration: u8,
         pub out: Endpoint,
         pub read: Endpoint,
@@ -321,4 +322,21 @@ fn command_budgets() {
     }
     assert_eq!(bot::command_deadline(start, 0x03), start + 1_000_000_000);
     assert_eq!(bot::command_deadline(u64::MAX - 1, 0x35), u64::MAX);
+}
+
+#[test]
+fn reset_targets_selected_interface_and_endpoints_in_order() {
+    let config = [
+        9, 2, 32, 0, 1, 1, 0, 128, 50, 9, 4, 3, 0, 2, 8, 6, 80, 0, 7, 5, 5, 2, 0, 2, 0, 7, 5, 0x82,
+        2, 0, 2, 0,
+    ];
+    let interface = bot::interface(&config, false).unwrap().unwrap();
+    assert_eq!(
+        bot::reset_requests(interface),
+        [
+            [0x21, 0xff, 0, 0, 3, 0, 0, 0],
+            [2, 1, 0, 0, 0x82, 0, 0, 0],
+            [2, 1, 0, 0, 5, 0, 0, 0],
+        ]
+    );
 }

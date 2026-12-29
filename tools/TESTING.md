@@ -66,6 +66,22 @@ writes a file through Terminal, shuts down and verifies it on the next boot.
 just test usb-boot --direct-only --image build/gultall-system.img --output build/usb-direct --accel tcg
 ```
 
+To check USB fault isolation, use disposable copies of a stock system disk.
+The first scenario throttles boot writes, mounts a UAS disk and exercises
+USB input during the delay. It then forces a second write to time out and checks that
+the controller can enumerate another mouse. The second scenario times out
+a boot read and checks that another command can write after BOT reset.
+The cold boot case connects the external disk behind a hub before power-on
+and copies a file to the boot drive. Use a fresh directory for each run.
+The two timeout tests deliberately fail disk I/O and can take several
+minutes under TCG.
+
+```sh
+just test usb-progress --image build/gultall-system.img --output build/usb-progress --accel tcg
+just test usb-progress --cold --image build/gultall-system.img --output build/usb-cold --accel tcg
+just test usb-progress --read-reset --image build/gultall-system.img --output build/usb-reset --accel tcg
+```
+
 The recovery test requires a split image with the power request probe.
 The harness substitutes invalid ext4 content while retaining the intended
 disk and partition identities. It checks command authorization, reboot,

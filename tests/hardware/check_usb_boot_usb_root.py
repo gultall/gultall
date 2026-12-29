@@ -250,7 +250,8 @@ def transport_loss(production, root, accel):
         result = command(guest, 'cat /etc/version.jsonc')
         assert 'error -5' in result, result
         assert 'USB storage transport failed:' in result, result
-        assert 'controller stop: Ok(())' in result, result
+        assert 'retired boot slot' in result, result
+        assert 'controller stop:' not in result, result
         result = command(guest, 'cat /etc/version.jsonc')
         assert 'error -5' in result, result
         assert guest.text().count('USB storage transport failed') == 1

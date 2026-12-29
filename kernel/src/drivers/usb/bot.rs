@@ -518,6 +518,7 @@ pub(super) fn interface(
         return Err(Error::Invalid);
     }
     let mut current = false;
+    let mut number = 0;
     let mut endpoints = [None, None];
     let mut pending = None;
     let mut chosen = None;
@@ -542,6 +543,7 @@ pub(super) fn interface(
                     return Err(Error::Invalid); // Incomplete BOT settings.
                 }
                 current = descriptor[3] == 0 && descriptor[5..8] == [8, 6, 80];
+                number = descriptor[2];
                 if current && descriptor[4] != 2 {
                     return Err(Error::Unsupported);
                 }
@@ -589,6 +591,7 @@ pub(super) fn interface(
             }
             chosen = Some(Interface {
                 configuration: header[5],
+                number,
                 out,
                 read,
             });
@@ -600,4 +603,14 @@ pub(super) fn interface(
         return Err(Error::Invalid);
     }
     Ok(chosen)
+}
+
+/// USB Mass Storage BOT §5.3.4. Reset the interface, then clear halt on
+/// bulk IN and bulk OUT in that order. DCI encodes endpoint number and direction.
+pub(super) fn reset_requests(interface: super::xhci::Interface) -> [[u8; 8]; 3] {
+    [
+        [0x21, 0xff, 0, 0, interface.number, 0, 0, 0],
+        [2, 1, 0, 0, 0x80 | (interface.read.dci >> 1), 0, 0, 0],
+        [2, 1, 0, 0, interface.out.dci >> 1, 0, 0, 0],
+    ]
 }

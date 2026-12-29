@@ -189,3 +189,66 @@ pub(crate) fn run_gated_hub_step<G, S, T>(
     drop(gate);
     result
 }
+
+/// One serialized owner per storage slot. The controller lock protects
+/// the generation and the queue, including the transition into a wait.
+pub(crate) struct Completions<T, const N: usize> {
+    generation: u64,
+    parked: bool,
+    overflow: bool,
+    events: [Option<T>; N],
+}
+
+impl<T, const N: usize> Completions<T, N> {
+    pub(crate) fn new() -> Self {
+        Self {
+            generation: 0,
+            parked: false,
+            overflow: false,
+            events: [const { None }; N],
+        }
+    }
+
+    pub(crate) fn park(&mut self) -> u64 {
+        self.parked = true;
+        self.generation
+    }
+
+    pub(crate) fn resume(&mut self, generation: u64) -> Result<(), Error> {
+        // A retired waiter must never disarm the replacement device.
+        if generation != self.generation || !self.parked {
+            return Err(Error::Invalid);
+        }
+        self.parked = false;
+        if self.overflow {
+            return Err(Error::Invalid);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn capture(&mut self, event: T) -> bool {
+        if !self.parked {
+            return false;
+        }
+        if let Some(cell) = self.events.iter_mut().find(|cell| cell.is_none()) {
+            *cell = Some(event);
+        } else {
+            self.overflow = true;
+        }
+        true
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<T> {
+        let event = self.events.first_mut()?.take()?;
+        self.events.rotate_left(1);
+        Some(event)
+    }
+
+    /// Requires successful hardware retirement or endpoint quiescence.
+    pub(crate) fn retire(&mut self) {
+        *self = Self {
+            generation: self.generation.wrapping_add(1),
+            ..Self::new()
+        };
+    }
+}

@@ -3,11 +3,11 @@
 #[path = "../../../kernel/src/drivers/usb/ownership.rs"]
 mod ownership;
 
+use gultall_core::Error;
 use ownership::{
     EnumerateError, EnumerateOutcome, HubFault, HubStepResult, TRB_CHAIN, acquire_and_enumerate,
     run_gated_hub_step, submit_ring,
 };
-use gultall_core::Error;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -579,4 +579,34 @@ fn chained_multi_trb_td_preserves_link_chain_bit_and_single_trb_clears_it() {
         0,
         "Link TRB after a single-TRB TD must clear Chain"
     );
+}
+
+#[test]
+fn late_waiter_cannot_consume_a_replacement_slots_events() {
+    let mut queue = ownership::Completions::<u64, 2>::new();
+    assert!(!queue.capture(1));
+    let old = queue.park();
+    assert!(queue.capture(2));
+    queue.retire();
+    let new = queue.park();
+    assert!(queue.capture(3));
+    assert!(queue.resume(old).is_err());
+    assert!(queue.capture(4));
+    queue.resume(new).unwrap();
+    assert_eq!(queue.pop(), Some(3));
+    assert_eq!(queue.pop(), Some(4));
+    assert_eq!(queue.pop(), None);
+}
+
+#[test]
+fn excess_events_fail_the_parked_request_and_clear_on_retirement() {
+    let mut queue = ownership::Completions::<u8, 1>::new();
+    let old = queue.park();
+    assert!(queue.capture(1));
+    assert!(queue.capture(2));
+    assert!(queue.resume(old).is_err());
+    queue.retire();
+    let fresh = queue.park();
+    queue.resume(fresh).unwrap();
+    assert_eq!(queue.pop(), None);
 }

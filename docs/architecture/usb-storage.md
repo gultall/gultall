@@ -16,8 +16,34 @@ data rings and buffers. The command ring is shared because its endpoint
 does not use streams. Page-sized block transfers can submit two disjoint
 SCSI commands together. Each transfer event is matched by slot, endpoint
 and TRB address, and each status IU is checked against its command tag.
-The controller gate serializes batches and flushes. The data pages remain
-private to xHCI and never reference caller memory.
+A device lock orders requests and flushes on each disk. BOT has private
+receive and transmit pages per slot. UAS uses its per-tag pages. All DMA
+staging remains private to xHCI.
+
+## Requests and timeouts
+
+Published disks take their device lock before the controller lock. The
+controller lock protects ring updates and completion dispatch. After a
+short poll the requester releases it while sleeping, retaining its device
+lock. Other requesters and the hotplug worker route completions for parked
+slots to their owners. A UAS tag can produce one command, one status and
+one data completion. The inbox holds this maximum across both tags.
+A successful Disable Slot clears queued events and changes the generation
+before slot reuse. A returning waiter checks that generation before DMA
+access. Removal never waits for the device lock under the controller lock.
+Enumeration and controller management remain synchronous.
+
+One monotonic deadline covers the whole command, including the BOT command,
+data and status phases. Reads and writes have 30 seconds and cache flushes
+have 60 seconds. Probe and management transfers retain their short limits.
+Look in `dmesg` for slow admission and command timings in microseconds.
+
+A failed direct BOT read can leave a live transfer. Quiesce both endpoints,
+advance their dequeue pointers past cancelled work, reset the interface and
+clear the IN and OUT halts. Report the original failure even if the next
+command can proceed. An uncertain write or flush, failed reset, or loss
+of identity retires the affected storage slot. A retired boot disk remains
+unavailable to its original filesystem.
 
 A fault leaves the slot's resources pinned. A successful Disable Slot
 settles DMA before the rings and stream contexts can be cleared and reused.

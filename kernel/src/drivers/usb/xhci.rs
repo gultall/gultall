@@ -580,16 +580,8 @@ impl Prepared {
 // A parked BOT request has one TD, a UAS batch at most three per tag.
 // Only the device-lock owner drains this inbox. Disable Slot discards it
 // before reuse and invalidates the old owner's generation.
-#[derive(Default)]
-struct Inbox {
-    parked: bool,
-    events: [Option<Trb>; 3 * super::uas::DEPTH],
-    overflow: bool,
-}
-
 struct Slot {
-    generation: u64,
-    inbox: Inbox,
+    inbox: super::ownership::Completions<Trb, { 3 * super::uas::DEPTH }>,
     // Each slot serializes its BOT phases. These pages stay mapped until
     // controller retirement and are recycled only after Disable Slot.
     tx: Page,
@@ -614,8 +606,7 @@ const _: () = assert!(size_of::<[Option<Owned<SlotGroup>>; SLOT_GROUPS]>() <= PA
 impl Slot {
     fn fund(domain: &mut Domain, streams: bool) -> Result<Self, Error> {
         Ok(Self {
-            generation: 0,
-            inbox: Inbox::default(),
+            inbox: super::ownership::Completions::new(),
             tx: domain.page(Access::Read)?,
             rx: domain.page(Access::Write)?,
             uas: if streams {
@@ -636,8 +627,7 @@ impl Slot {
 
     /// Call only after the matching Disable Slot completion.
     fn reset(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
-        self.inbox = Inbox::default();
+        self.inbox.retire();
         if let Some(resources) = self.uas.as_deref_mut() {
             resources.reset();
         }
@@ -730,15 +720,9 @@ impl Controller {
             if (event.control >> 10) & 63 != TRANSFER_COMPLETE
                 || slot == 0
                 || slot > self.layout.slots
-                || !self.slot(slot).inbox.parked
+                || !self.slot_mut(slot).inbox.capture(event)
             {
                 return Some(event);
-            }
-            let inbox = &mut self.slot_mut(slot).inbox;
-            if let Some(cell) = inbox.events.iter_mut().find(|cell| cell.is_none()) {
-                *cell = Some(event);
-            } else {
-                inbox.overflow = true;
             }
         }
     }
@@ -966,11 +950,16 @@ impl Controller {
     pub(super) fn log_boot_transport_failure(&self, port: Port, operation: &str, cause: Error) {
         let portsc = self.layout.regs.r32(self.port_register(port.number));
         let usbsts = self.layout.regs.r32(self.layout.op + 4);
+        let slot = port.slot;
+        let endpoints = match port.binding {
+            super::class::Binding::BulkStorage(bot) => [bot.out.dci, bot.read.dci, 1, 0],
+            super::class::Binding::Uas(uas) => uas.pipes.map(|ep| ep.dci),
+            _ => unreachable!("only boot storage has a disk transport"),
+        };
+        let states = endpoints.map(|ep| (ep, (ep != 0).then(|| self.endpoint_state(port, ep))));
         crate::klog::public!(
-            "USB boot BOT ({operation}) transport failed ({cause:?}), path={} slot={} endpoints={:?} PORTSC={portsc:#010x} USBSTS={usbsts:#x}",
+            "USB boot storage ({operation}) transport failed ({cause:?}), path={} slot={slot} endpoints={states:?} PORTSC={portsc:#010x} USBSTS={usbsts:#x}",
             port.path,
-            port.slot,
-            port.endpoints().map(|ep| self.endpoint_state(port, ep)),
         );
     }
 
@@ -2510,6 +2499,70 @@ impl Controller {
         Ok(binding)
     }
 
+    /// A failed read can leave the BOT interface out of phase. Keep the
+    /// original error, even when a reset permits subsequent commands.
+    /// Never re-enable an uncertain writer or guess downstream identity.
+    pub(super) fn recover_read(&mut self, port: Port, operation: &str) -> bool {
+        let super::class::Binding::BulkStorage(interface) = port.binding else {
+            return false;
+        };
+        if operation != "read"
+            || port.path.route != 0
+            || port.watch.is_none()
+            || !self.port_unchanged(port.watch)
+        {
+            return false;
+        }
+        let result = self.reset_bulk(port, interface);
+        crate::klog::public!("USB BOT recovery path={} reset={result:?}", port.path);
+        result.is_ok() && self.port_unchanged(port.watch)
+    }
+
+    fn reset_bulk(&mut self, port: Port, interface: Interface) -> Result<(), Error> {
+        let slot = port.slot;
+        // Suppress late bulk completions until both pipes are quiescent.
+        // EP0 is idle here. No command is issued to a replacement device.
+        self.slot_mut(slot).inbox.park();
+        for ep in [interface.read, interface.out] {
+            let target = (u32::from(slot) << 24) | (u32::from(ep.dci) << 16);
+            let opcode = match self.slot_endpoint_state(slot, ep.dci) {
+                1 => STOP_ENDPOINT,
+                2 => 14, // Reset Endpoint clears the xHC halt.
+                3 => continue,
+                _ => return Err(Error::Invalid),
+            };
+            self.command(Trb {
+                parameter: 0,
+                status: 0,
+                control: target | (opcode << 10),
+            })?;
+        }
+        self.slot_mut(slot).inbox.retire();
+        // Skip every outstanding TD including a possible wraparound Link.
+        for ep in [interface.read, interface.out] {
+            let rings = self.slot(slot);
+            let ring = if ep.dci == interface.read.dci {
+                &rings.bulk_in
+            } else {
+                &rings.bulk_out
+            };
+            let parameter = (ring.page.device_addr() + (ring.cursor * TRB_BYTES) as u64)
+                | u64::from(ring.cycle);
+            self.command(Trb {
+                parameter,
+                status: 0,
+                control: (u32::from(slot) << 24) | (u32::from(ep.dci) << 16) | (16 << 10),
+            })?;
+        }
+        for setup in super::bot::reset_requests(interface) {
+            if !self.port_unchanged(port.watch) {
+                return Err(Error::Invalid);
+            }
+            self.control_no_data(slot, setup)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn release_port(&mut self, port: Port) -> Result<(), Error> {
         self.disable_slot(port.slot)
     }
@@ -2639,6 +2692,7 @@ pub(super) struct Endpoint {
 
 #[derive(Clone, Copy)]
 pub(super) struct Interface {
+    pub(crate) number: u8,
     pub(super) configuration: u8,
     pub(super) out: Endpoint,
     pub(super) read: Endpoint,
@@ -2739,6 +2793,7 @@ impl<'a> Pipe<'a> {
             phase: "command",
             deadline: None,
             phase_start: 0,
+            longest: ("command", 0, 0),
             endpoint: 0,
             host,
             slot: port.slot,
@@ -2769,8 +2824,7 @@ impl<'a> Pipe<'a> {
 
     fn event(&mut self) -> Option<Trb> {
         let inbox = &mut self.host.slot_mut(self.slot).inbox;
-        if let Some(first) = inbox.events[0].take() {
-            inbox.events.rotate_left(1);
+        if let Some(first) = inbox.pop() {
             return Some(first);
         }
         self.host.next_event()
@@ -2816,8 +2870,7 @@ impl<'a> Pipe<'a> {
                     .unwrap()
                     .host
                     .slot_mut(self.slot);
-                let generation = slot.generation;
-                slot.inbox.parked = true;
+                let generation = slot.inbox.park();
                 drop(guard.take());
                 timer.park_storage_until(wake);
                 // Cancellation cannot bypass DMA settlement.
@@ -2828,13 +2881,7 @@ impl<'a> Pipe<'a> {
                     .as_mut()
                     .ok_or(Error::Invalid)?;
                 let slot = online.host.slot_mut(self.slot);
-                if slot.generation != generation {
-                    return Err(Error::Invalid);
-                }
-                slot.inbox.parked = false;
-                if slot.inbox.overflow {
-                    return Err(Error::Invalid);
-                }
+                slot.inbox.resume(generation)?;
             } else {
                 timer.park_storage_until(wake);
             }
@@ -2882,6 +2929,9 @@ pub(super) struct Pipe<'a> {
     phase: &'static str,
     deadline: Option<u64>,
     phase_start: u64,
+    // Retain the longest completed phase so a successful short CSW
+    // cannot hide an earlier multi-second data delay.
+    longest: (&'static str, u8, u64),
     endpoint: u8,
     #[cfg(feature = "idle-io-trace")]
     controller: u32,
@@ -2907,18 +2957,31 @@ impl Bulk for Pipe<'_> {
             self.sense = sense;
             Ok(status)
         } else {
-            let started = self.start_command(cdb[0]);
+            let opcode = *cdb.first().ok_or(Error::Invalid)?;
+            let started = self.start_command(opcode);
+            self.longest = ("command", 0, 0);
+            self.phase_start = started;
             let result = super::bot::bot_command(self, tag, cdb, data);
             let now = crate::process::now();
             let elapsed = now.saturating_sub(started);
             if result.is_err() || report_slow(elapsed) {
+                let current = (
+                    self.phase,
+                    self.endpoint,
+                    now.saturating_sub(self.phase_start),
+                );
+                let (phase, endpoint, duration) = if result.is_ok() && self.longest.2 > current.2 {
+                    self.longest
+                } else {
+                    current
+                };
                 crate::klog::public!(
                     "USB BOT slot={} ep={} opcode={:#x} phase={} phase_us={} command_us={} error={:?}",
                     self.slot,
-                    self.endpoint,
-                    cdb[0],
-                    self.phase,
-                    now.saturating_sub(self.phase_start) / 1000,
+                    endpoint,
+                    opcode,
+                    phase,
+                    duration / 1000,
                     elapsed / 1000,
                     result.as_ref().err()
                 );
@@ -2953,8 +3016,13 @@ impl Bulk for Pipe<'_> {
     }
 
     fn phase(&mut self, phase: &'static str) {
+        let now = crate::process::now();
+        let elapsed = now.saturating_sub(self.phase_start);
+        if phase != "command" && elapsed > self.longest.2 {
+            self.longest = (self.phase, self.endpoint, elapsed);
+        }
         self.phase = phase;
-        self.phase_start = crate::process::now();
+        self.phase_start = now;
     }
     fn send(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.endpoint = self.bulk().out.dci;

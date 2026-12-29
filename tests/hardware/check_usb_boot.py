@@ -26,6 +26,10 @@ SHELL_STARTED = "BOOT: starting /bin/init from system root"
 
 def boot(root, name, loader, accel, *, system=None, direct=False, other=None):
     options = ["-no-shutdown", "-vga", "none", "-device", "VGA,id=display1"]
+    if direct and other is not None:
+        options += ["-device", "usb-hub,id=external-hub,bus=xhci.0,port=3",
+                    "-drive", f"if=none,id=other,format=raw,file={other}",
+                    "-device", "usb-storage,bus=xhci.0,port=3.3,drive=other"]
     if not direct:
         options += ["-device", "usb-hub,id=boot-hub,bus=xhci.0,port=3"]
         for identifier, port, path in (("root-media", "3.2", system), ("other", "3.1", other)):

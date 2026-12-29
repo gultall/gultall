@@ -33,6 +33,7 @@ pub(super) struct Online {
 }
 
 struct Root {
+    retired: bool,
     port: Port,
     disk: bot::Disk,
     #[cfg(not(feature = "qualification"))]
@@ -307,6 +308,7 @@ impl Storage {
                 return Err(ScanError::Ambiguous);
             }
             *matched = Some(Root {
+                retired: false,
                 port,
                 disk,
                 #[cfg(not(feature = "qualification"))]
@@ -349,7 +351,11 @@ impl Storage {
             .as_mut()
             .ok_or(WriteError::NotSubmitted(BlockError::DeviceLost))?;
         crate::usb::xhci::trace_queue(operation, queued);
-        let root = state.root.as_mut().expect("root device");
+        let root = state
+            .root
+            .as_mut()
+            .filter(|root| !root.retired)
+            .ok_or(WriteError::NotSubmitted(BlockError::DeviceLost))?;
         if cancelled() {
             return Err(WriteError::NotSubmitted(BlockError::Cancelled).into());
         }
@@ -436,25 +442,35 @@ impl Storage {
             root.suspend = PortPower::Active(now.saturating_add(IDLE_BEFORE_SUSPEND_NS));
         }
         if let Err(IoError::Command(bot::CommandError::Transport(cause))) = &result {
-            // A failed transport exchange may leave endpoints stalled or the
-            // device waiting for data. Stop it before exposing DeviceLost to
-            // another request. The DMA platform retains backing if retirement fails.
             #[cfg(not(feature = "qualification"))]
-            {
-                if resumed {
-                    state
-                        .host
-                        .log_port_power(root.port, "first BOT request after resume failed");
+            state
+                .host
+                .log_boot_transport_failure(port, operation, *cause);
+            if !state.host.recover_read(port, operation) {
+                // Preserve the boot identity as a tombstone. Future callers
+                // cannot submit I/O to a slot reassigned to a different disk.
+                root.retired = true;
+                match state.host.release_port(port) {
+                    Ok(()) => {
+                        #[cfg(not(feature = "qualification"))]
+                        state.host.forget_subtree(port.path);
+                        crate::klog::public!(
+                            "USB storage transport failed: {cause:?}, retired boot slot on {}",
+                            port.path
+                        );
+                    }
+                    Err(error) => {
+                        let mut removed = live.take().unwrap();
+                        let stopped = removed.host.stop();
+                        crate::klog::public!(
+                            "USB storage transport failed: {cause:?}, disable slot failed {error:?}, controller stop: {stopped:?}"
+                        );
+                    }
                 }
-                state
-                    .host
-                    .log_boot_transport_failure(root.port, operation, *cause);
+                #[cfg(not(feature = "qualification"))]
+                self.signal_suspend_worker(true);
+                return result;
             }
-            let mut removed = live.take().unwrap();
-            let stopped = removed.host.stop();
-            crate::log!("USB storage transport failed: {cause:?}, controller stop: {stopped:?}\n");
-            #[cfg(not(feature = "qualification"))]
-            self.signal_suspend_worker(true);
         }
         drop(live);
         #[cfg(not(feature = "qualification"))]
@@ -566,6 +582,9 @@ impl Storage {
         let mut live = self.online.lock().map_err(|_| Error::Invalid)?;
         let state = live.as_mut().ok_or(Error::Invalid)?;
         let root = state.root.as_mut().ok_or(Error::Invalid)?;
+        if root.retired {
+            return Ok(None);
+        }
         let PortPower::Active(deadline) = root.suspend else {
             return Ok(None);
         };
