@@ -1,6 +1,7 @@
 // One compiler service per IDE worker. Inputs are data, including files that
 // look like modules. Only fixed, installed SDK paths are imported here.
 import * as std from "std";
+import {studioDiagnostics} from "./diagnostics.mjs";
 import {openSnapshot} from "./compiler.mjs";
 import {parseProject} from "../rad/project.js";
 import {generate, registry} from "../rad/generate.mjs";
@@ -100,12 +101,7 @@ function query(q) {
         throw Error("Invalid editor location");
     if (op==="check") {
         const {diagnostics} = compiler.request({op,revision});
-        return {items:diagnostics.slice(0,256).map(d=>{
-            const p = d.path?.replace(/\.generated\.ts$/, ".ts");
-            const where = p===d.path && d.line!=null ? ":"+(d.line+1)+":"+(d.column+1) : "";
-            return {path:p,offset:p===d.path ? d.offset : 0,
-                label:(p??"Project")+where+" TS"+(d.code??"")+" "+d.message.split("\n")[0].slice(0,300)};
-        })};
+        return {items:studioDiagnostics(diagnostics)};
     }
     return compiler.inspect((ts, service)=>{
         const file = "/project/"+path;

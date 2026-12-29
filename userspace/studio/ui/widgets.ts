@@ -300,8 +300,8 @@ export class TextBox extends Canvas {
     private anchor=0;
     private caret=0;
     private dragging=false;
-    private reveal=true;
-    private left=0;
+    protected reveal=true;
+    protected left=0;
     private advances:{start:number,widths:number[]}[]=[];
     topLine=0;
     readOnly=false;
@@ -348,8 +348,8 @@ export class TextBox extends Canvas {
         this.select(end,end);
         if (changed) this.change(this.onChange);
     }
-    private get row():number { return this.fontSize+5; }
-    private get rows():number { return Math.max(1,Math.floor((this.bounds.height-4)/this.row)); }
+    protected get row():number { return this.fontSize+5; }
+    protected get rows():number { return Math.max(1,Math.floor((this.bounds.height-4)/this.row)); }
     override preferredSize(measure:Measure):[number,number] {
         const lines=this.text.split("\n");
         let width=0;
@@ -383,7 +383,7 @@ export class TextBox extends Canvas {
         }
         if (!e.ctrl && e.character) this.replaceSelection(String.fromCharCode(e.character));
     };
-    private point(x:number,y:number,extend:boolean) {
+    protected point(x:number,y:number,extend:boolean) {
         const lines=this.value.split("\n");
         const line=Math.max(0,Math.min(lines.length-1,this.topLine+Math.floor((y-2)/this.row)));
         const {start,widths}=this.advances[line]??{start:0,widths:[]};

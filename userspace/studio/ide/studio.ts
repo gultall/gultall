@@ -2,7 +2,8 @@ import {remember} from "./chooser.js";
 import {Application, Button, Canvas, Form, MessageBox, type KeyEvent} from "./ui.js";
 import {Preferences} from "./services.js";
 import type {Control, Design} from "./project.js";
-import type {Command, Workspace, Shell} from "./contract.js";
+import {Output} from "./output.js";
+import type {Command, Workspace, Shell, Diagnostic} from "./contract.js";
 import {designer} from "./designer.js";
 import {codeEditor} from "./code.js";
 import {chrome} from "./chrome.js";
@@ -30,7 +31,7 @@ owner.initialBounds=[5,4,780,510];
 let current:Studio|undefined;
 let prompting=false;
 let message="Ready";
-let diagnostics:string[]=[];
+const output=new Output(14,0,0,1,1);
 
 function active():Studio {
     if (!current) throw Error("Create or open a project first");
@@ -38,11 +39,14 @@ function active():Studio {
 }
 function status(text:string) {
     message=text.split("\n")[0];
-    diagnostics.push(message);
-    if (diagnostics.length>100) diagnostics.shift();
+    output.record(message);
     update();
 }
 function update() {
+    if (output.stale(current?.revision??-1)) {
+        output.report([], -1);
+        editor.diagnostics([]);
+    }
     const name=current?.session.project.manifest.name;
     bar.update(name?name+(current?.session.dirty?" *":"")+"   •   "+message:message);
     nav.update();
@@ -96,6 +100,17 @@ class Studio implements Workspace {
         return d;
     }
     status(text:string) { if (this===current) status(text); }
+    report(items:Diagnostic[]) {
+        if (this!==current) return;
+        output.report(items,this.revision);
+        editor.diagnostics(items);
+        if (items.length) {
+            if (!panels.shown("output")) panels.toggle("output");
+            message=items[0].label;
+            output.focus();
+        }
+        update();
+    }
     showError(text:string) {
         if (this===current) reportError(text);
     }
@@ -132,7 +147,7 @@ class Studio implements Workspace {
     }
     edit(path:string,position?:number) { this.open(path,"code",position); }
 
-    open(path:string,view?:View,position?:number) {
+    open(path:string,view?:View,position?:number,length?:number) {
         this.removed=undefined;
         const entry=this.entries().find(e=>e.path===path ||
             (e.form && modulePath(e.path,this.session.project.designs.get(e.path)!)===path));
@@ -143,16 +158,16 @@ class Studio implements Workspace {
             doc={...entry,source,view:entry.form?"design":"code",scroll:[0,0]};
             this.tabs.push(doc);
         }
-        this.activate(doc,view,position);
+        this.activate(doc,view,position,length);
     }
-    private activate(doc?:Document,view?:View,position?:number) {
+    private activate(doc?:Document,view?:View,position?:number,length?:number) {
         if (this.tab?.view==="design") this.tab.scroll=design.scroll();
         this.tab=doc;
         if (doc && view) doc.view=doc.form?view:"code";
         design.surface.visible=doc?.view==="design";
         for (const tool of design.tools) tool.enabled=design.surface.visible;
         if (doc?.view==="code") {
-            editor.open(doc.source,position);
+            editor.open(doc.source,position,length);
             editor.focus();
         } else {
             editor.hide();
@@ -230,7 +245,8 @@ class Studio implements Workspace {
         design.surface.visible=false;
         for (const tool of design.tools) tool.enabled=false;
         current=undefined;
-        diagnostics=[];
+        output.reset();
+        editor.diagnostics([]);
         status("Ready");
         return true;
     }
@@ -340,12 +356,17 @@ inspector.onPaint=({graphics:g})=>{
     const lines=[c?.name??d.name,c?.type??"Form","Left "+x+"    Top "+y,w+" × "+h,String(c?.properties.text??"")];
     lines.forEach((s,i)=>g.text(8,18+21*i,s,0xe3ebf9,14));
 };
-const output=new Canvas(14,0,0,1,1);
 output.accessibleName="Output";
-output.onPaint=({graphics:g,width:w,height:h})=>{
-    g.fillRect(0,0,w,h,0x161f2c);
-    diagnostics.slice(-Math.max(1,Math.floor(h/20))).forEach((text,i)=>g.text(6,16+20*i,text,0xe5edf6,14));
-};
+output.describe=text=>{message=text;update();};
+output.jump=item=>attempt(()=>{
+    const path=item.path,ws=current;
+    if (!ws || output.stale(ws.revision)) return;
+    if (path && ws.session.modules.includes(path)) {
+        ws.open(path,"code",item.offset,item.length);
+    }
+    message=item.label;
+    update();
+});
 
 owner.controls=[...panels.controls,strip,...views,inspector,output,design.surface,
                 ...editor.controls,...nav.controls,...bar.controls];
@@ -368,6 +389,11 @@ owner.onLayout=(w,h)=>{
 owner.onKeyDown=(e:KeyEvent)=>{
     const code=e.code;
     let action:Command|undefined;
+    if (code===66 && output.items.length) {
+        if (e.ctrl) ask(output.selected.label,"ok");
+        else output.step(e.shift?-1:1);
+        return true;
+    }
     if (code===88 && current?.tab?.form) action=current.tab.view==="code"?"design":"code";
     else if (e.ctrl && code===15) {
         attempt(()=>current?.cycle(e.shift?-1:1));

@@ -24,10 +24,17 @@ export function run(ws:Workspace):void {
             try { reason=JSON.parse(reason); }
             catch { /* Keep the original diagnostic. */ }
         }
+        if (reason.startsWith("{")) {
+            try {
+                const {items}=JSON.parse(reason);
+                if (Array.isArray(items) && items.length) return ws.report(items);
+            } catch { /* Plain build errors remain readable. */ }
+        }
         ws.showError(reason.split("\n")[0] || "Build failed");
     }
     try {
         ws.save();
+        ws.report([]);
         const {revision,root,owner}=ws;
         const {name}=JSON.parse(ws.files.get("project.json")!);
         const path=root+"/build/"+name;

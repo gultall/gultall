@@ -1,3 +1,4 @@
+import {studioDiagnostics} from "../typescript/diagnostics.mjs";
 import {execute} from "./pipeline.mjs";
 
 const usage = `rad new [--console] PROJECT
@@ -25,14 +26,18 @@ function parse([operation, ...words]) {
     return options;
 }
 
+// The installed IDE asks for source spans without changing normal CLI output.
+const studio = scriptArgs[1] === "--studio-build" && scriptArgs.length === 3;
 try {
     if (scriptArgs[1] === "--help") print(usage);
     else {
-        const options = parse(scriptArgs.slice(1));
+        const options = studio ? {operation:"build",root:scriptArgs[2]} : parse(scriptArgs.slice(1));
         const result = await execute(Rad, options);
         if (options.operation === "build") print(result);
     }
 } catch (error) {
+    if (studio && error.diagnostics?.length)
+        throw JSON.stringify({items:studioDiagnostics(error.diagnostics)});
     // Report expected input errors without the compiler host's JS stack.
     throw (error.diagnostics ?? [error]).map(d => {
         const where = d.path ? d.path + ":" + (d.line+1) + ":" + (d.column+1) : "rad";
