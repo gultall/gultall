@@ -48,6 +48,19 @@ def exercise(worker):
         return reply
 
     assert not request('check')['items']
+    # The inspector uses the compiler's actual slot type for this form.
+    db[FORM] = SOURCE.replace("  send_click(", """  private hidden() {}
+  other() {}
+  wrong(event: number) {}
+  send_click(""", 1)
+    methods = {m['name']: m for m in request('handlers', kind='Button')['methods']}
+    assert set(methods) == {'send_click', 'other', 'wrong'}
+    assert methods['send_click']['events'] == methods['other']['events'] == ['click']
+    assert methods['send_click']['offset'] == db[FORM].index('send_click')
+    assert not methods['wrong']['events']
+    choices = request('handlers', kind='TextBox')['methods']
+    assert not next(m for m in choices if m['name'] == 'send_click')['events']
+    db[FORM] = SOURCE
     db['helper.generated.ts'] = 'export const x:number = "no";'
     db['helper.ts'] = 'export const other:number = 3;'
     error, = request('check')['items']
