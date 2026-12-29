@@ -132,8 +132,6 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
                 add("parent",[parent(d,c)?.name??"(Form)"],v=>reparent(d,c,v),["(Form)",...parents(d,c).map(c=>c.name)],"Layout");
                 const peers=siblings(d,c);
                 add("tabIndex",[c.tabIndex],v=>tabOrder(peers,c,integer(v,0,peers.length-1)),undefined,"Layout");
-                if (ws.commands && c.type==="Button")
-                    add("action",[d.components?.find(a=>a.id===c.action)?.name??""]).open=()=>ws.commands!(item);
             }
         }
         const props=palette[item.type].properties;
@@ -158,6 +156,8 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
             },choices);
             if (memo) row.help='Quoted text. Use \\n for a line break';
         }
+        if (single && ws.commands && item.type==="Button" && visual(item))
+            add("action",[d.components?.find(a=>a.id===item.action)?.name??""]).open=()=>ws.commands!(item);
     }
     add("grid",[designer.grid],v=>designer.grid=integer(v),["0","4","8","16","24","32"],"Designer");
     return rows;

@@ -31,6 +31,49 @@ The error names the file and line. The edited source remains available and
 the previous executable stays closed. Restore the line and press F5 again.
 Editing or changing projects while compiling invalidates the pending launch.
 
+## Editing properties and events
+
+Choose **Props** on a Design tab. Pick an object in the dropdown to
+inspect a hidden control, or click a control on the form or tray. Click a
+row to select its value in the editor below. Type a value and press Enter,
+or pick from a list and click **Set**. The designer updates immediately.
+Escape cancels text entry. Hover over a row for the full value and help.
+Use the wheel or arrow keys to browse. **A-Z** and **Group** switch between
+alphabetical and grouped lists. Expand the panel by dragging a divider.
+
+For a text editor, place a Memo and a Button. Give the Memo the name
+`body`. Set the button's name to `clearButton` and text to Clear. Set the
+Memo's anchors to `left, top, right, bottom` and the button's to
+`right, bottom`. Drag the form's lower-right handle to check the result.
+Double-click the button, type `event.form.body.text = "";` and press F5.
+Close the app and press F12 to return to Design. Rename the button again.
+You can rename matching handlers or keep their names. Either way Ctrl+Z
+undoes the field rename and its paired source changes together.
+
+Select **Events** to inspect the form's closing event or a component's
+events. **Bound** hides unbound events and **All** brings them back.
+A red exclamation mark flags a missing or incompatible method after
+TypeScript checks the current source. Press Enter or double-click a row
+to open a binding or create a typed handler. To reuse a method, select a
+compatible choice below and click **Set**. Choosing **(Unbound)** removes
+the binding and leaves your method intact.
+
+## Placement and selection
+
+Click a tool and draw a rectangle for custom bounds. Double-click a visual
+tool to insert its default size. **grid** sets the snap interval in pixels
+for this Studio session. Zero turns snapping off. Hold Shift to bypass it
+during a drag. Use arrows to nudge the selection, Shift+arrows to resize,
+and Ctrl for a larger step.
+
+Ctrl+click siblings to select a group. Shared properties show **(mixed)**
+when values differ. Each edit changes just that property on the group.
+Choose **arrange** to line up free-positioned controls against the first
+selection, match sizes, or distribute three or more. For a single control,
+change **parent** to move it to another container's top left and **tabIndex**
+to change the keyboard order among siblings, starting at zero. These edits
+use the same undo history as your form's source.
+
 ## Toolbox and component tray
 
 Click a category header to collapse or expand it. Use the wheel, the
@@ -74,6 +117,7 @@ After a normal image build, set `SDK` to its corresponding directory under
 ```sh
 "$SDK"/bootstrap/quickjs-*/qjs tests/applications/fixtures/navigation.mjs "$PWD/$SDK/stage/usr/share/gultall"
 "$SDK"/bootstrap/quickjs-*/qjs tests/applications/fixtures/designer.mjs "$PWD/$SDK/stage/usr/share"
+"$SDK"/bootstrap/quickjs-*/qjs tests/applications/fixtures/inspector.mjs "$PWD/$SDK/stage/usr/share"
 "$SDK"/bootstrap/quickjs-*/qjs tests/applications/fixtures/toolbox.mjs "$PWD/$SDK/stage/usr/share"
 ```
 

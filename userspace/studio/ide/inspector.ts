@@ -46,7 +46,7 @@ export function inspector(shell:Shell,designer:Designer,editor:CodeEditor) {
     const objects=new ComboBox(500,0,0,1,1);
     const props=new Button(501,0,0,1,1,"Props"),bindings=new Button(502,0,0,1,1,"Events");
     const mode=new Button(503,0,0,1,1);
-    const grid=new Canvas(504,0,0,1,1);
+    const grid=new Canvas(13,0,0,1,1);
     const entry=new TextBox(505,0,0,1,1),picker=new ComboBox(506,0,0,1,1);
     const apply=new Button(507,0,0,1,1,"Set"),open=new Button(508,0,0,1,1);
     const back=new Button(509,0,0,1,1,"Inspect in Design");
@@ -55,7 +55,7 @@ export function inspector(shell:Shell,designer:Designer,editor:CodeEditor) {
     let listing:(Component|Design)[]=[],rows:Field[]=[];
     let alphabetical=false,showEvents=false,boundOnly=false;
     let index=0,top=0,sequence=0,previous:Field|undefined;
-    let active:Workspace|undefined;
+    let active:Workspace|undefined,selection="";
     objects.accessibleName="Select component";
     entry.accessibleName="Property value";
     picker.accessibleName="Choose a value";
@@ -119,7 +119,9 @@ export function inspector(shell:Shell,designer:Designer,editor:CodeEditor) {
         if (showEvents) bindings.enabled=false;
         mode.text=showEvents?(boundOnly?"All":"Bound"):(alphabetical?"Group":"A-Z");
         mode.hint=showEvents?"Toggle bound events only":"Toggle grouped and alphabetical order";
-        const before=rows[index]?.name;
+        const key=JSON.stringify([ws.path,item.id,items.length,showEvents,alphabetical]);
+        const before=key===selection?rows[index]?.name:undefined;
+        selection=key;
         function display(fields:Field[]) {
             rows=fields;
             const at=rows.findIndex(f=>f.name===before);
@@ -217,7 +219,7 @@ export function inspector(shell:Shell,designer:Designer,editor:CodeEditor) {
     };
     function layout({x,y,width:w,height:h}:Rect) {
         for (const c of controls) c.visible=false;
-        if (w<80 || h<22) return;
+        if (!w || !h) return;
         const place=(c:Canvas,left:number,down:number,width:number,height=24)=>{
             c.visible=true;
             c.setBounds(x+left,y+down,width,height);
@@ -226,6 +228,7 @@ export function inspector(shell:Shell,designer:Designer,editor:CodeEditor) {
             if (shell.enabled("design")) place(back,0,0,w,Math.min(h,25));
             return;
         }
+        if (w<80) { place(grid,0,0,w,h);return; }
         const first=h>=94?24:0;
         if (first) place(objects,0,0,w);
         const second=h>=70?24:0;

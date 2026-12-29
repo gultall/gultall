@@ -16,6 +16,18 @@ are yours to edit. Before Run, import each new form directly
 or indirectly from the entry module, e.g. `import "./forms/Form2.js";`.
 Adding a form does not change which form opens at startup.
 
+In Design, select a Properties row, edit the value below and press Enter
+or click Set. Hover for help. A-Z and Group change the order. Ctrl+click
+siblings to edit common properties or arrange them. Grid sets snapping
+in pixels. Hold Shift while dragging to bypass it. Change parent to move
+into a container and tabIndex to order siblings. Arrow keys nudge the
+selection and Shift+arrows resize it.
+
+Events lists bindings for the selection. Bound shows only connected
+events. Double-click a row or press Enter to open or create a handler.
+Select an existing method below and click Set to reuse it. Choosing
+(Unbound) leaves your method in the module. Ctrl+Z undoes the edit.
+
 Use View to toggle the Toolbox, Project, Properties and Output panes.
 Click − to collapse or + to restore. Tab to a header and press Enter
 or Space for the same action. Drag dividers to resize panes.

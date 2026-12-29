@@ -118,6 +118,7 @@ check(surface.visible);
 const tool=owner.controls.find(c=>c.id===41);
 tool.onClick({type:"click"});
 surface.onPointerDown({code:272,x:40,y:60});
+surface.onPointerUp({code:272,x:40,y:60});
 key(17,true);
 check(questions===1 && surface.visible); // cancel dirty tab close
 choice="save";
