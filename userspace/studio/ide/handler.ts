@@ -54,7 +54,7 @@ export function eventHandler(ws:Workspace,source:Component|Design,event:string,c
     for (let i=2;masked.includes(name) || design.bindings.some(b=>b.handler===name) ||
          sources(design).some(c=>c.name===name);i++) name=base+i;
     const nl=text.includes("\r\n")?"\r\n":"\n";
-    const kind=event==="tick"?"TickEvent":event==="closing"?"ClosingEvent":event==="paint"?"Bound<import(\"gultall/ui\").PaintEvent>":
+    const kind=event==="execute"?"ExecuteEvent":event==="tick"?"TickEvent":event==="closing"?"ClosingEvent":event==="paint"?"Bound<import(\"gultall/ui\").PaintEvent>":
         event.startsWith("pointer")||event==="wheel"?"Bound<import(\"gultall/ui\").PointerEvent>":
         event.startsWith("key")?"Bound<import(\"gultall/ui\").KeyEvent>":'Bound<{type:"'+event+'"}>';
     const before=text.slice(0,index)+nl+"    "+name+'(event: import("gultall/ui").'+kind+

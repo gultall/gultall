@@ -7,7 +7,8 @@ import {Preferences} from "./services.js";
 import {Output} from "./output.js";
 import type {Command, Workspace, Shell, Diagnostic} from "./contract.js";
 import type {Component, Design} from "./project.js";
-import {lookup,visual} from "./stock.js";
+import {inspector as createInspector} from "./inspector.js";
+import {lookup} from "./stock.js";
 import {designer} from "./designer.js";
 import {codeEditor} from "./code.js";
 import {chrome} from "./chrome.js";
@@ -139,7 +140,7 @@ class Studio implements Workspace {
     selectedControl() { return this.tab?.selected; }
     inspect(control?:Component) {
         if (this.tab) this.tab.selected=control?.id;
-        if (owner.visible) inspector.invalidate();
+        inspector.sync();
     }
     private modified(path:string,carets?:Carets) {
         this.removed=undefined;
@@ -195,6 +196,7 @@ class Studio implements Workspace {
                 design.surface.focus();
             }
         }
+        if (!design.surface.visible) inspector.sync();
         message=doc?.source??"Ready";
         update();
     }
@@ -265,6 +267,7 @@ class Studio implements Workspace {
         design.surface.visible=false;
         for (const tool of design.tools) tool.enabled=false;
         current=undefined;
+        inspector.sync();
         output.reset();
         editor.diagnostics([]);
         status("Ready");
@@ -372,15 +375,7 @@ const views=(["code","design"] as const).map((view,i)=>{
     b.onClick=()=>execute(view);
     return b;
 });
-const inspector=new Canvas(13,0,0,1,1);
-inspector.tabStop=false;
-inspector.onPaint=({graphics:g})=>{
-    if (!current?.tab?.form) return;
-    const d=current.design,c=lookup(d,current!.tab?.selected);
-    const [x,y,w,h]=c && visual(c)?c.bounds:[0,0,...d.size];
-    const lines=c && !visual(c)?[c.name,c.type,"Nonvisual"]:[c?.name??d.name,c?.type??"Form","Left "+x+"    Top "+y,w+" × "+h,String(c?.properties.text??"")];
-    lines.forEach((s,i)=>g.text(8,18+21*i,s,0xe3ebf9,14));
-};
+const inspector=createInspector(shell,design,editor);
 output.accessibleName="Output";
 output.describe=text=>{message=text;update();};
 output.jump=item=>attempt(()=>{
@@ -393,7 +388,7 @@ output.jump=item=>attempt(()=>{
     update();
 });
 
-owner.controls=[...panels.controls,strip,...views,inspector,output,design.surface,
+owner.controls=[...panels.controls,strip,...views,...inspector.controls,output,design.surface,
                 ...editor.controls,...nav.controls,...bar.controls];
 owner.onLayout=(w,h)=>{
     const {center,project,toolbox,properties,output:area}=panels.layout(w,h,bar.height);
@@ -409,7 +404,7 @@ owner.onLayout=(w,h)=>{
         b.visible=!!current?.tab?.form;
         b.setBounds(x+i*viewWidth,y+28+content,Math.max(0,viewWidth-2),25);
     });
-    inspector.setBounds(properties.x,properties.y,properties.width,properties.height);
+    inspector.layout(properties);
     output.setBounds(area.x,area.y,area.width,area.height);
 };
 owner.onKeyDown=(e:KeyEvent)=>{

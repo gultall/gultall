@@ -1,5 +1,5 @@
 import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
-import type {Workspace,CodeEditor,Diagnostic} from "./contract.js";
+import type {Workspace,CodeEditor,Diagnostic,EventChoice} from "./contract.js";
 import type {Component,Design} from "./project.js";
 import {eventHandler} from "./handler.js";
 import {SourceEditor,scalar} from "./syntax.js";
@@ -9,6 +9,7 @@ interface Result {label:string;path?:string;offset?:number;start?:number;end?:nu
 interface Reply {
     id:number;version:number;error?:string;items?:Result[];
     replacements?:{path:string;start:number;length:number;text:string}[];
+    methods?:EventChoice[];
     bindings?:{id:string;handler:string}[];
 }
 declare const Application:{request(peer:number,line:string,done:(error:number,data:string)=>void):number};
@@ -205,12 +206,12 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         host()?.status(items[0].label);
     }
     results.onChange=()=>host()?.status(results.items[results.selectedIndex]);
-    function query(op:string,extra:object={},done?:(reply:Reply)=>void) {
+    function query(op:string,extra:object={},done?:(reply:Reply)=>void,file=path) {
         const ws=host();
-        if (!ws || !path) return;
+        if (!ws || !file) return;
         hints.dismiss();
-        const id=++serial,version=ws.revision,point=offset();
-        const request=JSON.stringify({op,path,id,version,offset:point,files:[...ws.files],...extra});
+        const id=++serial,version=ws.revision,point=file===path?offset():0;
+        const request=JSON.stringify({op,path:file,id,version,offset:point,files:[...ws.files],...extra});
         ws.status("TypeScript • "+op+"…");
         try {
             send(request,(error,data)=>{
@@ -245,7 +246,20 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     }
     function rename() {
         const ws=host(),target=object(),name=field.text;
-        if (!ws || !target || !("type" in target) || target.name===name) return;
+        if (!ws || !target || !("type" in target)) return;
+        renameControl(target,name);
+    }
+    function controller(ws:Workspace) {
+        return ws.path.slice(0,ws.path.lastIndexOf("/")+1)+ws.design.module;
+    }
+    function inspectHandlers(item:Component|Design,receive:(choices:EventChoice[])=>void) {
+        const ws=host();
+        if (!ws) return;
+        query("handlers",{kind:"type" in item?item.type:"Form"},r=>receive(r.methods??[]),controller(ws));
+    }
+    function renameControl(target:Component,name:string) {
+        const ws=host();
+        if (!ws || target.name===name) return;
         const bindings=ws.design.bindings.filter(b=>b.source===target.id && b.handler.startsWith(target.name+"_"));
         const answer=bindings.length?MessageBox.show(ws.owner,"Rename matching handlers too?",{
             title:"Rename "+target.name,buttons:"yesNo"}):"no";
@@ -260,9 +274,10 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
             for (const update of r.bindings!) ws.design.bindings.find(b=>b.id===update.id)!.handler=update.handler;
             target.name=name;
             ws.changed();
-            ws.edit(path);
+            if (path) ws.edit(path);
+            else ws.inspect(target);
             ws.status("Renamed control to "+name);
-        });
+        },controller(ws));
     }
     function find(replace=false) {
         if (!field.text) return;
@@ -351,5 +366,5 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         apply.setBounds(x+usable,top,81,24);
         close.setBounds(x+usable+81,top,28,24);
     }
-    return {controls,layout,open,hide,focus,restoreCaret,diagnostics,shortcuts,reset(){hide();hints.clear();states.clear();editor.text="";}};
+    return {controls,layout,open,hide,focus,inspectHandlers,renameControl,restoreCaret,diagnostics,shortcuts,reset(){hide();hints.clear();states.clear();editor.text="";}};
 }
