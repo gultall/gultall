@@ -289,7 +289,9 @@ int64_t gultall_ui_v2_capture_pointer(uint64_t window, uint64_t id, uint32_t ena
  * owner. PUI_DEFER_CLOSE delivers title-bar/menu close (also Escape in a
  * modal window) to event with control_id=0 and value=CHOICE_CANCEL.
  * Return zero and decide after pump, including to veto closure. */
-enum { PUI_TOOL = 1, PUI_MODAL = 2, PUI_DEFER_CLOSE = 4 };
+/* PUI_NO_MENU lets the client provide its own commands. Its controls use
+ * the entire client rectangle, including the usual 24-pixel menu area. */
+enum { PUI_TOOL = 1, PUI_MODAL = 2, PUI_DEFER_CLOSE = 4, PUI_NO_MENU = 8 };
 typedef int64_t (*gultall_ui_form_event_v2)(void *context, uint64_t window,
     uint64_t control_id, uint32_t value, gultall_ui_span_v1 text);
 typedef struct {

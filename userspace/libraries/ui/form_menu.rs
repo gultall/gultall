@@ -97,6 +97,14 @@ impl<'a> Menus<'a> {
         })
     }
 
+    pub fn height(&self) -> usize {
+        if self.views.is_empty() {
+            0
+        } else {
+            crate::app_menu::BAR_HEIGHT
+        }
+    }
+
     pub fn enabled(&self, id: usize) -> bool {
         id == EXIT || self.states[id].flags & DISABLED == 0
     }

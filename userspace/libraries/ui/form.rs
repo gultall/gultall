@@ -92,7 +92,7 @@ impl Form<'_> {
         };
         rect(
             adjust(c.x as usize, 4, dx),
-            app_menu::BAR_HEIGHT + adjust(c.y as usize, 8, dy),
+            self.menus.height() + adjust(c.y as usize, 8, dy),
             adjust(c.width as usize, 1, dx),
             adjust(c.height as usize, 2, dy),
         )
@@ -174,7 +174,7 @@ impl Form<'_> {
     fn popup_rect(&self, i: usize) -> PixelRect {
         let r = self.bounds(i);
         let below = self.size.1.saturating_sub(r.y + r.height);
-        let above = r.y.saturating_sub(app_menu::BAR_HEIGHT);
+        let above = r.y.saturating_sub(self.menus.height());
         let height =
             (self.choices(i).split('\n').count().min(8) * ROW).min(below.max(above) / ROW * ROW);
         rect(
@@ -327,14 +327,16 @@ impl Form<'_> {
         if let Some(i) = self.popup {
             self.list(i, self.popup_rect(i), paint)?;
         }
-        self.menu.paint_marked(
-            &self.menus.views,
-            paint.pixels,
-            self.size,
-            paint.font,
-            |id| self.menus.enabled(*id),
-            |id| self.menus.mark(*id),
-        )?;
+        if !self.menus.views.is_empty() {
+            self.menu.paint_marked(
+                &self.menus.views,
+                paint.pixels,
+                self.size,
+                paint.font,
+                |id| self.menus.enabled(*id),
+                |id| self.menus.mark(*id),
+            )?;
+        }
         self.clipboard.draw(paint.pixels, self.size, paint.font)
     }
 }
@@ -432,33 +434,35 @@ impl WindowEvents for Form<'_> {
         {
             return Ok(());
         }
-        let old = self.menu;
-        let input = self
-            .menu
-            .event_with_items(&self.menus.views, self.size, op, a, b, |id| {
-                self.menus.enabled(*id)
-            });
-        self.dirty |= !self.menu.same_view(&old);
-        match input {
-            app_menu::Input::Action(id) => {
-                self.pressed = None;
-                self.dirty = true;
-                let result = self.menus.activate(id, self.context);
-                if result > 0 {
-                    self.dismiss(crate::Choice::Cancel);
+        if !self.menus.views.is_empty() {
+            let old = self.menu;
+            let input = self
+                .menu
+                .event_with_items(&self.menus.views, self.size, op, a, b, |id| {
+                    self.menus.enabled(*id)
+                });
+            self.dirty |= !self.menu.same_view(&old);
+            match input {
+                app_menu::Input::Action(id) => {
+                    self.pressed = None;
+                    self.dirty = true;
+                    let result = self.menus.activate(id, self.context);
+                    if result > 0 {
+                        self.dismiss(crate::Choice::Cancel);
+                        return Ok(());
+                    }
+                    if result != 0 {
+                        self.closed = true;
+                        self.error = (result < 0).then_some(result);
+                    }
                     return Ok(());
                 }
-                if result != 0 {
-                    self.closed = true;
-                    self.error = (result < 0).then_some(result);
+                app_menu::Input::Consumed => {
+                    self.pressed = None;
+                    return Ok(());
                 }
-                return Ok(());
+                _ => {}
             }
-            app_menu::Input::Consumed => {
-                self.pressed = None;
-                return Ok(());
-            }
-            _ => {}
         }
         if op == WINDOW_KEY
             && a == 1
@@ -778,7 +782,7 @@ unsafe fn build(
             || c.x.checked_add(c.width).is_none_or(|x| x > width)
             || c.y
                 .checked_add(c.height)
-                .is_none_or(|y| y > height.saturating_sub(app_menu::BAR_HEIGHT as u32))
+                .is_none_or(|y| y > height.saturating_sub(menus.height() as u32))
             || (matches!(c.kind, CHECK | RADIO) && c.value > 1)
             || (c.kind == SLIDER && c.value > 100)
         {

@@ -252,11 +252,13 @@ static JSValue create(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
            eight body lines plus an optional custom caption. */
         || count > (message ? 9 : 4096))
         return failure(ctx, -22);
-    bool grouped = !message && argc == 7;
-    if (!message && (argc > 7 || (grouped && (!parent || !JS_IsBool(args[6])))))
+    bool grouped = !message && argc >= 7 && !JS_IsUndefined(args[6]);
+    if (!message && (argc > 8 || (argc == 8 && !JS_IsBool(args[7]))
+                     || (grouped && (!parent || !JS_IsBool(args[6])))))
         return failure(ctx, -22);
     uint32_t flags = grouped ? (JS_ToBool(ctx, args[6]) ? PUI_TOOL : 0)
                              : (parent ? PUI_MODAL : 0);
+    if (!message && argc == 8 && JS_ToBool(ctx, args[7])) flags |= PUI_NO_MENU;
     Window *w = calloc(1, sizeof(*w));
     if (!w)
         return JS_ThrowOutOfMemory(ctx);
