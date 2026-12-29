@@ -1,0 +1,94 @@
+// Run under the SDK bootstrap QuickJS with the staged share path as argv[1].
+function check(ok,message) { if (!ok) throw Error(message); }
+let id=0,handle=0;
+const tasks=new Map(),windows=new Map();
+globalThis.Application={
+    timer(peer,delay,fn) { tasks.set(++id,fn); return id; },
+    cancel(task) { return tasks.delete(task); },
+    peer() { return ++id; },
+    dispose() {},
+    exit() {},
+};
+globalThis.NativeWindow={
+    open(title,width,height,owner,controls,receive) {
+        windows.set(++handle,receive);
+        return handle;
+    },
+    close(id) { windows.delete(id); },
+    invalidate() {}, updateDisplay() {},
+    directory:()=>["Pictures/","readme.txt"],
+    home:()=>"/home/user",
+    pathKind:path=>path.endsWith("Pictures")?2:1,
+};
+const sdk=scriptArgs[1];
+const ui=await import(sdk+"/gultall/ui.js");
+const {compile}=await import(sdk+"/rad/pipeline.mjs");
+const {starter}=await import(sdk+"/rad/templates.mjs");
+const random=()=>new Uint8Array(16).fill(++id).buffer;
+const files=starter("Gallery",false,random);
+const path="forms/Document.form.json",design=JSON.parse(files.get(path));
+design.components=[];
+const {freshId}=await import(sdk+"/rad/project.js");
+for (const [type,meta] of Object.entries(ui.palette)) {
+    const control=new ui[type](1,0,0,100,50);
+    for (const [key,value] of Object.entries(meta.properties))
+        check(JSON.stringify(control[key])===JSON.stringify(value),type+"."+key);
+    if (!["Input and feedback","Display and drawing","Nonvisual"].includes(meta.group)) continue;
+    const item={id:freshId(new Uint8Array(random())),type,name:"test"+type,properties:meta.properties};
+    if (meta.nonvisual) design.components.push(item);
+    else design.children.push({...item,bounds:[0,0,100,50],anchors:[],tabIndex:id});
+}
+files.set(path,JSON.stringify(design));
+await compile({encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer},files,new Map());
+
+const combo=new ui.ComboBox(1,10,10,130,30);
+combo.items=Array.from({length:12},(_,i)=>"Test "+i);
+combo.selectedIndex=0;
+const form=new ui.Form("Rows",240,300,[combo]);
+form.show();
+const receive=windows.get(handle);
+let rows=0;
+combo.onDrawRow=({graphics})=>graphics.fillRect(-10,-10,999,999,0x112233);
+const paint=()=>receive(1,{type:"paint",width:240,height:276,
+    draw(op,color,x,y,w,h,l,t,cw,ch) {
+        if (color===0x112233) {
+            check(l>=12 && cw<=122 && ch<=26 && t>=12,"row clip");
+            rows++;
+        }
+        return 0;
+    }});
+paint();
+combo.onKeyDown({code:57});
+paint();
+check(rows===10,"closed selection and eight popup rows");
+combo.onWheel({code:-1});
+check(combo.topIndex===1,"wheel");
+combo.onKeyDown({code:107});
+check(combo.selectedIndex===11 && combo.topIndex===4,"reveal");
+combo.onKeyDown({code:1});
+check(!combo.popup(276),"escape");
+const timer=new ui.Timer();
+timer.onTick=async()=>timer.dispose();
+timer.start(form);
+const callback=tasks.values().next().value;
+tasks.clear();
+await callback();
+check(tasks.size===0,"don't rearm while disposed");
+
+for (const Dialog of [ui.OpenDialog,ui.SaveDialog,ui.FolderDialog]) {
+    const result=new Dialog().showAsync(form);
+    windows.get(handle)(1,{type:"keyDown",code:1});
+    check(await result===null && form.visible,"cancel owned dialog");
+}
+const grid=new ui.DataGrid(2,0,0,100,100);
+grid.items=["abc\tdef"];
+grid.onKeyDown({code:108});
+grid.onKeyDown({code:106});
+grid.onKeyDown({code:14});
+check(grid.items[0]==="abc\tde","cell editing");
+const date=new ui.DatePicker(3,0,0,140,32);
+date.value="2024-02-29";
+date.onKeyDown({code:103});
+check(date.value==="2025-02-28","leap year");
+form.close();
+print("Gallery host checks passed");
