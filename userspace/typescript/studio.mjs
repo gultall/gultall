@@ -37,6 +37,17 @@ function load(files) {
     const project = result.value;
     const inputs = new Map([...project.modules].map(path => [path,files.get(path)]));
     const controllers = generate(project, palette, inputs);
+    // Resolve the exact same Slot type as the build. The inspector sees
+    // only method names and offsets, never compiler objects or project code.
+    const slots=[];
+    for (const [kind,info] of [["Form",{events:["closing"]}],...Object.entries(palette)]) {
+        for (const event of info.events) {
+            const slot="on"+event[0].toUpperCase()+event.slice(1);
+            slots.push(kind+"_"+event+": Slot<ui."+kind+'["'+slot+'"]>');
+        }
+    }
+    for (const virtual of controllers.keys())
+        inputs.set(virtual,inputs.get(virtual)+"\ntype StudioSlots={"+slots.join(";")+"};\n");
     if (!compiler || controllers.size !== structure.controllers.size ||
         [...controllers.keys()].some(p=>!structure.controllers.has(p)) ||
         inputs.size !== previous.size || [...inputs.keys()].some(p=>!previous.has(p))) {
@@ -182,6 +193,32 @@ function query(q) {
     return compiler.inspect((ts, service)=>{
         const file = "/project/"+path;
         if (op==="rename") return rename(ts,service,project,files,q);
+        if (op==="handlers") {
+            const program=service.getProgram(),checker=program.getTypeChecker();
+            const source=program.getSourceFile(file);
+            const module=checker.getSymbolAtLocation(source);
+            let cls=module && checker.getExportsOfModule(module).find(s=>s.name==="default");
+            if (cls?.flags & ts.SymbolFlags.Alias) cls=checker.getAliasedSymbol(cls);
+            if (!(cls?.flags & ts.SymbolFlags.Class)) throw Error("Expected a default form class");
+            const base=program.getSourceFile(file.replace(/\.ts$/, ".generated.ts"));
+            const alias=base.statements.find(s=>ts.isTypeAliasDeclaration(s) && s.name.text==="StudioSlots");
+            const slots=checker.getTypeAtLocation(alias);
+            const events=q.kind==="Form"?["closing"]:palette[q.kind]?.events??[];
+            const methods=[];
+            for (const symbol of checker.getDeclaredTypeOfSymbol(cls).getProperties()) {
+                const decl=symbol.valueDeclaration;
+                if (!decl || decl.getSourceFile()!==source || !ts.isMethodDeclaration(decl) ||
+                    !ts.isIdentifier(decl.name) ||
+                    (ts.getCombinedModifierFlags(decl)&(ts.ModifierFlags.Private|ts.ModifierFlags.Protected))) continue;
+                const type=checker.getTypeOfSymbolAtLocation(symbol,decl);
+                const matches=events.filter(event=>{
+                    const target=slots.getProperty(q.kind+"_"+event);
+                    return target && checker.isTypeAssignableTo(type,checker.getTypeOfSymbolAtLocation(target,alias));
+                });
+                methods.push({name:symbol.name,offset:decl.name.getStart(),events:matches});
+            }
+            return {methods};
+        }
         if (op==="warm") {service.getProgram();return {};}
         if (op==="complete") return complete(ts,service,file,offset);
         if (op==="signature") {
