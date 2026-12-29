@@ -13,14 +13,16 @@ interface Span {start:number;end:number;color:number}
 
 export function scan(text:string) {
     const spans:Span[]=[];
+    let maskedEnd=false;
     const masked=text.replace(token,(s:string,start:number)=>{
         const comment=s.startsWith("/"),string='"\'`'.includes(s[0]);
         const color=comment?0x8bc89a:string?0xf1bb89:keywords.has(s)?0x87bfff:
             types.has(s)||/^[A-Z]/.test(s)?0x6fdac9:/^[0-9]/.test(s)?0xd8b0ff:0;
         if (color) spans.push({start,end:start+s.length,color});
+        if (comment || string) maskedEnd=start+s.length===text.length;
         return comment||string?s.replace(/[^\r\n]/g," "):s;
     });
-    return {masked,spans};
+    return {masked,spans,maskedEnd};
 }
 
 // Compiler positions count UTF-16 units in the original file. Memo selections
@@ -45,6 +47,13 @@ function column(text:string,count=Infinity) {
 }
 
 export class SourceEditor extends Memo {
+    // Completion may select an entire token before replacing it. Undo
+    // belongs at the user's insertion point, including mid-token commits.
+    beforeEdit=0;
+    override replaceSelection(text:string,caret=this.selectionCaret) {
+        this.beforeEdit=caret;
+        super.replaceSelection(text);
+    }
     private cached?:string;
     private lines:Row[]=[];
     private cell=9;

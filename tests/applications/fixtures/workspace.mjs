@@ -91,6 +91,26 @@ const surface=owner.controls.find(c=>c.id===40);
 check(handle===1 && surface.visible);
 key(88);
 check(!surface.visible);
+{
+    const editor=owner.controls.find(c=>c.id===300);
+    const original=editor.text;
+    editor.select(0,0);
+    editor.replaceSelection("🐝 event.tex");
+    const before=editor.selectionCaret;
+    editor.select(before-3,before);
+    editor.replaceSelection("text");
+    editor.select(0,0);
+    key(44,true);
+    check(editor.selectionCaret===before && editor.selectionAnchor===before);
+    key(21,true);
+    check(editor.selectionCaret===before+1);
+    key(44,true);
+    editor.replaceSelection("t");
+    check(editor.text==="🐝 event.text"+original);
+    key(44,true);
+    key(44,true);
+    check(editor.text===original);
+}
 key(88);
 check(surface.visible);
 const tool=owner.controls.find(c=>c.id===41);

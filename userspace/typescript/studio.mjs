@@ -146,11 +146,11 @@ function complete(ts,service,file,offset) {
     }
     // At a missing RHS, TypeScript may list the containing enum only. Offer
     // expressions that can actually be inserted, including literal unions.
+    const literals=new Set();
     if (left?.kind===ts.SyntaxKind.EqualsToken && parent) {
         const target=ts.isVariableDeclaration(parent)?parent.name:
             ts.isBinaryExpression(parent)?parent.left:undefined;
         const type=target && checker.getTypeAtLocation(target);
-        const literals=new Set();
         for (const value of type?.types??(type?[type]:[])) {
             if (value.flags & (ts.TypeFlags.BooleanLiteral|ts.TypeFlags.StringLiteral|
                 ts.TypeFlags.NumberLiteral|ts.TypeFlags.EnumLiteral))
@@ -162,7 +162,10 @@ function complete(ts,service,file,offset) {
             else items.unshift({label,kind:"constant",detail:"literal",recommended:true});
         }
     }
-    return {items:items.sort((a,b)=>Number(b.recommended)-Number(a.recommended))};
+    // Contextual values outrank in-scope declarations (including the variable
+    // currently being initialized). All remains available for other choices.
+    const rank=item=>literals.has(item.label)?2:item.recommended?1:0;
+    return {items:items.sort((a,b)=>rank(b)-rank(a))};
 }
 
 function query(q) {

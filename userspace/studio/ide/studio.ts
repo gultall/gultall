@@ -1,3 +1,4 @@
+import type {Carets} from "./history.js";
 import {remember} from "./chooser.js";
 import {Application, Button, Canvas, Form, MessageBox, type KeyEvent} from "./ui.js";
 import {Preferences} from "./services.js";
@@ -125,9 +126,9 @@ class Studio implements Workspace {
         if (this.tab) this.tab.selected=control?.id;
         if (owner.visible) inspector.invalidate();
     }
-    private modified(path:string) {
+    private modified(path:string,carets?:Carets) {
         this.removed=undefined;
-        this.session.changed(path);
+        this.session.changed(path,carets);
         message="Modified";
         update();
     }
@@ -135,11 +136,11 @@ class Studio implements Workspace {
         this.files.set(this.path,json(this.design));
         this.modified(this.path);
     }
-    sourceChanged(path:string,text:string) {
+    sourceChanged(path:string,text:string,before:number,after:number) {
         if (this!==current || !this.files.has(path)) return;
         if (this.files.get(path)===text) return;
         this.files.set(path,text);
-        this.modified(path);
+        this.modified(path,{path,before,after});
     }
     // Run always calls this variant, including when there is no active tab.
     save() {
@@ -196,6 +197,8 @@ class Studio implements Workspace {
         const target=this.historyTarget();
         if (redo?this.session.redo(target):this.session.undo(target)) {
             this.reconcile();
+            const caret=this.session.historyCaret;
+            if (caret) editor.restoreCaret(caret.path,caret.position);
             if (this.removed && this.files.has(target)) this.open(target);
             else if (!this.files.has(target)) this.removed=target;
         }
