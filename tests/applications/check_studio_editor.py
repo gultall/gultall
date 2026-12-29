@@ -52,7 +52,25 @@ def exercise(worker):
     assert [m['label'] for m in members] == ['send_click', 'helper']
     assert request('members', path='main.ts')['items'][0]['label'] == 'standalone'
     assert 'text' in [item['label'] for item in request('complete', 'event.form.body.')['items']]
-    assert request('signature', 'helper(')['items'][0]['label'] == 'helper(n: number): string'
+    hint = request('signature', 'helper(')['items'][0]
+    assert hint['label'] == 'helper(n: number): string' and 'Argument 1' in hint['detail']
+
+    def choices(expr):
+        db[FORM] = SOURCE.replace('const unrelated', expr + '\n    const unrelated')
+        return {item['label']: item for item in request('complete', expr)['items']}
+
+    event = choices('event.')
+    assert event['form']['kind'] == 'property' and 'Example' in event['form']['detail']
+    assert event['source']['detail'] == 'Canvas'
+    assert choices('event.form.')['body']['detail'] == 'TextBox'
+    body = choices('event.form.body?.')
+    assert body['text']['detail'] == 'string' and body['onChange']['kind'] == 'event'
+    assert body['focus']['kind'] == 'method'
+    bools = choices('let active:boolean = ')
+    assert bools['true']['recommended'] and bools['false']['recommended']
+    assert {'"cat"', '"dog"'} <= choices('let pet:"cat"|"dog" = ').keys()
+    assert {'Day.Mon', 'Day.Tue'} <= choices('enum Day{Mon,Tue}; let day:Day = ').keys()
+    db[FORM] = SOURCE
     assert request('definition', '= hel')['items'][0]['offset'] == members[1]['offset']
     db[FORM] = SOURCE.replace('helper(5)', '42')
     error, = request('check')['items']
@@ -94,6 +112,8 @@ if __name__ == '__main__':
     qjs, share = sys.argv[1:]
     test = Path(__file__).parent / 'fixtures/studio-editor.mjs'
     subprocess.run([qjs, '-m', test, Path(share).resolve()], check=True, timeout=30)
+    subprocess.run([qjs, '-m', test.with_name('completion.mjs'), Path(share).resolve()],
+                   check=True, timeout=30)
     with subprocess.Popen([qjs, '-m', Path(share) / 'typescript/studio.mjs'],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         exercise(process)
