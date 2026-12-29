@@ -65,6 +65,14 @@ export class Graphics {
         this.submit(5,color,x,baseline,fontSize,0,text);
     }
 
+    cellText(x:number,baseline:number,text:string,color:number,fontSize=15):void {
+        this.submit(8,color,x,baseline,fontSize,0,text);
+    }
+
+    cellWidth(fontSize=15):number {
+        return this.submit(9,0,0,0,fontSize,0);
+    }
+
     measureText(text:string,fontSize=15):number {
         return this.submit(6,0,0,0,fontSize,0,text);
     }

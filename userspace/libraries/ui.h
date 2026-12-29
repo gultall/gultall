@@ -265,7 +265,10 @@ enum { PUI_FILL, PUI_LINE, PUI_IMAGE, PUI_DRAW_TEXT, PUI_MEASURE,
        /* Sized variants take a pixel font size (8..64) in width. */
        PUI_SIZED_TEXT, PUI_SIZED_MEASURE,
        /* 14x14 system icon at x,y. width = PUI_ICON_* ID, height = enabled (0 or 1). */
-       PUI_DRAW_ICON };
+       PUI_DRAW_ICON,
+       /* Fixed cells, width = size in px (8..64), height = 0. One cell
+        * per UTF-8 scalar. CELL_WIDTH takes no data and returns pixels. */
+       PUI_CELL_TEXT, PUI_CELL_WIDTH };
 typedef struct {
     uint32_t op, rgb;
     int32_t x, y, width, height;

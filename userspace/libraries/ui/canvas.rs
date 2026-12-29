@@ -122,6 +122,7 @@ impl Form<'_> {
             .map_err(|_| -75)?;
         let mut target = Target {
             bounds: self.bounds(i),
+            mono: &self.instance.as_ref().ok_or(-22)?.mono,
             paint,
         };
         TARGET.store((&raw mut target).cast(), Ordering::Relaxed);
@@ -152,6 +153,7 @@ static TARGET: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
 
 struct Target<'a, 'b> {
     bounds: PixelRect,
+    mono: &'a core::cell::RefCell<Option<gultall_text::Font>>,
     paint: &'a mut Paint<'b>,
 }
 
@@ -192,8 +194,8 @@ unsafe extern "C" fn gultall_ui_v2_draw(id: u64, cmd: *const Draw) -> i64 {
 
 impl Target<'_, '_> {
     unsafe fn draw(&mut self, c: &Draw) -> Result<i64> {
-        if c.op > 7
-            || (matches!(c.op, 5 | 6) && !(8..=64).contains(&c.w))
+        if c.op > 9
+            || (matches!(c.op, 5 | 6 | 8 | 9) && !(8..=64).contains(&c.w))
             || c.rgb > 0xffffff
             || c.cw < 0
             || c.ch < 0
@@ -232,6 +234,30 @@ impl Target<'_, '_> {
         let font = if c.op >= 5 { c.w as u32 } else { 15 };
         if matches!(c.op, 4 | 6) {
             return Ok((p.font.measure(font, text)? + 63) / 64);
+        }
+        // The font and glyph cache belong to this window. Load lazily so
+        // ordinary toolkit clients pay nothing for a fixed-cell surface.
+        let mut fixed;
+        let mut cell = 0;
+        let mut face = None;
+        if matches!(c.op, 8 | 9) {
+            if c.h != 0 || (c.op == 9 && !bytes.is_empty()) {
+                return Err(-22);
+            }
+            fixed = self.mono.try_borrow_mut().map_err(|_| -16)?;
+            if fixed.is_none() {
+                *fixed = Some(ui_font::checked(
+                    ui_font::SHIPPED_MONO,
+                    2 * 1024 * 1024,
+                    256 * 1024,
+                )?);
+            }
+            let f = fixed.as_mut().ok_or(-22)?;
+            cell = ((i64::from(f.advance(font, 'M')?) + 32) / 64).max(1);
+            if c.op == 9 {
+                return Ok(cell);
+            }
+            face = Some(f);
         }
         let b = self.bounds;
         let stride = p.size.0;
@@ -327,7 +353,22 @@ impl Target<'_, '_> {
             _ => {
                 let mut surface =
                     Surface::new(&mut p.pixels[index(left, top)..], width, height, stride)?;
-                surface.draw_line(p.font, font, (x - left, y - top), text, c.rgb)?;
+                if let Some(face) = face {
+                    // Use the same integer advance for every scalar, even
+                    // when a missing glyph has a different natural width.
+                    let mut pen = x;
+                    for ch in text.chars() {
+                        if pen >= right {
+                            break;
+                        }
+                        if pen + cell > left {
+                            surface.draw_glyph(pen - left, y - top, &face.glyph(font, ch)?, c.rgb);
+                        }
+                        pen += cell;
+                    }
+                } else {
+                    surface.draw_line(p.font, font, (x - left, y - top), text, c.rgb)?;
+                }
             }
         }
         Ok(0)

@@ -33,6 +33,7 @@ pub(super) struct Instance {
     flags: u32,
     pub(super) message: Option<Message<'static>>,
     pub(super) canvas: Option<canvas::Callback>,
+    pub(super) mono: core::cell::RefCell<Option<gultall_text::Font>>,
 }
 
 impl Instance {
@@ -137,6 +138,7 @@ impl Session {
             flags: d.flags,
             message,
             canvas,
+            mono: Default::default(),
         });
         let size = form.size;
         self.peers.reserve_additional(1)?;
