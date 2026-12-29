@@ -1,3 +1,4 @@
+import {preview as assetPreview} from "./assets.js";
 import {palette,Canvas,Panel,layout,intersect,type Rect,type Measure,type Placement} from "./ui.js";
 import * as stock from "./ui.js";
 import type {Workspace} from "./contract.js";
@@ -64,6 +65,18 @@ export function remove(design:Design,target:Component) {
     }
     if (!erase(design.children) && !erase(design.components??[])) return false;
     collect(target);
+    if (target.type==="Action") {
+        for (const item of sources(design)) {
+            if (!("type" in item)) continue;
+            if (visual(item) && item.action===target.id) delete item.action;
+            const {items}=item.properties;
+            if (!Array.isArray(items)) continue;
+            if (item.type==="ToolBar" || item.type==="PopupMenu")
+                item.properties.items=items.filter(id=>id!==target.id);
+            if (item.type==="MenuBar") for (const group of items)
+                if (Array.isArray(group?.items)) group.items=group.items.filter((id:unknown)=>id!==target.id);
+        }
+    }
     design.bindings=design.bindings.filter(b=>!ids.has(b.source));
     return true;
 }
@@ -78,7 +91,7 @@ export const contains=(r:Rect,x:number,y:number)=>x>=r.x && y>=r.y && x<r.x+r.wi
 // Only a visual constructor named in the installed metadata is eligible.
 // Never pass unknown keys, handlers or project modules through to the painter.
 export function arrange(design:Design,width:number,height:number,measure:Measure,
-                        selected?:Component,preview?:Control["bounds"]):Item[] {
+                        selected?:Component,preview?:Control["bounds"],files?:Map<string,string>):Item[] {
     const entries=new Map<Canvas,{model:Control;parent?:Panel}>();
     function wrap(c:Control,parent?:Panel):Canvas {
         const info=Object.hasOwn(palette,c.type)?palette[c.type]:undefined;
@@ -94,6 +107,12 @@ export function arrange(design:Design,width:number,height:number,measure:Measure
                 const expected=info.properties[key];
                 if (Array.isArray(expected)?Array.isArray(value):typeof value===typeof expected)
                     Object.assign(control,{[key]:value});
+            }
+            if (control instanceof stock.Image && files && typeof c.properties.resource==="string")
+                control.picture=assetPreview(files,c.properties.resource);
+            if (c.action && control instanceof stock.Button) {
+                const label=lookup(design,c.action)?.properties.text;
+                if (typeof label==="string") control.text=label;
             }
             // Empty editable fields retain their design-time placeholder.
             if (control instanceof stock.TextBox && !control.text) control.text=c.name;

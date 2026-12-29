@@ -2,6 +2,7 @@
  * Paint borrows native pixels synchronously. Everything else crosses a FIFO
  * so script can close a window or recursively pump outside the ABI call. */
 #include "qjs_window.h"
+#include "image_decode.h"
 #include "qjs_canvas.h"
 #include "ui.h"
 #include <errno.h>
@@ -455,7 +456,41 @@ static JSValue dialog_path(JSContext *ctx, JSValueConst self, int argc, JSValueC
     return result;
 }
 
+/* The packaged application and the inert design preview share one bounded,
+ * in-memory decoder. Keep the caller's input borrowed only until close. */
+static JSValue decode_image(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    size_t size;
+    uint8_t *data = JS_GetArrayBuffer(ctx, &size, args[0]);
+    if (!data) return JS_EXCEPTION;
+    ImageDecoder *decoder;
+    ImageFrame frame;
+    if (image_open_bounded(data, size, false, 2048, &decoder, &frame))
+        return JS_ThrowTypeError(ctx, "unsupported or invalid image (maximum 2048 x 2048)");
+    size_t count = frame.width * frame.height;
+    JSValue pixels = JS_NewArrayBufferCopy(ctx, (const uint8_t *)frame.pixels, count * 4);
+    image_close(decoder);
+    if (JS_IsException(pixels)) return pixels;
+    uint8_t *out = JS_GetArrayBuffer(ctx, &size, pixels);
+    for (size_t i = 0; i < count; i++, out += 4) {
+        /* Premultiplied BGRA to straight RGBA, as required by Graphics.image. */
+        unsigned a = out[3], b = out[0];
+        if (!a) continue;
+        out[0] = (out[2] * 255 + a / 2) / a;
+        out[1] = (out[1] * 255 + a / 2) / a;
+        out[2] = (b * 255 + a / 2) / a;
+    }
+    JSValue result = JS_NewObject(ctx);
+    if (JS_IsException(result)) JS_FreeValue(ctx, pixels);
+    else {
+        JS_SetPropertyStr(ctx, result, "pixels", pixels);
+        JS_SetPropertyStr(ctx, result, "width", JS_NewUint32(ctx, frame.width));
+        JS_SetPropertyStr(ctx, result, "height", JS_NewUint32(ctx, frame.height));
+    }
+    return result;
+}
+
 static const JSCFunctionListEntry methods[] = {
+    JS_CFUNC_DEF("decodeImage", 1, decode_image),
     JS_CFUNC_DEF("clipboard", 0, clipboard),
     JS_CFUNC_DEF("home", 0, home_directory),
     JS_CFUNC_MAGIC_DEF("directory", 1, dialog_path, 1),

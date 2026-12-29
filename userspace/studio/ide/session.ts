@@ -190,6 +190,12 @@ export class Session {
         this.changed(path);
     }
 
+    resourceEdit(files:Files,path:string):void {
+        this.changed("");
+        this.accept(files);
+        this.changed(path);
+    }
+
     private accept(files:Map<string,string>):void {
         this.project=read(files);
         this.index();

@@ -245,6 +245,7 @@ def build_tools(sysroot, jobs):
                 shutil.copytree(llvm, root, copy_function=os.link)
                 add_samurai(sources["samurai"], work, cc, root)
                 add_lua(sources["lua"], cc, root, jobs, console, lines)
+                gultall.prepare_image_decoder()
                 quickjs_port.build(sources["quickjs"], work, cc, root, console, lines, install_binary)
                 micropython_port.build(sources["micropython"], work, cc, root, console, lines, install_binary, jobs)
                 add_byacc(sources["byacc"], work, cc, root)

@@ -47,6 +47,11 @@ export function glyph(g:Graphics,type:string,enabled=true) {
     case "SaveDialog":g.icon(2,2,SystemIcons.save,enabled);break;
     case "FolderDialog":g.icon(2,2,SystemIcons.folder,enabled);break;
     case "Clipboard":g.icon(2,2,SystemIcons.paste,enabled);break;
+    case "Action":g.icon(2,2,SystemIcons.run,enabled);fill(1,1,2,15);break;
+    case "MenuBar":box();fill(3,5,12,2);fill(4,8,5,5);break;
+    case "PopupMenu":box(3,2,12,13);rows();fill(5,7,8,3);break;
+    case "ToolBar":box(1,4,16,10);for (const x of [3,8,13]) fill(x,7,3,4);break;
+    case "StatusBar":box();fill(2,10,14,4);break;
     case "ImageList":box(0,2,11,9);fill(6,7,11,9);line(7,14,11,10);line(11,10,15,14);break;
     }
 }
