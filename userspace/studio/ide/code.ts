@@ -124,11 +124,25 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     function diagnostics(items:Diagnostic[]) {
         problems=items;
         const source=host()?.files.get(path);
-        editor.marks=source===undefined?[]:items.flatMap(m=>{
+        editor.marks=[];
+        if (source===undefined) return;
+        // Walk the file once even if many diagnostics overlap near EOF.
+        const spans=items.flatMap(m=>{
             if (m.path!==path || m.offset===undefined || m.offset>source.length) return [];
-            return [{label:m.label,warning:m.warning,start:scalar(source,m.offset),
-                     end:scalar(source,m.offset+(m.length??0))}];
+            return [{label:m.label,warning:m.warning,start:m.offset,
+                     end:Math.min(source.length,m.offset+(m.length??0))}];
         });
+        const offsets=new Map<number,number>();
+        let from=0,pos=0;
+        for (const to of spans.flatMap(s=>[s.start,s.end]).sort((a,b)=>a-b)) {
+            while (from<to) {
+                if (source[from]==="\r" && source[from+1]==="\n") from+=2;
+                else from+=source.codePointAt(from)!>0xffff?2:1;
+                pos++;
+            }
+            offsets.set(to,pos);
+        }
+        editor.marks=spans.map(m=>({...m,start:offsets.get(m.start)!,end:offsets.get(m.end)!}));
     }
     function open(file:string,position?:number,length=0) {
         hide();

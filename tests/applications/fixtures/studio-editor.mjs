@@ -86,3 +86,17 @@ check(jumped==="one.ts" && !output.stale(3) && output.stale(4));
 jumped=undefined;
 output.onPointerDown({code:272,y:48});
 check(!jumped && !output.items.some(i=>i.path==="file.ts"));
+
+const {codeEditor}=await import(scriptArgs[1]+"/gultall/code.js");
+const text="A\r\n🐝iw\r\nxyz";
+const view=codeEditor(()=>({path:"main.ts",files:new Map([["main.ts",text]])}));
+view.open("main.ts",9,3);
+view.diagnostics([{path:"main.ts",offset:9,length:3,label:"second"},
+                  {path:"main.ts",offset:5,length:2,label:"first"},
+                  {path:"main.ts",offset:6,length:4,label:"overlapping"}]);
+const source=view.controls.find(c=>c.id===300);
+check(source.selectedText==="xyz" && source.marks[0].start===6 && source.marks[0].end===9);
+check(source.marks[1].start===3 && source.marks[1].end===5);
+check(source.marks[2].start===4 && source.marks[2].end===7);
+view.diagnostics([]);
+check(!source.marks.length);
