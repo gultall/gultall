@@ -136,7 +136,8 @@ export function generate(project, palette, inputs) {
                     fail("unknown property " + name + "." + key);
                 if (isCommand && typeof value!==typeof expected) fail(name+": invalid "+key);
             }
-            const args = isCommand?command(child):bounds?[controls.size-1,...bounds].join(", "):"";
+            const args = isCommand?command(child):bounds?[controls.size-1,...bounds].join(", "):
+                type==="Timer"?"this":"";
             if (args!==undefined) initialize.push(`${target} = new ui.${type}(${args});`);
             if (isCommand) return target;
             for (const [key, value] of Object.entries(properties)) {

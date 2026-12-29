@@ -37,7 +37,7 @@ for (const [type,meta] of Object.entries(ui.palette)) {
                                 properties:meta.properties});
         continue;
     }
-    const control=new ui[type](1,0,0,100,50);
+    const control=meta.nonvisual ? new ui[type]() : new ui[type](1,0,0,100,50);
     for (const [key,value] of Object.entries(meta.properties))
         check(JSON.stringify(control[key])===JSON.stringify(value),type+"."+key);
     if (!["Input and feedback","Display and drawing","Nonvisual"].includes(meta.group)) continue;
@@ -81,6 +81,50 @@ const callback=tasks.values().next().value;
 tasks.clear();
 await callback();
 check(tasks.size===0,"don't rearm while disposed");
+
+// Designer timers register before a peer exists. Opening a form (including a
+// modal form) arms only enabled timers, after all handlers have been bound.
+const owner=new ui.Form("Clock"),clock=new ui.Timer(owner),paused=new ui.Timer(owner);
+paused.enabled=false;
+let resume,ticks=0;
+clock.onTick=async function(event) {
+    check(this===owner && event.form===owner && event.source===clock,"tick receiver");
+    ticks++;
+    await new Promise(done=>resume=done);
+};
+check(clock.enabled && tasks.size===0,"no timer while constructing");
+const closed=owner.showModalAsync(form);
+check(tasks.size===1,"only enabled timer started");
+clock.start(owner);
+check(tasks.size===1,"old explicit start keeps one task");
+const fire=()=>{
+    const [task,fn]=tasks.entries().next().value;
+    tasks.delete(task);
+    return fn();
+};
+let pending=fire();
+clock.stop();
+clock.enabled=true;
+check(ticks===1 && tasks.size===0,"never reenter a pending tick");
+resume();
+await pending;
+check(tasks.size===1,"repeat after handler settles");
+clock.enabled=false;
+paused.enabled=true;
+check(tasks.size===1 && !clock.enabled,"runtime disable and enable");
+paused.stop();
+clock.enabled=true;
+pending=fire();
+owner.close();
+await closed;
+resume();
+await pending;
+check(ticks===2 && !clock.enabled && tasks.size===0,"no rearm after form closes");
+const other=new ui.Form("Second clock"),second=new ui.Timer(other);
+other.show();
+check(tasks.size===1,"independent new instance");
+other.close();
+check(tasks.size===0 && !second.enabled,"close cancels pending timer");
 
 for (const Dialog of [ui.OpenDialog,ui.SaveDialog,ui.FolderDialog]) {
     const result=new Dialog().showAsync(form);

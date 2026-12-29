@@ -164,6 +164,7 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
                 const parsed=items.map(c=>parse(c,key,memo && c.type!=="Memo"?JSON.parse(value):value));
                 items.forEach((c,i)=>c.properties[key]=parsed[i]);
             },choices);
+            if (item.type==="Timer" && key==="enabled") row.help="Start ticking when the running form opens";
             if (memo) row.help='Quoted text. Use \\n for a line break';
         }
         if (single && ws.commands && item.type==="Button" && visual(item))

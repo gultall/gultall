@@ -101,9 +101,7 @@ children and their bindings. Handler code remains in your module. Ctrl+Z
 restores the removed components.
 
 Double-click an item or press Enter on a selection to open its first
-event, if available. For example, a Timer has a tick handler. Start it
-explicitly after showing the running form, using `form.timer1.start(form)`
-for a form instance named `form`. The designer calls stock visual painters
+event, if available. The designer calls stock visual painters
 and shows placeholders for blank images and canvases. It never starts
 project timers, opens project dialogs or evaluates project modules.
 Use the conventional exported default class extending the generated form
@@ -113,6 +111,24 @@ and method name. An unresolved binding opens the source for repair.
 The [toolkit gallery](studio-gallery.md) shows available controls. APIs
 such as MessageBox, Preferences and Application timers are called from
 code. They have no instance to place on a form.
+
+## Ticking timers
+
+Add a Label to the form and a Timer to the tray. Leave **enabled** set
+to **true** and **interval** at 1000 milliseconds. Double-click the Timer
+and enter these lines inside the generated Tick handler.
+
+```ts
+this.label1.text = new Date().toLocaleTimeString();
+this.label1.invalidate();
+```
+
+Press F5. The clock starts when the form opens. Updating the text and
+invalidating the label repaints it even when there is no user input.
+Set **enabled** to **false** to defer ticking until you assign
+`this.timer1.enabled = true` in a handler. Older forms without an explicit
+setting also default to enabled when rebuilt. If your code previously
+started a timer later, disable it in Properties to retain the delay.
 
 ## Focused host check
 

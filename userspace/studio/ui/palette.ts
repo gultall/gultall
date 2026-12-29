@@ -53,7 +53,7 @@ export const palette:Record<string,ComponentInfo> = {
     TimePicker:input({value:"00:00:00"}),
     ColorPicker:input({selectedIndex:0}),
     FontPicker:input({selectedIndex:5}),
-    Timer:nonvisual({interval:1000},["tick"]),
+    Timer:nonvisual({enabled:true,interval:1000},["tick"]),
     OpenDialog:nonvisual({title:"",fileName:""}),
     SaveDialog:nonvisual({title:"",fileName:""}),
     FolderDialog:nonvisual({title:""}),

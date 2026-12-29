@@ -71,7 +71,7 @@ const transfer=()=>{
     check(ui.Clipboard.readText()===text,"clipboard round trip");
     report("Copied and verified UTF-8 text");
 };
-const timer=new ui.Timer(),stopped=new ui.Timer();
+const timer=new ui.Timer(form),stopped=new ui.Timer();
 let ticks=0;
 timer.interval=250;
 timer.onTick=()=>{
@@ -106,6 +106,5 @@ form.onKeyDown=e=>{
     return true;
 };
 form.show();
-timer.start(form);
 stopped.start(form);
 stopped.dispose();

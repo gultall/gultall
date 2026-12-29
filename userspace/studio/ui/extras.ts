@@ -1,5 +1,5 @@
 import {Canvas,type Bound,type KeyEvent,type PointerEvent} from "./graphics.js";
-import type {Form} from "./forms.js";
+import {Form} from "./forms.js";
 import {ComboBox,ListBox,type DrawRow} from "./widgets.js";
 
 const ink=0xf2f5f9,edge=0x596980,focus=0x70baff,well=0x202936,accent=0x22549b;
@@ -379,23 +379,57 @@ export class Timer {
     private task?:number;
     private generation=0;
     private disposed=false;
+    private active=true;
+    private ticking=false;
+    private readonly bound:boolean;
+    private owner?:WeakRef<Form>;
+
+    constructor(form?:Form) {
+        this.bound=!!form;
+        if (form) {
+            Form.registerTimer(form,this);
+            this.owner=new WeakRef(form);
+        }
+    }
+    get enabled():boolean {return this.active;}
+    set enabled(value:boolean) {
+        if (this.active===value) return;
+        if (!value) {this.stop();return;}
+        if (this.disposed) throw new ReferenceError("timer disposed");
+        const form=this.owner?.deref();
+        if (form?.visible) this.start(form);
+        else this.active=true;
+    }
     start(form:Form):void {
         if (this.disposed) throw new ReferenceError("timer disposed");
+        if (this.bound && this.owner?.deref()!==form) throw new Error("timer belongs to a different form");
+        if (!form.visible) throw new ReferenceError("form is not open");
         this.stop();
-        const peer=form.peer,token=this.generation;
-        const schedule=()=>{
-            if (!Number.isInteger(this.interval) || this.interval<1 || this.interval>0x7fffffff)
-                throw new RangeError("expected positive millisecond interval");
-            this.task=timers.timer(peer,this.interval,async ()=>{
-                if (token!==this.generation) return;
-                this.task=undefined;
+        this.owner=new WeakRef(form);
+        // A handler may pause and restart its own timer while awaiting work.
+        // Only that handler's completion can arm the next tick in this case.
+        if (!this.ticking) this.schedule(form);
+        this.active=true;
+    }
+    private schedule(form:Form):void {
+        if (!Number.isInteger(this.interval) || this.interval<1 || this.interval>0x7fffffff)
+            throw new RangeError("expected positive millisecond interval");
+        const token=this.generation;
+        this.task=timers.timer(form.peer,this.interval,async ()=>{
+            if (token!==this.generation || !form.visible) return;
+            this.task=undefined;
+            this.ticking=true;
+            try {
                 await this.onTick?.call(form,{type:"tick",form,source:this});
-                if (token===this.generation && form.visible && form.peer===peer) schedule();
-            });
-        };
-        schedule();
+            } finally {
+                this.ticking=false;
+            }
+            const next=this.owner?.deref();
+            if (this.active && next?.visible) this.schedule(next);
+        });
     }
     stop():void {
+        this.active=false;
         this.generation++;
         if (this.task!==undefined) timers.cancel(this.task);
         this.task=undefined;
@@ -403,6 +437,7 @@ export class Timer {
     dispose():void {
         this.stop();
         this.disposed=true;
+        this.owner=undefined;
         this.onTick=undefined;
     }
 }

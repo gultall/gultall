@@ -1,3 +1,4 @@
+import type {Timer} from "./extras.js";
 import {windowSettings, type Geometry} from "./services.js";
 import {Canvas,Graphics,type CanvasEvent,type KeyEvent,type PointerEvent,type Rect} from "./graphics.js";
 import {controlsIn,arrangeControls,Panel} from "./layout.js";
@@ -110,6 +111,12 @@ export class Form {
     private resolve?:(result:string)=>void;
     private closing = false;
     private opened = false;
+    readonly #timers = new Set<Timer>();
+
+    static registerTimer(owner:Form,timer:Timer):void {
+        if (owner.opened) throw new Error("register timers before showing the form");
+        owner.#timers.add(timer);
+    }
     private bound = new Map<number,Canvas>();
     private pending = new Map<Canvas,Set<string>>();
     onClosing?:(event:ClosingEvent)=>void;
@@ -406,6 +413,9 @@ export class Form {
             this.handle = this.create(parent?.handle ?? 0);
             const bounds=this.savedPlacement?.bounds ?? this.initialBounds;
             if (!parent && bounds) NativeWindow.placement(this.handle,...bounds);
+            // Timers need a live peer, including for modal and grouped forms.
+            // Start before linking into the window tree so failure rolls back.
+            for (const timer of this.#timers) if (timer.enabled) timer.start(this);
             this.parent = parent;
             if (parent) parent.child = this;
             live.add(this);
@@ -449,6 +459,8 @@ export class Form {
     }
 
     private detach():void {
+        for (const timer of this.#timers) timer.dispose();
+        this.#timers.clear();
         this.menu=this.tip=undefined;
         host.dispose(this.receiver);
         for (const control of this.bound.values()) control.attach(null);

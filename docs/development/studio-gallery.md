@@ -28,10 +28,16 @@ The [visual designer](studio-designer.md) uses the same component registry.
 ## Using the API
 
 Visual controls belong in a form's `children`. Timer, ImageList, Clipboard
-and the dialogs belong in `components`. A timer starts with `timer.start(form)`
-after showing the form. Ticks wait for async handlers to settle before
-rescheduling. Closing the form cancels its outstanding work. Use `stop()`
-to pause or `dispose()` for permanent shutdown. Each image is a snapshot
+and the dialogs belong in `components`. A designer Timer uses
+`new Timer(form)` before the form opens. The form starts enabled timers
+when it opens and disposes them when it closes. The default is enabled.
+Set `timer.enabled` to pause or resume. For manual ownership create
+`new Timer()` and call `timer.start(form)` after showing the form.
+Calling `start(form)` again resets the countdown. Ticks wait for async
+handlers to settle before rescheduling. Use `stop()` to pause or
+`dispose()` for permanent shutdown.
+
+Each image is a snapshot
 of a tightly packed RGBA ArrayBuffer with four bytes per pixel. Width and
 height must be whole numbers from 1 through 4096.
 
