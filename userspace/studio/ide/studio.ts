@@ -1,286 +1,369 @@
-import {Button, Form, Label, ListBox, Memo, MessageBox, TextBox,
-        type Canvas, type KeyEvent} from "./ui.js";
+import {Application, Button, Canvas, Form, MessageBox, type KeyEvent} from "./ui.js";
+import {Preferences} from "./services.js";
 import type {Control, Design} from "./project.js";
-import type {Workspace, Designer} from "./contract.js";
+import type {Command, Workspace, Shell} from "./contract.js";
 import {designer} from "./designer.js";
-import {defaultPath, id, json, modulePath, newProject, Session} from "./session.js";
+import {codeEditor} from "./code.js";
+import {chrome} from "./chrome.js";
+import {navigation} from "./navigation.js";
+import {panes} from "./panes.js";
+import {id, json, modulePath, newProject, Session} from "./session.js";
 
 declare const scriptArgs:string[];
+type View="code"|"design";
+interface Document {
+    path:string;
+    name:string;
+    form:boolean;
+    source:string;
+    view:View;
+    selected?:string;
+    scroll:[number,number];
+}
 
-const pathBox=new TextBox(1,6,3,238,28);
-const summary=new Label(2,10,35,738,27);
-const toolbar=new Form("App Studio",758,92);
+// The IDE has a fixed identity, independent of every opened project.
+Preferences.useDevelopment("af290757-300e-4f03-8bfb-ec1f1ee9cbb8",true);
+const owner=new Form("App Studio",780,510);
+owner.nativeMenu=false;
+owner.initialBounds=[5,4,780,510];
 let current:Studio|undefined;
 let prompting=false;
-
-function status(text:string):void {
-    summary.text=text.split("\n")[0];
-    if (toolbar.visible) summary.invalidate();
-}
-
-function attempt(action:()=>void):void {
-    if (prompting) return;
-    try { action(); }
-    catch (error) {
-        const text=String(error);
-        status(text);
-        ask(text.slice(0,240).match(/.{1,44}/gu)?.join("\n") || "Operation failed","ok");
-    }
-}
-
-function ask(text:string,buttons:"ok"|"discardCancel"|"saveDiscardCancel") {
-    prompting=true;
-    try { return MessageBox.show(toolbar,text,{title:"App Studio",buttons}); }
-    finally { prompting=false; }
-}
-
-function button(id:number,x:number,y:number,w:number,title:string,action:()=>void):Button {
-    const b=new Button(id,x,y,w,28,title);
-    b.onClick=()=>attempt(action);
-    return b;
-}
-
-function key(e:KeyEvent):boolean {
-    if (e.code===63 || (e.ctrl && e.code===31)) {
-        if (!e.repeat) attempt(()=>e.ctrl?active().save():active().run());
-        return true;
-    }
-    return false;
-}
-
-function window(title:string,x:number,y:number,w:number,h:number,controls:Canvas[]=[]):Form {
-    const f=new Form(title,w,h,controls);
-    f.initialBounds=[x,y,w,h];
-    f.onKeyDown=key;
-    return f;
-}
-
-class Studio implements Workspace {
-    revision=0;
-    readonly id=id;
-    readonly owner=toolbar;
-    readonly list=new ListBox(1,5,5,162,96);
-    private browser:Form;
-    private props:Form;
-    private readonly fields:Label[]=[];
-    private editor?:Form;
-    private editorPath="";
-    private selected="";
-    private selection?:Control;
-    private controller!:Designer;
-    path="";
-    form!:Form;
-    toolbox!:Form;
-
-    constructor(readonly session:Session) {
-        this.browser=window("Project",610,134,172,200,[
-            this.list,
-            button(2,5,107,78,"+ Form",()=>this.add(true)),
-            button(3,87,107,80,"+ Unit",()=>this.add(false)),
-            button(4,5,140,162,"Remove",()=>this.remove()),
-        ]);
-        this.list.onChange=()=>attempt(()=>this.choose(this.entries()[this.list.selectedIndex]));
-        this.fields=["Name","Type","Position","Size","Text"].map((caption,i)=>
-            new Label(i+1,8,4+22*i,156,22,caption));
-        this.props=window("Properties",610,374,172,144,this.fields);
-    }
-
-    get root():string { return this.session.root; }
-    get files():Map<string,string> { return this.session.files; }
-    get design():Design { return this.session.project.designs.get(this.path)!; }
-
-    status(text:string):void {
-        if (current===this) status(text);
-    }
-
-    showError(message:string):void {
-        this.status(message);
-        if (!prompting && current===this)
-            ask(message.slice(0,240).match(/.{1,44}/gu)?.join("\n")||"Run failed","ok");
-    }
-
-    private entries():string[] { return [...this.session.forms,...this.session.modules]; }
-
-    private select(path:string):void {
-        this.selected=path;
-        const paths=this.entries();
-        this.list.items=paths.map(p=>this.session.project.designs.get(p)?.name??p);
-        const i=this.list.selectedIndex=paths.indexOf(path);
-        this.list.topIndex=Math.max(0,Math.min(this.list.topIndex,i),i-3);
-        if (this.browser.visible) this.list.invalidate();
-    }
-
-    inspect(control?:Control):void {
-        this.selection=control;
-        const [x,y,w,h]=control?.bounds ?? [0,0,...this.design.size];
-        const values=[
-            control?.name??this.design.name,control?.type??"Form",
-            "Left "+x+"   Top "+y, w+" × "+h,
-            String(control?.properties.text??""),
-        ];
-        this.fields.forEach((label,i)=>label.text=values[i]);
-        if (this.props.visible) this.fields[0].invalidate();
-    }
-
-    private dirty():void {
-        this.revision++;
-        this.status(this.session.project.manifest.name+"   •   Modified");
-    }
-
-    changed():void {
-        this.files.set(this.path,json(this.design));
-        this.dirty();
-    }
-
-    save():void {
-        this.session.save();
-        this.status("Saved "+this.root);
-    }
-
-    run():void { this.controller.run(); }
-
-    edit(path:string,position?:number):void {
-        const text=this.files.get(path);
-        if (text===undefined) throw Error("Missing module "+path);
-        const memo=new Memo(1,0,0,400,210,3);
-        memo.text=text;
-        if (position!==undefined) {
-            const offset=Array.from(text.slice(0,position).replace(/\r\n?/g,"\n")).length;
-            memo.select(offset,offset);
-        }
-        memo.onChange=()=>{
-            this.files.set(path,memo.text);
-            this.dirty();
-        };
-        const editor=window(path,196,280,400,234,[memo]);
-        if (this.editor?.visible) editor.initialBounds=this.editor.placement();
-        this.editor?.close();
-        this.editor=editor;
-        this.editorPath=path;
-        editor.showGrouped(toolbar);
-        this.select(path);
-    }
-
-    code():void { this.edit(modulePath(this.path,this.design)); }
-
-    private choose(path:string):void {
-        if (this.session.forms.includes(path)) this.show(path);
-        else this.edit(path);
-    }
-
-    show(path=this.path || this.session.forms[0]):void {
-        const same=path===this.path;
-        const selected=same?this.selection?.id:undefined;
-        const old=this.form?.visible?this.form.placement():undefined;
-        const tools=this.toolbox?.visible?this.toolbox.placement():undefined;
-        this.form?.close();
-        this.toolbox?.close();
-        this.path=path;
-        const [width,height]=this.design.size;
-        this.form=window(this.design.name,196,134,width,height);
-        if (same && old) this.form.initialBounds=old;
-        this.toolbox=window("Toolbox",12,134,168,288);
-        if (tools) this.toolbox.initialBounds=tools;
-        this.controller=designer(this);
-        this.form.controls=[this.controller.surface];
-        this.toolbox.controls=this.controller.tools;
-        this.form.showGrouped(toolbar);
-        this.toolbox.showGrouped(toolbar,true);
-        // Form handles are single use. Reopen closed tools with the original
-        // controls, retaining their selection and keyboard order.
-        for (const key of ["browser","props"] as const) {
-            const f=this[key];
-            if (f.visible) continue;
-            this[key]=window(f.title,...f.initialBounds!,f.controls);
-            this[key].showGrouped(toolbar,true);
-        }
-        this.select(path);
-        this.controller.select(this.design.children.find(c=>c.id===selected));
-        this.status(this.root+"   •   "+this.design.name);
-    }
-
-    private add(form:boolean):void {
-        const path=this.session.add(form);
-        this.show(form?path:this.path);
-        if (!form) this.edit(path);
-        this.dirty();
-        if (form) this.status("Added "+this.design.name+". Import ./forms/"+this.design.name+
-                             ".js from "+this.session.project.manifest.entry+" before Run.");
-    }
-
-    private remove():void {
-        // A toolbar dialog pumps events for the other documents.
-        const {selected,revision}=this;
-        const removed=this.session.removal(selected);
-        if (ask("Remove on save?\n"+removed.join("\n"),"discardCancel")!=="discard") return;
-        if (current!==this || this.revision!==revision || this.selected!==selected) {
-            this.status("Remove canceled. Project or selection changed. Review and try again.");
-            return;
-        }
-        this.session.remove(selected);
-        if (removed.includes(this.editorPath)) this.editor?.close();
-        this.show(removed.includes(this.path)?this.session.forms[0]:this.path);
-        this.dirty();
-    }
-
-    dispose():void {
-        this.revision++;
-        for (const f of [this.editor,this.toolbox,this.browser,this.props,this.form]) f?.close();
-    }
-}
+let message="Ready";
+let diagnostics:string[]=[];
 
 function active():Studio {
     if (!current) throw Error("Create or open a project first");
     return current;
 }
+function status(text:string) {
+    message=text.split("\n")[0];
+    diagnostics.push(message);
+    if (diagnostics.length>100) diagnostics.shift();
+    update();
+}
+function update() {
+    const name=current?.session.project.manifest.name;
+    bar.update(name?name+(current?.session.dirty?" *":"")+"   •   "+message:message);
+    nav.update();
+    if (owner.visible) strip.invalidate();
+}
 
-function closeProject():boolean {
-    if (current?.session.dirty) {
-        const project=current,revision=project.revision;
-        const answer=ask("Save changes to the project?","saveDiscardCancel");
-        if (current!==project || project.revision!==revision) {
-            project.status("Close canceled. Project changed. Review and try again.");
+function ask(text:string,buttons:"ok"|"discardCancel"|"saveDiscardCancel") {
+    if (prompting) return "cancel";
+    prompting=true;
+    try {
+        const lines=text.split("\n").flatMap(line=>line.match(/.{1,45}/gu)??[""]);
+        return MessageBox.show(owner,lines.slice(0,8).join("\n"),{title:"App Studio",buttons});
+    } finally { prompting=false; }
+}
+function attempt(action:()=>void) {
+    if (prompting) return;
+    try { action(); }
+    catch (e) {
+        status(String(e));
+        ask(String(e),"ok");
+    }
+}
+
+class Studio implements Workspace {
+    readonly id=id;
+    readonly owner=owner;
+    readonly form=owner;
+    readonly toolbox=owner;
+    readonly tabs:Document[]=[];
+    tab?:Document;
+    private disposed=false;
+    constructor(readonly session:Session) {}
+    get revision() { return this.disposed?-1:this.session.revision; }
+    get root() { return this.session.root; }
+    get files() { return this.session.files; }
+    get path() { return this.tab?.path??""; }
+    get design():Design {
+        const d=this.session.project.designs.get(this.path);
+        if (!d) throw Error("Select a form");
+        return d;
+    }
+    status(text:string) { if (this===current) status(text); }
+    showError(text:string) {
+        if (this!==current) return;
+        status(text);
+        ask(text,"ok");
+    }
+    entries() {
+        const forms=this.session.forms.map(path=>({path,name:this.session.project.designs.get(path)!.name,form:true}));
+        const paired=new Set(forms.map(f=>modulePath(f.path,this.session.project.designs.get(f.path)!)));
+        return [...forms,...this.session.modules.filter(path=>!paired.has(path)).map(path=>({path,name:path,form:false}))];
+    }
+    selectedControl() { return this.tab?.selected; }
+    inspect(control?:Control) {
+        if (this.tab) this.tab.selected=control?.id;
+        if (owner.visible) inspector.invalidate();
+    }
+    private modified(path:string) {
+        this.session.changed(path);
+        message="Modified";
+        update();
+    }
+    changed() {
+        this.files.set(this.path,json(this.design));
+        this.modified(this.path);
+    }
+    sourceChanged(path:string,text:string) {
+        if (this!==current || !this.files.has(path)) return;
+        if (this.files.get(path)===text) return;
+        this.files.set(path,text);
+        this.modified(path);
+    }
+    // Run always calls this variant, including when there is no active tab.
+    save() {
+        this.session.save();
+        status("Saved "+this.root);
+    }
+    edit(path:string,position?:number) { this.open(path,"code",position); }
+
+    open(path:string,view?:View,position?:number) {
+        const entry=this.entries().find(e=>e.path===path ||
+            (e.form && modulePath(e.path,this.session.project.designs.get(e.path)!)===path));
+        if (!entry) throw Error("Missing document "+path);
+        let doc=this.tabs.find(d=>d.path===entry.path);
+        if (!doc) {
+            const source=entry.form?modulePath(entry.path,this.session.project.designs.get(entry.path)!):entry.path;
+            doc={...entry,source,view:entry.form?"design":"code",scroll:[0,0]};
+            this.tabs.push(doc);
+        }
+        this.activate(doc,view,position);
+    }
+    private activate(doc?:Document,view?:View,position?:number) {
+        if (this.tab?.view==="design") this.tab.scroll=design.scroll();
+        this.tab=doc;
+        if (doc && view) doc.view=doc.form?view:"code";
+        design.surface.visible=doc?.view==="design";
+        for (const tool of design.tools) tool.enabled=design.surface.visible;
+        if (doc?.view==="code") {
+            editor.open(doc.source,position);
+            editor.focus();
+        } else {
+            editor.hide();
+            if (doc) {
+                design.restore(...doc.scroll);
+                design.select(this.design.children.find(c=>c.id===doc.selected));
+                design.surface.focus();
+            }
+        }
+        message=doc?.source??"Ready";
+        update();
+    }
+    cycle(direction:number) {
+        const n=this.tabs.length;
+        if (n) this.activate(this.tabs[(this.tabs.indexOf(this.tab!)+direction+n)%n]);
+    }
+    // Transactions, removal and discard may replace every Design object.
+    // Re-resolve the active selection by stable id and prune removed tabs.
+    private reconcile() {
+        for (let i=this.tabs.length-1;i>=0;i--)
+            if (!this.files.has(this.tabs[i].path)) this.tabs.splice(i,1);
+        this.activate(this.tab && this.tabs.includes(this.tab)?this.tab:this.tabs.at(-1));
+    }
+    history(redo:boolean) {
+        if (redo?this.session.redo(this.path):this.session.undo(this.path)) this.reconcile();
+    }
+    add(form:boolean) {
+        const path=this.session.add(form);
+        this.open(path);
+        if (form) status("Import ./forms/"+this.design.module.replace(/\.ts$/,".js")+" in "+this.session.project.manifest.entry+" before Run.");
+    }
+    remove() {
+        const {path,revision}=this;
+        const removed=this.session.removal(path);
+        if (ask("Remove on save?\n"+removed.join("\n"),"discardCancel")!=="discard") return;
+        if (this!==current || path!==this.path || revision!==this.revision)
+            return status("Remove canceled. Project or selection changed.");
+        this.session.remove(path);
+        this.reconcile();
+    }
+    private confirm(path?:string):boolean {
+        if (!(path?this.session.isDirty(path):this.session.dirty)) return true;
+        const revision=this.revision;
+        const choice=ask("Save changes to "+(path?this.tab!.name:"the project")+"?","saveDiscardCancel");
+        if (this!==current || revision!==this.revision || (path && path!==this.path)) {
+            status("Close canceled. Project changed.");
             return false;
         }
-        if (answer==="save") project.save();
-        else if (answer!=="discard") return false;
+        if (choice==="save") this.session.save(path);
+        else if (choice==="discard") this.session.discard(path);
+        else return false;
+        return true;
     }
-    current?.dispose();
-    current=undefined;
-    status("Enter a project folder. Choose New to create it or Open to resume.");
+    closeTab() {
+        if (!this.tab || !this.confirm(this.path)) return;
+        this.tabs.splice(this.tabs.indexOf(this.tab),1);
+        this.reconcile();
+    }
+    close():boolean {
+        if (!this.confirm()) return false;
+        this.disposed=true;
+        editor.reset();
+        editor.hide();
+        design.surface.visible=false;
+        current=undefined;
+        diagnostics=[];
+        status("Ready");
+        return true;
+    }
+}
+
+function load(root:string,create:boolean):boolean {
+    if (current && !current.close()) return false;
+    if (create) newProject(root);
+    const session=Session.open(root,summary=>{
+        const choice=ask("Recovery. Save restores unsaved edits.\nDiscard removes recovery. Cancel keeps it.\n"+summary,"saveDiscardCancel");
+        return choice==="save"?"restore":choice==="discard"?"discard":"cancel";
+    });
+    current=new Studio(session);
+    current.open(session.forms[0]??session.modules[0]);
     return true;
 }
-
-function load(create:boolean):void {
-    if (!closeProject()) return;
-    const root=pathBox.text;
-    if (create) newProject(root);
-    current=new Studio(new Session(root));
-    try { current.show(); }
-    catch (error) {
-        current.dispose();
-        current=undefined;
-        throw error;
+function enabled(action:Command):boolean {
+    switch(action) {
+    case "new": case "open": case "project": case "toolbox": case "properties": case "output": return true;
+    case "saveAll": case "run": case "addForm": case "addUnit": case "close": return !!current;
+    case "undo": return !!current?.tab && current.session.canUndo(current.path);
+    case "redo": return !!current?.tab && current.session.canRedo(current.path);
+    case "design": return !!current?.tab?.form;
+    default: return !!current?.tab;
     }
 }
+function execute(action:Command) {
+    if (!enabled(action)) return;
+    attempt(()=>{
+        switch(action) {
+        case "new": case "open": nav.choose(action==="new"); break;
+        case "save": active().session.save(active().path); status("Saved "+active().path); break;
+        case "saveAll": active().save(); break;
+        case "run": design.run(); break;
+        case "close": active().close(); break;
+        case "closeTab": active().closeTab(); break;
+        case "undo": case "redo": active().history(action==="redo"); break;
+        case "addForm": case "addUnit": active().add(action==="addForm"); break;
+        case "remove": active().remove(); break;
+        case "code": case "design": active().open(active().path,action); break;
+        default: panels.toggle(action);
+        }
+    });
+}
 
-pathBox.text=scriptArgs[1]??defaultPath();
-toolbar.controls=[
-    pathBox,summary,
-    button(3,250,3,62,"New",()=>load(true)),
-    button(4,318,3,62,"Open",()=>load(false)),
-    button(5,386,3,62,"Save",()=>active().save()),
-    button(6,454,3,62,"Close",closeProject),
-    button(7,522,3,92,"Run  F5",()=>active().run()),
-    button(8,621,3,62,"Form",()=>active().show()),
-    button(9,689,3,62,"Code",()=>active().code()),
-];
-toolbar.initialBounds=[12,4,758,92];
-toolbar.onClosing=e=>{
-    e.cancel=true;
-    attempt(()=>{ e.cancel=!closeProject(); });
+const shell:Shell={owner,execute,enabled,load,attempt,status,
+    open:(path,view)=>attempt(()=>active().open(path,view)),
+    entries:()=>current?.entries()??[],selected:()=>current?.path??"",workspace:()=>current};
+const design=designer(active);
+design.surface.visible=false;
+const editor=codeEditor(()=>current);
+editor.hide();
+const panels=panes(shell);
+const nav=navigation(shell,design.tools);
+const bar=chrome(shell);
+const strip=new Canvas(10,0,0,1,1);
+strip.accessibleName="Documents";
+let visibleTabs:{left:number;right:number;doc:Document}[]=[];
+strip.onPaint=({graphics:g,width:w,focused})=>{
+    g.fillRect(0,0,w,28,focused?0x395371:0x222f42);
+    visibleTabs=[];
+    if (!current?.tab) return;
+    const {tabs,tab}=current,n=tabs.length;
+    const count=Math.max(1,Math.min(n,Math.floor(w/102)));
+    const size=Math.min(178,Math.floor(w/count)),start=Math.max(0,tabs.indexOf(tab)-count+1);
+    for (let i=0;i<count;i++) {
+        const doc=tabs[i+start],x=i*size;
+        const cell=g.viewport(x,0,size,28);
+        cell.fillRect(0,0,size-1,27,doc===tab?0x235393:0x33465b);
+        if (doc===tab) cell.fillRect(0,25,size-1,2,0x86c6ff);
+        const dirty=current.session.isDirty(doc.path)?"* ":"";
+        cell.clip(0,0,Math.max(0,size-22),28).text(7,19,dirty+doc.name,0xffffff,14);
+        cell.text(Math.max(0,size-19),19,"×",0xe2edf7);
+        visibleTabs.push({left:x,right:x+size,doc});
+    }
 };
-toolbar.onKeyDown=key;
-toolbar.show();
-if (scriptArgs[1]) attempt(()=>load(false));
-else closeProject();
+strip.onPointerDown=e=>{
+    if (e.code!==272) return;
+    const hit=visibleTabs.find(t=>e.x>=t.left && e.x<t.right);
+    if (!hit || !current?.tabs.includes(hit.doc)) return;
+    shell.open(hit.doc.path);
+    if (e.x>=hit.right-23) execute("closeTab");
+};
+strip.onWheel=e=>attempt(()=>current?.cycle(e.code>0?-1:1));
+strip.onKeyDown=e=>{if ([105,106].includes(e.code)) attempt(()=>current?.cycle(e.code===105?-1:1));};
+const views=(["code","design"] as const).map((view,i)=>{
+    const b=new Button(11+i,0,0,1,1,i?"Design":"Code");
+    b.onClick=()=>execute(view);
+    return b;
+});
+const inspector=new Canvas(13,0,0,1,1);
+inspector.tabStop=false;
+inspector.onPaint=({graphics:g})=>{
+    if (!current?.tab?.form) return;
+    const d=current.design,c=d.children.find(c=>c.id===current!.tab?.selected);
+    const [x,y,w,h]=c?.bounds??[0,0,...d.size];
+    const lines=[c?.name??d.name,c?.type??"Form","Left "+x+"    Top "+y,w+" × "+h,String(c?.properties.text??"")];
+    lines.forEach((s,i)=>g.text(8,18+21*i,s,0xe3ebf9,14));
+};
+const output=new Canvas(14,0,0,1,1);
+output.accessibleName="Output";
+output.onPaint=({graphics:g,width:w,height:h})=>{
+    g.fillRect(0,0,w,h,0x161f2c);
+    diagnostics.slice(-Math.max(1,Math.floor(h/20))).forEach((text,i)=>g.text(6,16+20*i,text,0xe5edf6,14));
+};
+
+owner.controls=[...panels.controls,strip,...views,inspector,output,design.surface,
+                ...editor.controls,...nav.controls,...bar.controls];
+owner.onLayout=(w,h)=>{
+    const {center,project,toolbox,properties,output:area}=panels.layout(w,h,bar.height);
+    const {x,y,width,height}=center;
+    bar.layout(w,h);
+    nav.layout(toolbox,project);
+    strip.setBounds(x,y,width,28);
+    const content=Math.max(0,height-54);
+    design.surface.setBounds(x,y+28,width,content);
+    if (current?.tab?.view==="code") editor.layout(x,y+28,width,content);
+    views.forEach((b,i)=>{
+        b.visible=!!current?.tab?.form;
+        b.setBounds(x+i*80,y+28+content,78,25);
+    });
+    inspector.setBounds(properties.x,properties.y,properties.width,properties.height);
+    output.setBounds(area.x,area.y,area.width,area.height);
+};
+owner.onKeyDown=(e:KeyEvent)=>{
+    const code=e.code;
+    let action:Command|undefined;
+    if (code===63) action="run";
+    else if (code===88 && current?.tab?.form) action=current.tab.view==="code"?"design":"code";
+    else if (e.ctrl && code===15) {
+        attempt(()=>current?.cycle(e.shift?-1:1));
+        return true;
+    } else if (e.ctrl) {
+        action=({31:e.shift?"saveAll":"save",17:"closeTab",44:e.shift?"redo":"undo",21:"redo",49:"new",24:"open"} as Record<number,Command>)[code];
+    }
+    if (action) { if (!e.repeat) execute(action); return true; }
+    return bar.shortcuts(e) || (current?.tab?.view==="code" && editor.shortcuts(e));
+};
+owner.onClosing=e=>{
+    e.cancel=true;
+    attempt(()=>{
+        if (current && !current.close()) return;
+        panels.save();
+        e.cancel=false;
+    });
+};
+owner.show();
+function checkpoint() {
+    if (!owner.visible) return;
+    if (!prompting) {
+        panels.save();
+        try { if (current?.session.dirty) current.session.snapshot(); }
+        catch (e) {status("Recovery: "+String(e));}
+    }
+    Application.timer(owner.peer,10000,checkpoint);
+}
+checkpoint();
+status("Ready");
+if (scriptArgs[1]) attempt(()=>load(scriptArgs[1],false));
+else attempt(()=>nav.startup());
