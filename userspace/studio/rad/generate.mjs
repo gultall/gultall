@@ -176,6 +176,8 @@ export function generate(project, palette, inputs) {
             if (popup) initialize.push(`body.contextMenu = ${popup};`);
             roots=[...bars,"body"];
         }
+        // Form.showMenu requires ownership even for zero-sized popup controls.
+        for (const c of components) if (c.type==="PopupMenu") roots.push(controls.get(c.id));
         if (actions.length || menu) {
             const dispatch=`ui.dispatchShortcut(${list(actions.map(a=>a.id))}, e)`;
             initialize.push("this.onKeyDown = e => "+(menu?menu+".shortcuts(this,e) || ":"")+dispatch+";");
