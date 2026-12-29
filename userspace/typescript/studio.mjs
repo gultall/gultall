@@ -1,0 +1,162 @@
+// One compiler service per IDE worker. Inputs are data, including files that
+// look like modules. Only fixed, installed SDK paths are imported here.
+import * as std from "std";
+import {openSnapshot} from "./compiler.mjs";
+import {parseProject} from "../rad/project.js";
+import {generate, registry} from "../rad/generate.mjs";
+import {palette} from "../gultall/palette.js";
+
+// The QuickJS build has no ICU. The language service sorts completion names
+// with Intl.Collator. Supply deterministic ordinal ordering only in this
+// worker, leaving user programs and compiler input declarations unchanged.
+globalThis.Intl ??= {Collator:class {
+    compare=(a,b)=>a===b?0:a<b?-1:1;
+}};
+
+let compiler, previous = new Map(), revision;
+function load(files) {
+    const result = parseProject(files, registry(palette));
+    if (!result.ok) throw Error(result.error.path + ": " + result.error.message);
+    const project = result.value;
+    const inputs = new Map([...project.modules].map(path => [path,files.get(path)]));
+    generate(project, palette, inputs);
+    if (!compiler || inputs.size !== previous.size || [...inputs.keys()].some(p=>!previous.has(p))) {
+        compiler?.dispose();
+        compiler = undefined;
+        compiler = openSnapshot(inputs, false, {appPackage:true});
+        revision = 0;
+    } else {
+        for (const [path,text] of inputs) {
+            if (previous.get(path) === text) continue;
+            revision = compiler.request({op:"edit",path,text,revision}).revision;
+        }
+    }
+    previous = inputs;
+    return project;
+}
+
+function rename(ts, service, project, files, query) {
+    const {form, control, name, handlers} = query;
+    const design = project.designs.get(form);
+    const items = [];
+    function walk(node) {
+        for (const child of node.children ?? []) {items.push(child); walk(child);}
+    }
+    walk(design);
+    const target = items.find(c=>c.id===control);
+    if (!target || !/^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u.test(name) ||
+        ["constructor","__proto__"].includes(name)) throw Error("Invalid control name");
+    const module = "/project/" + query.path;
+    const program = service.getProgram();
+    const checker = program.getTypeChecker();
+    const owner = checker.getSymbolAtLocation(program.getSourceFile(module));
+    let cls = owner && checker.getExportsOfModule(owner).find(s=>s.name==="default");
+    if (cls?.flags & ts.SymbolFlags.Alias) cls = checker.getAliasedSymbol(cls);
+    if (!(cls?.flags & ts.SymbolFlags.Class)) throw Error("Expected a default form class");
+    const type = checker.getDeclaredTypeOfSymbol(cls);
+    const replacements = [], bindings = [], renamed = new Map();
+    function symbol(before, after, member) {
+        const old = type.getProperty(before);
+        const decl = old?.valueDeclaration;
+        const expected = member ? module : module.replace(/\.ts$/, ".generated.ts");
+        if (!decl?.name || decl.getSourceFile().fileName!==expected ||
+            !(member ? ts.isMethodDeclaration(decl) : ts.isPropertyDeclaration(decl)))
+            throw Error("Cannot identify " + before);
+        if (type.getProperty(after) || [...renamed.values()].includes(after))
+            throw Error("Name already used: " + after);
+        const locations = service.findRenameLocations(expected,decl.name.getStart(),false,false,false);
+        if (!locations?.length) throw Error("Could not rename " + before);
+        renamed.set(before,after);
+        for (const {fileName,textSpan:{start,length}} of locations) {
+            const path = fileName.replace(/^\/project\//,"");
+            if (!project.modules.has(path)) continue; // regenerated on the next request
+            if (files.get(path).slice(start,start+length)!==before)
+                throw Error("Unsupported name spelling in " + path);
+            replacements.push({path,start,length,text:after});
+        }
+    }
+    symbol(target.name,name,false);
+    if (handlers) for (const binding of design.bindings) {
+        if (binding.source!==control || !binding.handler.startsWith(target.name+"_")) continue;
+        if (!renamed.has(binding.handler))
+            symbol(binding.handler,name+binding.handler.slice(target.name.length),true);
+    }
+    // Shared methods keep every binding to the same symbol.
+    for (const b of design.bindings) if (renamed.has(b.handler))
+        bindings.push({id:b.id,handler:renamed.get(b.handler)});
+    replacements.sort((a,b)=>b.start-a.start);
+    return {replacements,bindings};
+}
+
+function query(q) {
+    const files = new Map(q.files);
+    const project = load(files);
+    const {path,offset,op} = q;
+    const source = files.get(path);
+    if (!project.modules.has(path) || !Number.isInteger(offset) || offset<0 || offset>source.length)
+        throw Error("Invalid editor location");
+    if (op==="check") {
+        const {diagnostics} = compiler.request({op,revision});
+        return {items:diagnostics.slice(0,256).map(d=>{
+            const p = d.path?.replace(/\.generated\.ts$/, ".ts");
+            const where = p===d.path && d.line!=null ? ":"+(d.line+1)+":"+(d.column+1) : "";
+            return {path:p,offset:p===d.path ? d.offset : 0,
+                label:(p??"Project")+where+" TS"+(d.code??"")+" "+d.message.split("\n")[0].slice(0,300)};
+        })};
+    }
+    return compiler.inspect((ts, service)=>{
+        const file = "/project/"+path;
+        if (op==="rename") return rename(ts,service,project,files,q);
+        if (op==="complete") {
+            const prefix = /[$\p{ID_Continue}]*$/u.exec(source.slice(0,offset))[0];
+            const entries = service.getCompletionsAtPosition(file,offset,{})?.entries??[];
+            return {items:entries.filter(e=>e.name.toLowerCase().startsWith(prefix.toLowerCase()))
+                .slice(0,256).map(e=>({label:e.name,start:offset-prefix.length,end:offset}))};
+        }
+        if (op==="signature") {
+            const info=service.getSignatureHelpItems(file,offset,{});
+            const display=ts.displayPartsToString;
+            if (!info) return {items:[]};
+            const s=info.items[info.selectedItemIndex];
+            return {items:[{label:display(s.prefixDisplayParts)+s.parameters.map(p=>display(p.displayParts))
+                .join(display(s.separatorDisplayParts))+display(s.suffixDisplayParts)}]};
+        }
+        if (op==="definition") {
+            return {items:(service.getDefinitionAtPosition(file,offset)??[]).map(d=>{
+                const name=d.fileName.replace(/^\/project\//,"");
+                if (name.endsWith(".generated.ts"))
+                    return {label:d.name+" (generated form member)",path:name.replace(/\.generated\.ts$/,".ts"),offset:0};
+                return {label:d.name+" in "+name,path:name,offset:d.textSpan.start};
+            })};
+        }
+        if (op==="members") {
+            const items=[];
+            const src=service.getProgram().getSourceFile(file);
+            function visit(node) {
+                if ((ts.isFunctionDeclaration(node)||ts.isMethodDeclaration(node)||
+                     ts.isGetAccessor(node)||ts.isSetAccessor(node)||
+                     ((ts.isVariableDeclaration(node)||ts.isPropertyDeclaration(node))&&node.initializer&&
+                      (ts.isArrowFunction(node.initializer)||ts.isFunctionExpression(node.initializer)))) && node.name) {
+                    items.push({label:node.name.getText(src),path,offset:node.name.getStart(src)});
+                }
+                ts.forEachChild(node,visit);
+            }
+            visit(src);
+            return {items};
+        }
+        throw Error("Unknown editor command");
+    });
+}
+
+for (;;) {
+    const line=std.in.getline();
+    if (line===null) break;
+    let id,version,reply;
+    try {
+        const request=JSON.parse(line);
+        ({id,version}=request);
+        reply=query(request);
+    } catch (err) { reply={error:String(err)}; }
+    std.out.puts(JSON.stringify({id,version,...reply})+"\n");
+    std.out.flush();
+}

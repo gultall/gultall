@@ -4,6 +4,7 @@
 #include "qjs_app.h"
 #include "qjs_window.h"
 #include "studio_run.h"
+#include "studio_analysis.h"
 
 static JSValue home(JSContext *ctx, JSValueConst self) {
     const char *path = getenv("HOME");
@@ -197,9 +198,11 @@ static int run(JSContext *ctx, int argc, char **argv) {
     static const char entry[] = "import '/usr/share/gultall/studio.js';";
     JSValue module = JS_Eval(ctx, entry, sizeof(entry)-1, "<app-studio>",
                              JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    struct analysis_host analysis = {0};
     QJSAppHooks hooks = {.poll = qjs_window_poll, .preferences = qjs_window_preferences,
-                         .request = studio_build};
+                         .opaque = &analysis, .request = studio_request};
     int status = JS_IsException(module) ? -1 : qjs_app_run(ctx, module, &hooks);
+    analysis_close(&analysis);
     qjs_window_destroy(ctx);
     return status;
 }

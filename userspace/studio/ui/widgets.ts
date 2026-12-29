@@ -294,6 +294,18 @@ export class TextBox extends Canvas {
         this.reveal=true;
         this.refresh();
     }
+    get selectionAnchor():number { return this.anchor; }
+    get selectionCaret():number { return this.caret; }
+    get leftOffset():number { return this.left; }
+    restoreSelection(anchor:number,caret:number,top:number,left:number):void {
+        this.select(anchor,caret);
+        this.topLine=top;
+        this.left=left;
+        this.reveal=false;
+    }
+    protected paintLine(g:Graphics,x:number,y:number,text:string,_line:number):void {
+        g.text(x,y,text,ink,this.fontSize);
+    }
     get selectionStart():number { return Math.min(this.anchor,this.caret); }
     get selectionEnd():number { return Math.max(this.anchor,this.caret); }
     get selectedText():string {
@@ -395,7 +407,7 @@ export class TextBox extends Canvas {
                     const l=width(chars.slice(0,a).join("")),r=width(chars.slice(0,b).join(""));
                     field.fillRect(x+l,y,r-l,this.row,selected);
                 }
-                field.text(x,y+this.fontSize,text,ink,this.fontSize);
+                this.paintLine(field,x,y+this.fontSize,text,i);
                 if (focused && i===line) field.fillRect(x+pos,y,1,this.row,ink);
                 // Match the caret's whole-prefix rounding. Skip the scrolled
                 // prefix with a binary search before measuring visible stops.

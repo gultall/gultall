@@ -1,0 +1,289 @@
+import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
+import type {Workspace,CodeEditor} from "./contract.js";
+import type {Control,Design} from "./project.js";
+import {eventHandler} from "./handler.js";
+import {SourceEditor} from "./syntax.js";
+
+interface Result {label:string;path?:string;offset?:number;start?:number;end?:number}
+interface Reply {
+    id:number;version:number;error?:string;items?:Result[];
+    replacements?:{path:string;start:number;length:number;text:string}[];
+    bindings?:{id:string;handler:string}[];
+}
+declare const Application:{request(peer:number,line:string,done:(error:number,data:string)=>void):number};
+
+function sources(design:Design):(Design|Control)[] {
+    const all:(Design|Control)[]=[design];
+    function visit(children:Control[]) {
+        for (const c of children) {all.push(c);visit(c.children??[]);}
+    }
+    visit(design.children);
+    return all;
+}
+
+function scalar(text:string,index:number):number {
+    return Array.from(text.slice(0,index).replace(/\r\n?/g,"\n")).length;
+}
+
+function combo(id:number,name:string) {
+    const box=new ComboBox(id,0,0,1,1);
+    box.accessibleName=name;
+    return box;
+}
+
+type State=[number,number,number,number];
+type Mode="none"|"find"|"replace"|"rename"|"results";
+const commands=["Code","Members","Check","Complete","Signature","Definition","Find","Replace","Rename control"];
+
+export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
+    const editor=new SourceEditor(300,0,0,1,1);
+    const objects=combo(301,"Object"),events=combo(302,"Event and bound handler");
+    const bind=new Button(303,0,0,1,1,"+");
+    bind.accessibleName="Create or open handler";
+    const command=combo(304,"Code commands");
+    command.items=commands;
+    command.selectedIndex=0;
+    const results=combo(305,"Compiler results");
+    const field=new TextBox(306,0,0,1,1),replacement=new TextBox(307,0,0,1,1);
+    replacement.accessibleName="Replace with";
+    const apply=new Button(308,0,0,1,1),next=new Button(309,0,0,1,1,"Next");
+    const close=new Button(310,0,0,1,1,"×");
+    const controls:Canvas[]=[objects,events,bind,command,editor,field,replacement,results,next,apply,close];
+    const states=new Map<string,State>();
+    let path="",lineBreak="\n",mode:Mode="none",serial=0,waiting=false;
+    let listed:(Control|Design)[]=[],eventNames:string[]=[];
+    let selectResult:((index:number)=>void)|undefined;
+    function remember() {
+        if (path) states.set(path,[editor.selectionAnchor,editor.selectionCaret,editor.topLine,editor.leftOffset]);
+    }
+    function hide() {
+        remember();
+        path="";
+        serial++;
+        mode="none";
+        selectResult=undefined;
+        for (const c of controls) {c.dismissPopup();c.visible=false;}
+    }
+    function shelf(value:Mode) {
+        mode=value;
+        results.visible=value==="results";
+        field.visible=value==="find" || value==="rename" || value==="replace";
+        replacement.visible=value==="replace";
+        next.visible=value==="replace";
+        apply.visible=close.visible=value!=="none";
+        apply.text=value==="rename"?"Rename":value==="replace"?"Replace":value==="find"?"Find":"Go";
+        field.accessibleName=value==="rename"?"Control name":"Find";
+        if (value!=="results") selectResult=undefined;
+        if (path) editor.invalidate();
+    }
+    function object() { return listed[objects.selectedIndex]; }
+    function listEvents() {
+        const ws=host(),selected=object();
+        if (!ws || !selected) return;
+        eventNames="type" in selected?palette[selected.type]?.events??[]:["closing"];
+        events.items=eventNames.map(name=>{
+            const bound=ws.design.bindings.find(b=>b.source===selected.id && b.event===name);
+            return name+(bound?" → "+bound.handler:" (unbound)");
+        });
+        events.selectedIndex=eventNames.length?0:-1;
+        bind.enabled=events.enabled=eventNames.length>0;
+        events.invalidate();
+    }
+    function open(file:string,position?:number) {
+        hide();
+        const ws=host()!,text=ws.files.get(file);
+        if (text===undefined) throw Error("Missing source "+file);
+        path=file;
+        lineBreak=text.match(/\r\n?|\n/)?.[0]??"\n";
+        editor.text=text;
+        editor.visible=command.visible=true;
+        const pos=position===undefined?undefined:scalar(text,position);
+        if (pos!==undefined) editor.select(pos,pos);
+        else editor.restoreSelection(...(states.get(path)??[0,0,0,0]));
+        listed=ws.path.endsWith(".form.json")?sources(ws.design):[];
+        objects.visible=events.visible=bind.visible=!!listed.length;
+        objects.items=listed.map(o=>o.name);
+        const id=ws.selectedControl?.();
+        objects.selectedIndex=Math.max(0,listed.findIndex(o=>o.id===id));
+        listEvents();
+    }
+    function focus() { editor.focus(); }
+    function editEvent(create:boolean) {
+        const ws=host(),item=object(),name=eventNames[events.selectedIndex];
+        if (ws && item && name) eventHandler(ws,item,name,create);
+    }
+    objects.onChange=()=>{
+        const o=object();
+        host()?.inspect(o && "type" in o?o:undefined);
+        listEvents();
+        if (mode==="rename") shelf("none");
+    };
+    events.onChange=()=>editEvent(false);
+    bind.onClick=()=>editEvent(true);
+
+    function raw():string {return editor.text.replaceAll("\n",lineBreak);}
+    function offset():number {
+        return Array.from(editor.text).slice(0,editor.selectionCaret).join("").replaceAll("\n",lineBreak).length;
+    }
+    editor.onChange=()=>{
+        serial++;
+        if (mode==="results") shelf("none");
+        host()?.sourceChanged(path,raw());
+    };
+    function show(items:Result[],choose:(i:number)=>void) {
+        results.items=items.map(i=>i.label);
+        results.selectedIndex=0;
+        results.topIndex=0;
+        selectResult=choose;
+        shelf("results");
+        results.focus();
+        host()?.status(items[0].label);
+    }
+    results.onChange=()=>host()?.status(results.items[results.selectedIndex]);
+    function query(op:string,extra:object={},done?:(reply:Reply)=>void) {
+        const ws=host();
+        if (!ws || !path) return;
+        if (waiting) return ws.status("TypeScript is busy. Retry shortly.");
+        const id=++serial,version=ws.revision,point=offset();
+        const request=JSON.stringify({op,path,id,version,offset:point,files:[...ws.files],...extra});
+        waiting=true;
+        ws.status("TypeScript • "+op+"…");
+        try {
+            Application.request(ws.owner.peer,"\x1e"+request+"\n",(error,data)=>{
+                waiting=false;
+                if (id!==serial || ws!==host() || version!==ws.revision) return;
+                try {
+                    if (error) throw Error("Language service unavailable ("+error+"). Retry.");
+                    const r:Reply=JSON.parse(data);
+                    if (id!==r.id || version!==r.version) throw Error("Unexpected reply");
+                    if (r.error) throw Error(r.error);
+                    if (done) return done(r);
+                    const items=r.items??[];
+                    if (!items.length) return ws.status(op==="check"?"No errors":"No results");
+                    const go=(i:number)=>{
+                        if (id!==serial || ws.revision!==version) return;
+                        const item=items[i];
+                        if (item.path && ws.files.has(item.path)) {
+                            ws.edit(item.path,item.offset);
+                            ws.status(item.label);
+                        } else if (item.start!==undefined && item.end!==undefined) {
+                            if (offset()!==point) return ws.status("Caret moved. Request completion again.");
+                            const text=ws.files.get(path)!;
+                            editor.select(scalar(text,item.start),scalar(text,item.end));
+                            editor.replaceSelection(item.label);
+                            shelf("none");
+                            focus();
+                        } else ws.status(item.label);
+                    };
+                    if (op==="definition" && items.length===1) go(0);
+                    else if (op==="signature") {
+                        const lines=items[0].label.match(/.{1,44}/gu)??[];
+                        MessageBox.show(ws.owner,lines.slice(0,8).join("\n"),{title:"Signature"});
+                    } else show(items,go);
+                } catch (e) {ws.status(String(e));}
+            });
+        } catch (e) {waiting=false;ws.status(String(e));}
+    }
+    function rename() {
+        const ws=host(),target=object(),name=field.text;
+        if (!ws || !target || !("type" in target) || target.name===name) return;
+        const bindings=ws.design.bindings.filter(b=>b.source===target.id && b.handler.startsWith(target.name+"_"));
+        const answer=bindings.length?MessageBox.show(ws.owner,"Rename matching handlers too?",{
+            title:"Rename "+target.name,buttons:"yesNo"}):"no";
+        if (answer!=="yes" && answer!=="no") return;
+        query("rename",{form:ws.path,control:target.id,name,handlers:answer==="yes"},r=>{
+            const changes=new Map<string,string>();
+            for (const {path,start,length,text} of r.replacements!) {
+                const old=changes.get(path)??ws.files.get(path)!;
+                changes.set(path,old.slice(0,start)+text+old.slice(start+length));
+            }
+            for (const [file,text] of changes) ws.files.set(file,text);
+            for (const update of r.bindings!) ws.design.bindings.find(b=>b.id===update.id)!.handler=update.handler;
+            target.name=name;
+            ws.changed();
+            ws.edit(path);
+            ws.status("Renamed control to "+name);
+        });
+    }
+    function find(replace=false) {
+        if (!field.text) return;
+        if (replace && editor.selectedText===field.text) editor.replaceSelection(replacement.text);
+        const from=Array.from(editor.text).slice(0,editor.selectionEnd).join("").length;
+        let at=editor.text.indexOf(field.text,from);
+        if (at<0) at=editor.text.indexOf(field.text);
+        if (at<0) return host()?.status("No matches");
+        editor.select(scalar(editor.text,at),scalar(editor.text,at+field.text.length));
+        focus();
+    }
+    function perform() {
+        if (mode==="results") selectResult?.(results.selectedIndex);
+        else if (mode==="rename") rename();
+        else find(mode==="replace");
+    }
+    apply.onClick=perform;
+    next.onClick=()=>find();
+    close.onClick=()=>{shelf("none");focus();};
+    function execute(action:string) {
+        if (action==="Rename control") {
+            const item=object();
+            if (!item || !("type" in item)) return host()?.status("Select a control first");
+            field.text=item.name;
+            shelf("rename");
+        } else if (action==="Find" || action==="Replace") {
+            field.text=editor.selectedText;
+            shelf(action==="Find"?"find":"replace");
+        } else {
+            if (action!=="Code") query(action.toLowerCase());
+            return;
+        }
+        field.select(0,Array.from(field.text).length);
+        field.focus();
+    }
+    command.onChange=()=>{
+        const action=commands[command.selectedIndex];
+        command.selectedIndex=0;
+        execute(action);
+    };
+    function shortcuts(e:KeyEvent):boolean {
+        const active=host()?.owner.activeControl;
+        if (e.code===1 && mode!=="none") {shelf("none");focus();return true;}
+        if (e.code===28 && (active===results || active===field || active===replacement)) {
+            perform();return true;
+        }
+        if (e.code===60) {execute("Rename control");return true;}
+        if (e.ctrl) {
+            const action=({57:e.shift?"Signature":"Complete",33:"Find",35:"Replace",
+                           34:"Definition",50:"Members",65:"Check"} as Record<number,string>)[e.code];
+            if (action) {execute(action);return true;}
+        }
+        if (active!==editor) return false;
+        if (e.code===15 && !e.shift) {editor.replaceSelection("    ");return true;}
+        if (e.code===28 || e.code===96) {
+            const before=Array.from(editor.text).slice(0,editor.selectionStart).join("").split("\n").at(-1)!;
+            const indent=/^[ \t]*/.exec(before)![0]+(before.trimEnd().endsWith("{")?"    ":"");
+            editor.replaceSelection("\n"+indent);
+            return true;
+        }
+        return false;
+    }
+    function layout(x:number,y:number,w:number,h:number) {
+        const a=Math.floor(w*.35),b=Math.floor(w*.4);
+        const c=Math.max(0,w-a-b-30);
+        objects.setBounds(x,y,a,24);
+        events.setBounds(x+a,y,b,24);
+        bind.setBounds(x+a+b,y,Math.min(30,w-a-b),24);
+        command.setBounds(x+w-c,y,c,24);
+        const bottom=mode==="none"?0:27;
+        editor.setBounds(x,y+26,w,Math.max(0,h-26-bottom));
+        const top=y+h-bottom;
+        const usable=Math.max(0,w-109);
+        const size=mode==="replace"?Math.max(0,Math.floor((usable-54)/2)):usable;
+        field.setBounds(x,top,size,24);
+        replacement.setBounds(x+size,top,size,24);
+        next.setBounds(x+size*2,top,54,24);
+        results.setBounds(x,top,usable,24);
+        apply.setBounds(x+usable,top,81,24);
+        close.setBounds(x+usable+81,top,28,24);
+    }
+    return {controls,layout,open,hide,focus,shortcuts,reset(){hide();states.clear();editor.text="";}};
+}

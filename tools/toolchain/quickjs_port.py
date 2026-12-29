@@ -20,6 +20,7 @@ INPUTS = (Path(__file__), SHELL, DEBUG, DEBUG.with_suffix(".h"), APP, APP.with_s
           WINDOW, WINDOW.with_suffix(".h"), CANVAS, CANVAS.with_suffix(".h"),
           RAD, STUDIO, RAD.with_name("rad_project.h"), STUDIO.with_name("studio_run.h"),
           *(RAD.with_name(h + ".h") for h in ("launch", "input", "diagnostic", "native_file")),
+          STUDIO.with_name("studio_analysis.h"),
           RUNNER, VALIDATOR, APP.parent / "gultall_format.h", APP.parent / "gultall.h")
 
 

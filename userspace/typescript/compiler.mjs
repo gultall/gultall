@@ -177,7 +177,7 @@ export function openSnapshot(inputs, declaration = false, {appPackage = false} =
         }
         return {revision, diagnostics, outputs, ...(debug && {probes})};
     }
-    return {request, dispose: () => service.dispose()};
+    return {request, inspect: visit => visit(ts, service), dispose: () => service.dispose()};
 }
 
 // Inspect the emitted graph after the compiler has erased type imports.
