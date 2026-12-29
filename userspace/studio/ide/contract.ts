@@ -14,6 +14,7 @@ export interface Workspace {
     save():void;
     changed():void;
     sourceChanged(path:string,text:string):void;
+    selectedControl?():string|undefined;
     inspect(control?:Control):void;
     edit(path:string, position?:number):void;
     status(message:string):void;

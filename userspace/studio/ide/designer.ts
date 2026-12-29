@@ -27,24 +27,39 @@ function create(ws:Workspace,type:Tool,bounds:Bounds):Control {
             tabIndex:children.length,properties:{text:type==="Button"?"Button "+n:""}};
 }
 
-export function designer(ws:Workspace):Designer {
-    const surface=new Canvas(1,0,0,ws.form.width,ws.form.height-24,3);
+export function designer(active:()=>Workspace):Designer {
+    const surface=new Canvas(40,0,0,460,320);
     let selected:Control|undefined, gesture:Gesture|undefined;
     let preview:Bounds|undefined, drop:Bounds|undefined, armed:Tool|undefined;
     let last:{id:string; x:number; y:number}|undefined;
-    const width=()=>Math.min(ws.design.size[0],surface.bounds.width);
-    const height=()=>Math.min(ws.design.size[1]-24,surface.bounds.height);
-    const refresh=()=>{ if (ws.form.visible) surface.invalidate(); };
+    let sx=0,sy=0;
+    let sizing:{x:number;y:number;w:number;h:number}|undefined;
+    let extent:[number,number]|undefined;
+    const width=()=>extent?.[0]??active().design.size[0];
+    const height=()=>(extent?.[1]??active().design.size[1])-24;
+    const refresh=()=>surface.invalidate();
+    function restore(x:number,y:number) {
+        cancel();
+        sx=x;
+        sy=y;
+    }
+    function constrain() {
+        sx=clamp(sx,0,width()+36-surface.bounds.width);
+        sy=clamp(sy,0,height()+60-surface.bounds.height);
+    }
     function select(control?:Control) {
         selected=control;
-        ws.inspect(control);
+        active().inspect(control);
         refresh();
     }
     function cancel() {
-        gesture=preview=drop=armed=last=undefined;
+        sizing=extent=gesture=preview=drop=armed=last=undefined;
         refresh();
     }
     function place(type:Tool,x:number,y:number,commit:boolean) {
+        const ws=active();
+        x+=sx-12;
+        y+=sy-36;
         const w=width(), h=height();
         drop=undefined;
         if (x>=0 && y>=0 && x<w && y<h && w>=40 && h>=24) {
@@ -68,47 +83,53 @@ export function designer(ws:Workspace):Designer {
     }
 
     function tool(type:Tool,id:number,y:number):Canvas {
-        const item=new Button(id,10,y,148,36,type,1);
-        let offset:[number,number]|undefined;
+        const item=new Button(id,6,y,96,32,type);
+        let pressed=false;
         item.onPointerDown=e=>{
-            if (e.code!==272 || !ws.form.visible) return;
+            if (e.code!==272 || !surface.visible) return;
             cancel();
-            const [tx,ty]=ws.toolbox.placement(),[fx,fy]=ws.form.placement();
-            offset=[tx+item.bounds.x-fx,ty+item.bounds.y-fy];
-            ws.status("Drag "+type+" to the form");
+            pressed=true;
+            active().status("Drag "+type+" to the form");
         };
-        item.onPointerMove=e=>{
-            if (offset) place(type,e.x+offset[0],e.y+offset[1],false);
-        };
+        function drag(e:PointerEvent,commit:boolean) {
+            if (pressed && surface.visible) place(type,e.x+item.bounds.x-surface.bounds.x,
+                                                      e.y+item.bounds.y-surface.bounds.y,commit);
+        }
+        item.onPointerMove=e=>drag(e,false);
         item.onPointerUp=e=>{
-            if (!offset) return;
-            const [dx,dy]=offset;
-            offset=undefined;
-            if (!ws.form.visible) return;
-            if (e.inside) {
-                armed=type;
-                ws.status("Click the form to add "+type);
-                drop=undefined;
-                refresh();
-            } else place(type,e.x+dx,e.y+dy,true);
+            if (pressed && surface.visible && e.inside) item.onClick?.({...e,type:"click"});
+            else drag(e,true);
+            pressed=false;
         };
-        item.onPointerCancel=()=>{offset=undefined;cancel();};
-        item.onClick=()=>{armed=type;ws.status("Click the form to add "+type);};
+        item.onPointerCancel=()=>{pressed=false;cancel();};
+        item.onClick=()=>{
+            if (!surface.visible) return;
+            cancel();
+            armed=type;
+            active().status("Click the form to add "+type);
+        };
         return item;
     }
-    const tools=[tool("TextBox",1,12),tool("Button",2,56),
-        new Label(3,10,110,148,22,"Drag onto form"),
-        new Label(4,10,136,148,22,"Resize at corner"),
-        new Label(5,10,162,148,22,"Double-click to"),
-        new Label(6,10,182,148,22,"edit button code")];
-
-    surface.onPaint=({graphics:g,form})=>{
+    const tools=[tool("TextBox",41,6),tool("Button",42,44)];
+    surface.onPaint=({graphics:g,form,width:vw,height:vh})=>{
+        const ws=active();
+        constrain();
         const w=width(),h=height();
+        g.fillRect(0,0,vw,vh,0x101722);
         if (w<=0 || h<=0) return;
-        const page=g.clip(0,0,w,h);
+        const frame=g.viewport(9-sx,9-sy,w+6,h+30);
+        frame.fillRect(0,0,w+6,h+30,0x607994);
+        frame.fillRect(1,1,w+4,25,0x274c79);
+        frame.text(9,18,ws.design.name,0xffffff);
+        frame.text(Math.max(0,w-24),18,"×",0xffffff);
+        const page=g.viewport(12-sx,36-sy,w,h);
         page.fillRect(0,0,w,h,0x192332);
-        for (let y=8;y<h;y+=16)
-            for (let x=8;x<w;x+=16) page.fillRect(x,y,1,1,0x495c75);
+        for (let y=8+16*Math.floor(sy/16);y<Math.min(h,sy+vh);y+=16)
+            for (let x=8+16*Math.floor(sx/16);x<Math.min(w,sx+vw);x+=16)
+                page.fillRect(x,y,1,1,0x495c75);
+        g.fillRect(w+8-sx,h+32-sy,10,10,0x91d5ff);
+        if (w+36>vw) g.fillRect(Math.floor(sx*vw/(w+36)),vh-4,Math.max(6,Math.floor(vw*vw/(w+36))),4,0x779bbb);
+        if (h+60>vh) g.fillRect(vw-4,Math.floor(sy*vh/(h+60)),4,Math.max(6,Math.floor(vh*vh/(h+60))),0x779bbb);
 
         // Invoke only the stock painter with a local, clipped frame. No
         // project modules, event bindings or arbitrary properties run here.
@@ -132,21 +153,34 @@ export function designer(ws:Workspace):Designer {
 
     surface.onPointerDown=e=>{
         if (e.code!==272) return;
-        const {x,y}=e;
+        const x=e.x+sx-12,y=e.y+sy-36;
+        if (x>=width()-4 && x<width()+6 && y>=height()-4 && y<height()+6) {
+            cancel();
+            select();
+            sizing={x:e.x,y:e.y,w:width(),h:height()+24};
+            return;
+        }
+        if (x<0 || y<0 || x>=width() || y>=height()) {select(); return;}
         if (armed) {
             place(armed,x,y,true);
             return;
         }
-        const control=[...ws.design.children].reverse().find(c=>{
+        const control=[...active().design.children].reverse().find(c=>{
             const [l,t,w,h]=c.bounds;
             return x>=l && y>=t && x<l+w && y<t+h;
         });
         select(control);
         if (!control) { last=undefined; return; }
         const [l,t,w,h]=control.bounds;
-        gesture={control,x,y,before:control.bounds,resize:x>=l+w-10 && y>=t+h-10};
+        gesture={control,x:e.x,y:e.y,before:control.bounds,resize:x>=l+w-10 && y>=t+h-10};
     };
     function move(e:PointerEvent) {
+        if (sizing) {
+            const w=clamp(sizing.w+e.x-sizing.x,100,4096);
+            extent=[w,clamp(sizing.h+e.y-sizing.y,80,Math.min(4096,Math.floor(4194304/w)))];
+            refresh();
+            return;
+        }
         if (!gesture) return;
         const dx=e.x-gesture.x,dy=e.y-gesture.y;
         if (!preview && Math.abs(dx)+Math.abs(dy)<3) return;
@@ -159,6 +193,15 @@ export function designer(ws:Workspace):Designer {
     surface.onPointerMove=move;
     surface.onPointerCancel=cancel;
     surface.onPointerUp=e=>{
+        const ws=active();
+        if (sizing) {
+            move(e);
+            ws.design.size=extent!;
+            cancel();
+            ws.changed();
+            select();
+            return;
+        }
         if (!gesture) return;
         move(e);
         const {control,resize}=gesture;
@@ -181,6 +224,17 @@ export function designer(ws:Workspace):Designer {
             }
         } else last=undefined;
     };
-    surface.onKeyDown=e=>{if (e.code===1) cancel();};
-    return {surface,tools,select,run:()=>run(ws),refresh};
+    function scrollBy(x:number,y:number) {
+        if (gesture || sizing) return;
+        sx+=x; sy+=y;
+        constrain();
+        refresh();
+    }
+    surface.onWheel=e=>scrollBy(e.shift?-32*e.code:0,e.shift?0:-32*e.code);
+    surface.onKeyDown=e=>{
+        if (e.code===1) cancel();
+        if (e.code===105 || e.code===106) scrollBy(e.code===105?-32:32,0);
+        if (e.code===103 || e.code===108) scrollBy(0,e.code===103?-32:32);
+    };
+    return {surface,tools,select,run:()=>run(active()),refresh,restore,scroll:()=>[sx,sy]};
 }
