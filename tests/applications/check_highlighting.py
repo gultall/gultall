@@ -155,9 +155,12 @@ def verify(guest, disk, output):
     colors(screen, "typescript-declaration", (KEYWORD, NAME))
     screen.chord("ctrl", "n")
     type_text(guest, "B")  # Solid strokes survive the exact color check.
+    # The previous declaration also has NAME pixels. Wait for plain text first.
+    colors(screen, "typescript-untitled-before", (INK,), (KEYWORD, NAME))
     select_syntax(screen, 8)
-    colors(screen, "typescript-untitled", (NAME,))
+    colors(screen, "typescript-untitled", (NAME,), (KEYWORD,))
     screen.chord("ctrl", "z")
+    colors(screen, "typescript-untitled-undone", (), (KEYWORD, NAME))
     screen.chord("alt", "f4")
     terminal_focus(screen, terminal)
 
