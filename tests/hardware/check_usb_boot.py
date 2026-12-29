@@ -10,7 +10,7 @@ import time
 from uuid import uuid4
 
 import disk_layout
-from tests.desktop.check_launcher_helper import CASCADE_LEFT, launcher
+from tests.desktop.check_launcher_helper import launcher
 from tests.performance.check_profile import TERMINAL_ICON
 from tests.hardware.check_usb_fixture import INTERRUPT_EXHAUSTION
 from tests.kernel.check_keyboard_line import Guest
@@ -66,12 +66,12 @@ def terminal(guest, data, *, hub):
 
 
 def launch_terminal(guest, screen, label):
-    row = screen.search("terminal", TERMINAL_ICON, label + "-search")
+    screen.search("terminal", TERMINAL_ICON, label + "-search")
     # A previous terminal can still have a visible prompt while the
     # new instance starts. Wait for its input seat before sending keys.
     marker = "INPUT seat: attached source"
     count = guest.text().count(marker)
-    screen.click(CASCADE_LEFT + 38, row + 12)
+    screen.key("ret")
     guest.wait(marker, count=count + 1, expected_fault=screen.expected_fault)
     terminal_ready(screen, label)
     time.sleep(.35)
