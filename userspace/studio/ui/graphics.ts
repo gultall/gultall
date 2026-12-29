@@ -7,6 +7,15 @@ type Draw = (op:number, rgb:number, x:number, y:number, w:number, h:number,
              left:number, top:number, width:number, height:number,
              data?:string | ArrayBuffer) => number;
 
+// IDs mirror PUI_ICON_* in ui.h. Artwork is rendered by the same native
+// painter as menu items, including its disabled mask.
+export const SystemIcons=Object.freeze({
+    generic:0,cut:1,copy:2,paste:3,folder:4,new:5,save:6,trash:7,exit:8,
+    information:9,settings:10,undo:11,pointer:12,textBox:13,button:14,form:15,
+    module:16,viewCode:17,viewDesigner:18,run:19,redo:20,saveAll:21,
+});
+export type SystemIcon=typeof SystemIcons[keyof typeof SystemIcons];
+
 export class Graphics {
     constructor(private readonly draw:Draw, private readonly left:number,
                 private readonly top:number, private readonly width:number,
@@ -42,6 +51,10 @@ export class Graphics {
 
     line(x:number,y:number,toX:number,toY:number,color:number):void {
         this.submit(1,color,x,y,toX,toY);
+    }
+
+    icon(x:number,y:number,icon:SystemIcon,enabled=true):void {
+        this.submit(7,0,x,y,icon,enabled?1:0);
     }
 
     image(x:number,y:number,width:number,height:number,rgba:ArrayBuffer):void {

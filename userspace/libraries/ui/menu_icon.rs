@@ -18,12 +18,22 @@ pub enum MenuIcon<'a> {
     Information,
     Settings,
     Undo,
+    Pointer,
+    TextBox,
+    Button,
+    Form,
+    Module,
+    ViewCode,
+    ViewDesigner,
+    Run,
+    Redo,
+    SaveAll,
     Custom(&'a [u8; ART_BYTES]),
 }
 
 impl MenuIcon<'_> {
     // Stable IDs shared by hosted C forms and tray messages.
-    const STANDARD: [Self; 12] = [
+    const STANDARD: [Self; 22] = [
         Self::Generic,
         Self::Cut,
         Self::Copy,
@@ -36,6 +46,16 @@ impl MenuIcon<'_> {
         Self::Information,
         Self::Settings,
         Self::Undo,
+        Self::Pointer,
+        Self::TextBox,
+        Self::Button,
+        Self::Form,
+        Self::Module,
+        Self::ViewCode,
+        Self::ViewDesigner,
+        Self::Run,
+        Self::Redo,
+        Self::SaveAll,
     ];
     pub fn standard(id: u8) -> Option<Self> {
         Self::STANDARD.get(id as usize).copied()
@@ -155,6 +175,85 @@ pub fn draw(
             r(2, 6, 10, 2, blue);
             r(11, 7, 2, 5, blue);
         }
+        MenuIcon::Pointer => {
+            for i in 0..10 {
+                r(2, i, i + 1, 1, paper);
+            }
+            for i in 0..5 {
+                r(2, 9 + i, 5 - i, 1, paper);
+                r(6 + i / 2, 9 + i, 2, 1, blue);
+            }
+        }
+        MenuIcon::TextBox => {
+            r(0, 2, 14, 10, blue);
+            r(1, 3, 12, 8, dark);
+            r(3, 4, 5, 1, paper);
+            r(5, 5, 1, 4, paper);
+            r(3, 9, 5, 1, paper);
+            r(10, 3, 1, 8, gold);
+        }
+        MenuIcon::Button => {
+            r(0, 2, 14, 10, paper);
+            r(1, 3, 13, 9, dark);
+            r(1, 3, 12, 8, blue);
+            r(4, 6, 6, 2, dark);
+        }
+        MenuIcon::Form | MenuIcon::ViewDesigner => {
+            r(0, 1, 14, 12, blue);
+            r(1, 4, 12, 8, dark);
+            r(11, 2, 2, 1, paper);
+            if icon == MenuIcon::ViewDesigner {
+                for x in [2, 10] {
+                    for y in [5, 9] {
+                        r(x, y, 2, 2, gold);
+                    }
+                }
+                r(5, 7, 4, 2, paper);
+            } else {
+                r(2, 5, 10, 2, paper);
+                r(7, 8, 5, 3, blue);
+            }
+        }
+        MenuIcon::Module => {
+            r(2, 0, 10, 14, paper);
+            for row in [2, 4, 8, 10] {
+                r(3, row, if row == 4 { 5 } else { 8 }, 1, dark);
+            }
+            r(6, 6, 5, 1, blue);
+        }
+        MenuIcon::ViewCode => {
+            for i in 0..4 {
+                for y in [6 - i, 6 + i] {
+                    r(i, y, 2, 1, blue);
+                    r(12 - i, y, 2, 1, blue);
+                }
+            }
+            for y in 0..12 {
+                r(8 - y / 3, y + 1, 1, 1, gold);
+            }
+        }
+        MenuIcon::Run => {
+            for n in 0..6 {
+                r(2, n + 1, n * 2 + 1, 1, 0x52d494);
+                r(2, 12 - n, n * 2 + 1, 1, 0x52d494);
+            }
+        }
+        MenuIcon::Redo => {
+            for i in 0..5 {
+                r(11 - i, 6 - i, 2, 1, blue);
+                r(11 - i, 6 + i, 2, 1, blue);
+            }
+            r(2, 6, 10, 2, blue);
+            r(1, 7, 2, 5, blue);
+        }
+        MenuIcon::SaveAll => {
+            r(0, 0, 10, 10, paper);
+            r(2, 2, 12, 12, dark);
+            r(3, 3, 11, 11, blue);
+            r(5, 3, 7, 4, dark);
+            r(9, 4, 2, 3, paper);
+            r(5, 9, 7, 5, paper);
+        }
         MenuIcon::Generic => {
             r(1, 1, 12, 12, blue);
             r(2, 4, 10, 8, dark);
@@ -181,4 +280,20 @@ fn custom_art_is_bounded_masked_and_dimmed() {
         assert_eq!(calls, 1);
     }
     assert_eq!(MenuIcon::Custom(&pixels).standard_id(), None);
+}
+
+#[test]
+fn standard_icons_preserve_ids_clip_and_dim() {
+    assert_eq!(MenuIcon::Undo.standard_id(), Some(11));
+    assert_eq!(MenuIcon::Pointer.standard_id(), Some(12));
+    for (id, &icon) in MenuIcon::STANDARD.iter().enumerate() {
+        assert_eq!(icon.standard_id(), Some(id as u8));
+        let mut pixels = 0;
+        draw(icon, false, |x, y, w, h, color| {
+            assert!(x + w <= 14 && y + h <= 14);
+            assert_eq!(color, 0x8493a5);
+            pixels += w * h;
+        });
+        assert!(pixels > 0);
+    }
 }

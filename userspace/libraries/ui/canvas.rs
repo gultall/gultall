@@ -192,8 +192,8 @@ unsafe extern "C" fn gultall_ui_v2_draw(id: u64, cmd: *const Draw) -> i64 {
 
 impl Target<'_, '_> {
     unsafe fn draw(&mut self, c: &Draw) -> Result<i64> {
-        if c.op > 6
-            || (c.op >= 5 && !(8..=64).contains(&c.w))
+        if c.op > 7
+            || (matches!(c.op, 5 | 6) && !(8..=64).contains(&c.w))
             || c.rgb > 0xffffff
             || c.cw < 0
             || c.ch < 0
@@ -217,6 +217,17 @@ impl Target<'_, '_> {
         if c.op == 2 && bytes.len() as u64 != w as u64 * h as u64 * 4 {
             return Err(-22);
         }
+        let icon = if c.op == 7 {
+            if h > 1 || !bytes.is_empty() {
+                return Err(-22);
+            }
+            Some(
+                crate::desktop::menu_icon::MenuIcon::standard(w.try_into().map_err(|_| -22)?)
+                    .ok_or(-22)?,
+            )
+        } else {
+            None
+        };
         let p = &mut self.paint;
         let font = if c.op >= 5 { c.w as u32 } else { 15 };
         if matches!(c.op, 4 | 6) {
@@ -242,6 +253,28 @@ impl Target<'_, '_> {
         let index = |u: i64, v: i64| (b.y + v as usize) * stride + b.x + u as usize;
         let width = (right - left) as usize;
         let height = (bottom - top) as usize;
+        if let Some(icon) = icon {
+            crate::desktop::menu_icon::draw(icon, h == 1, |dx, dy, w, h, rgb| {
+                let x = x + dx as i64;
+                let y = y + dy as i64;
+                let x0 = x.max(left);
+                let y0 = y.max(top);
+                let x1 = (x + w as i64).min(right);
+                let y1 = (y + h as i64).min(bottom);
+                if x1 > x0 && y1 > y0 {
+                    p.fill(
+                        rect(
+                            b.x + x0 as usize,
+                            b.y + y0 as usize,
+                            (x1 - x0) as usize,
+                            (y1 - y0) as usize,
+                        ),
+                        rgb,
+                    );
+                }
+            });
+            return Ok(0);
+        }
         match c.op {
             0 => p.fill(
                 rect(b.x + left as usize, b.y + top as usize, width, height),

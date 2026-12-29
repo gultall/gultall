@@ -259,7 +259,9 @@ typedef int64_t (*gultall_ui_canvas_v2)(void *, uint64_t window, uint64_t id,
  * Line uses width,height as signed endpoint coordinates. */
 enum { PUI_FILL, PUI_LINE, PUI_IMAGE, PUI_DRAW_TEXT, PUI_MEASURE,
        /* Sized variants take a pixel font size (8..64) in width. */
-       PUI_SIZED_TEXT, PUI_SIZED_MEASURE };
+       PUI_SIZED_TEXT, PUI_SIZED_MEASURE,
+       /* 14x14 system icon at x,y. width = PUI_ICON_* ID, height = enabled (0 or 1). */
+       PUI_DRAW_ICON };
 typedef struct {
     uint32_t op, rgb;
     int32_t x, y, width, height;
@@ -374,6 +376,9 @@ enum {
     PUI_ICON_GENERIC, PUI_ICON_CUT, PUI_ICON_COPY, PUI_ICON_PASTE,
     PUI_ICON_FOLDER, PUI_ICON_NEW, PUI_ICON_SAVE, PUI_ICON_TRASH,
     PUI_ICON_EXIT, PUI_ICON_INFORMATION, PUI_ICON_SETTINGS, PUI_ICON_UNDO,
+    PUI_ICON_POINTER, PUI_ICON_TEXT_BOX, PUI_ICON_BUTTON, PUI_ICON_FORM,
+    PUI_ICON_MODULE, PUI_ICON_VIEW_CODE, PUI_ICON_VIEW_DESIGNER, PUI_ICON_RUN,
+    PUI_ICON_REDO, PUI_ICON_SAVE_ALL,
     PUI_ICON_CUSTOM = 256
 };
 typedef struct {
