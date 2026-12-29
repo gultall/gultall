@@ -27,7 +27,8 @@ static JSValue draw(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
         cmd.data.data = JS_GetArrayBuffer(ctx, &cmd.data.len, argv[10]);
         if (!cmd.data.data) return JS_EXCEPTION;
     } else if (cmd.op == PUI_DRAW_TEXT || cmd.op == PUI_MEASURE ||
-               cmd.op == PUI_SIZED_TEXT || cmd.op == PUI_SIZED_MEASURE) {
+               cmd.op == PUI_SIZED_TEXT || cmd.op == PUI_SIZED_MEASURE ||
+               cmd.op == PUI_CELL_TEXT) {
         if (!JS_IsString(argv[10])) return JS_ThrowTypeError(ctx, "expected UTF-8 text");
         text = JS_ToCStringLen(ctx, &cmd.data.len, argv[10]);
         if (!text) return JS_EXCEPTION;
