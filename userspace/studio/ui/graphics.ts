@@ -57,6 +57,13 @@ export class Graphics {
         this.submit(7,0,x,y,icon,enabled?1:0);
     }
 
+    // Native dialog artwork and typography, cropped by the current viewport.
+    button(x:number,y:number,width:number,height:number,label:string,
+           state:{primary?:boolean;focused?:boolean;pressed?:boolean;disabled?:boolean;fontSize?:number}={}):void {
+        const flags=(state.primary?1:0)|(state.focused?2:0)|(state.pressed?4:0)|(state.disabled?8:0);
+        this.submit(10,(state.fontSize??15)*256+flags,x,y,width,height,label);
+    }
+
     image(x:number,y:number,width:number,height:number,rgba:ArrayBuffer):void {
         this.submit(2,0,x,y,width,height,rgba);
     }
@@ -86,6 +93,7 @@ interface Geometry {
 export interface PaintEvent extends Geometry {
     type:"paint";
     graphics:Graphics;
+    enabled?:boolean;
 }
 export interface KeyEvent extends Geometry {
     type:"keyDown" | "keyUp";
@@ -104,7 +112,7 @@ export interface PointerEvent extends Geometry {
     shift:boolean;
     ctrl:boolean;
 }
-export type CanvasEvent = (Geometry & {type:"paint"; draw:Draw}) | KeyEvent | PointerEvent;
+export type CanvasEvent = (Geometry & {type:"paint"; draw:Draw; enabled?:boolean}) | KeyEvent | PointerEvent;
 interface Peer {
     form:{dispatch(source:Canvas, event:{type:string}, handler?:Function):void};
     eligible():boolean;
@@ -199,7 +207,7 @@ export class Canvas {
                 if (!active) throw new ReferenceError("paint callback has returned");
                 return draw(...args);
             };
-            const paint:PaintEvent = {type:"paint",width,height,focused,
+            const paint:PaintEvent = {type:"paint",width,height,focused,enabled:event.enabled??this.enabled,
                 graphics:new Graphics(scoped,0,0,width,height)};
             try {
                 form.dispatch(this,paint,this.onPaint);

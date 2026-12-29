@@ -22,14 +22,14 @@ export class Label extends Canvas {
 
 export class Button extends Label {
     override tabStop=true;
+    primary=false;
     private pressed=false;
     onClick?:(event:Bound<{type:"click"}>)=>void;
     constructor(id:number,x:number,y:number,width:number,height:number,text="",flags=0) {
         super(id,x,y,width,height,text,flags);
-        this.onPaint=({graphics:g,width:w,height:h,focused})=>{
-            box(g,w,h,focused,this.pressed?selected:well);
-            const x=Math.floor((w-g.measureText(this.text,this.fontSize))/2);
-            g.text(x,centered(h,this.fontSize),this.text,ink,this.fontSize);
+        this.onPaint=({graphics:g,width:w,height:h,focused,enabled=this.enabled})=>{
+            g.button(0,0,w,h,this.text,{primary:this.primary,focused,pressed:this.pressed,
+                     disabled:!enabled,fontSize:this.fontSize});
         };
         this.onPointerDown=e=>{
             if (e.code===272) { this.pressed=true; this.invalidate(); }
