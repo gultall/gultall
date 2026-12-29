@@ -249,8 +249,8 @@ impl Pipe<'_> {
             .passed()
     }
 
-    // The controller gate is held until all command, status and data TDs
-    // complete. A transport error leaves its slot quarantined for the caller
+    // The device lock pins the batch across controller sleeps. A transport
+    // error leaves its slot quarantined for the caller
     // to Disable Slot (or revoke the DMA domain) before any reuse.
     fn exchange_uas(
         &mut self,
@@ -327,31 +327,31 @@ impl Pipe<'_> {
         layout.regs.w32(doorbell, u32::from(interface.pipes[0].dci));
 
         let mut failure = None;
-        wait_until(self.timer, || {
-            if !self.host.port_unchanged(self.watch)
-                || self.host.layout.regs.r32(self.host.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
+        self.wait_io(|pipe| {
+            if !pipe.host.port_unchanged(pipe.watch)
+                || pipe.host.layout.regs.r32(pipe.host.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
             {
                 failure = Some(Error::Invalid);
                 return true;
             }
             for _ in 0..ENTRIES {
-                let Some(event) = self.host.next_event() else {
+                let Some(event) = pipe.event() else {
                     break;
                 };
                 #[cfg(not(feature = "qualification"))]
-                if self.host.capture_hid(event) {
+                if pipe.host.capture_hid(event) {
                     continue;
                 }
                 if (event.control >> 10) & 63 == PORT_CHANGE {
                     continue;
                 }
-                let pipe = interface
+                let matched = interface
                     .pipes
                     .iter()
                     .position(|endpoint| (event.control >> 16) & 31 == u32::from(endpoint.dci));
                 let result = if (event.control >> 10) & 63 == TRANSFER_COMPLETE
-                    && event.control >> 24 == u32::from(self.slot)
-                    && let Some(pipe) = pipe
+                    && event.control >> 24 == u32::from(pipe.slot)
+                    && let Some(pipe) = matched
                 {
                     pending
                         .iter_mut()

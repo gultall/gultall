@@ -1,5 +1,5 @@
-//! Boot-lifetime USB mass storage adapter. A sleeping lock serializes complete
-//! BOT commands for this controller while unrelated devices can make progress.
+//! Device locks serialize requests. The controller lock protects submission,
+//! completion routing and retirement, and is dropped during storage sleeps.
 #[cfg(not(feature = "qualification"))]
 mod hotplug;
 #[cfg(not(feature = "qualification"))]
@@ -25,8 +25,8 @@ use gultall_core::{
     block::{BlockError, Geometry},
 };
 
-struct Online {
-    host: Controller,
+pub(super) struct Online {
+    pub(super) host: Controller,
     root: Option<Root>,
     #[cfg(not(feature = "qualification"))]
     attachments: Option<crate::heap::Owned<Attached>>,
@@ -326,12 +326,7 @@ impl Storage {
     fn io(
         &self,
         operation: &'static str,
-        exchange: impl FnOnce(
-            &mut Controller,
-            Port,
-            &mut bot::Disk,
-            &TaskDeadline,
-        ) -> Result<(), IoError>,
+        exchange: impl FnOnce(&mut crate::usb::xhci::Pipe<'_>, &mut bot::Disk) -> Result<(), IoError>,
     ) -> Result<(), IoError> {
         let queued = crate::process::now();
         // Lock order is device then controller. Removal never waits for
@@ -424,7 +419,16 @@ impl Storage {
         } else {
             false
         };
-        let result = exchange(&mut state.host, root.port, &mut root.disk, &timer);
+        let mut disk = root.disk.clone();
+        let port = root.port;
+        let mut pipe = super::xhci::Pipe::runtime(&self.online, live, port, &timer);
+        let result = exchange(&mut pipe, &mut disk);
+        let mut live = pipe.finish();
+        let Some(state) = live.as_mut() else {
+            return Err(WriteError::MayHaveWritten(BlockError::DeviceLost).into());
+        };
+        let root = state.root.as_mut().expect("root serialized");
+        root.disk = disk;
         #[cfg(not(feature = "qualification"))]
         if !matches!(root.suspend, PortPower::Disabled)
             && let Ok(now) = crate::clock::monotonic_ns()
@@ -644,7 +648,7 @@ fn cancelled() -> bool {
 const UAS_CHUNK_BYTES: usize = PAGE as usize / 2;
 
 fn streamed_blocks<'a>(
-    mut pipe: super::xhci::Pipe<'_>,
+    pipe: &mut super::xhci::Pipe<'_>,
     disk: &bot::Disk,
     mut first: u64,
     opcode: u8,
@@ -682,16 +686,14 @@ fn streamed_blocks<'a>(
 }
 
 fn read_blocks(
-    host: &mut Controller,
-    port: Port,
+    pipe: &mut super::xhci::Pipe<'_>,
     disk: &mut bot::Disk,
-    timer: &TaskDeadline,
     mut first: u64,
     dest: &mut [u8],
 ) -> Result<(), IoError> {
-    if port.uses_uas() {
+    if bot::Bulk::streamed(pipe) {
         return streamed_blocks(
-            host.pipe(port, Some(timer)),
+            pipe,
             disk,
             first,
             0x28,
@@ -702,23 +704,21 @@ fn read_blocks(
         if cancelled() {
             return Err(WriteError::NotSubmitted(BlockError::Cancelled).into());
         }
-        disk.read(&mut host.pipe(port, Some(timer)), first, bytes)?;
+        disk.read(pipe, first, bytes)?;
         first += (bytes.len() / disk.geometry().logical_size as usize) as u64;
     }
     Ok(())
 }
 
 fn write_blocks(
-    host: &mut Controller,
-    port: Port,
+    pipe: &mut super::xhci::Pipe<'_>,
     disk: &mut bot::Disk,
-    timer: &TaskDeadline,
     mut first: u64,
     src: &[u8],
 ) -> Result<(), IoError> {
-    if port.uses_uas() {
+    if bot::Bulk::streamed(pipe) {
         return streamed_blocks(
-            host.pipe(port, Some(timer)),
+            pipe,
             disk,
             first,
             0x2a,
@@ -734,20 +734,14 @@ fn write_blocks(
             }
             .into());
         }
-        disk.write(&mut host.pipe(port, Some(timer)), first, bytes)?;
+        disk.write(pipe, first, bytes)?;
         first += (bytes.len() / disk.geometry().logical_size as usize) as u64;
     }
     Ok(())
 }
 
-fn flush_disk(
-    host: &mut Controller,
-    port: Port,
-    disk: &mut bot::Disk,
-    timer: &TaskDeadline,
-) -> Result<(), IoError> {
-    disk.flush(&mut host.pipe(port, Some(timer)))
-        .map_err(IoError::from)
+fn flush_disk(pipe: &mut super::xhci::Pipe<'_>, disk: &mut bot::Disk) -> Result<(), IoError> {
+    disk.flush(pipe).map_err(IoError::from)
 }
 
 impl Device for Storage {
@@ -770,10 +764,8 @@ impl Device for Storage {
         if dest.is_empty() {
             return Ok(());
         }
-        self.io("read", |host, port, disk, timer| {
-            read_blocks(host, port, disk, timer, first, dest)
-        })
-        .map_err(IoError::cause)?;
+        self.io("read", |pipe, disk| read_blocks(pipe, disk, first, dest))
+            .map_err(IoError::cause)?;
         self.statistics.complete(false, dest.len());
         #[cfg(feature = "idle-io-trace")]
         crate::idle_io_trace::completed("usb", first, dest.len());
@@ -787,10 +779,8 @@ impl Device for Storage {
         if src.is_empty() {
             return Ok(());
         }
-        self.io("write", |host, port, disk, timer| {
-            write_blocks(host, port, disk, timer, first, src)
-        })
-        .map_err(IoError::write_error)?;
+        self.io("write", |pipe, disk| write_blocks(pipe, disk, first, src))
+            .map_err(IoError::write_error)?;
         self.statistics.complete(true, src.len());
         Ok(())
     }

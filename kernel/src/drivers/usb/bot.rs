@@ -194,6 +194,7 @@ fn exchange(
 
 /// Geometry, BOT tag sequence and flush mode for one SCSI logical unit.
 /// Callers retire the attachment after a transport error.
+#[derive(Clone)]
 pub(super) struct Disk {
     tag: u32,
     flush_mode: FlushMode,
@@ -248,6 +249,7 @@ impl Probe {
     }
 }
 
+#[derive(Clone)]
 enum FlushMode {
     Cache10,
     Cache16,

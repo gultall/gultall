@@ -16,7 +16,7 @@ use crate::{
         ownership::{
             EnumerateError, EnumerateOutcome, HubFault, HubStepResult, run_gated_hub_step,
         },
-        xhci::{Controller, HID_DEPTH, HID_PACKET, Path, Port},
+        xhci::{HID_DEPTH, HID_PACKET, Path, Port},
     },
     vfs::FsError,
 };
@@ -146,12 +146,7 @@ impl Attachment {
     fn io(
         &self,
         operation: &'static str,
-        exchange: impl FnOnce(
-            &mut Controller,
-            Port,
-            &mut bot::Disk,
-            &TaskDeadline,
-        ) -> Result<(), IoError>,
+        exchange: impl FnOnce(&mut crate::usb::xhci::Pipe<'_>, &mut bot::Disk) -> Result<(), IoError>,
     ) -> Result<(), IoError> {
         let rejected = |error| IoError::Local(WriteError::NotSubmitted(error));
         let queued = crate::process::now();
@@ -178,22 +173,29 @@ impl Attachment {
         if !online.host.selective_port_present(self.port) {
             return Err(rejected(BlockError::DeviceLost));
         }
-        let mut entry = online
-            .detach(self.port.path)
+        // Keep the attachment visible to the hotplug worker throughout I/O.
+        // Revalidate the identity before publishing the updated tag sequence.
+        let mut disk = online
+            .attachment(self.port.path)
+            .as_ref()
+            .filter(|entry| core::ptr::eq(&*entry.identity, self))
+            .and_then(|entry| entry.transport.clone())
             .ok_or_else(|| rejected(BlockError::DeviceLost))?;
-        let result = if core::ptr::eq(&*entry.identity, self)
-            && let Some(disk) = entry.transport.as_mut()
-        {
-            let timer = TaskDeadline::new().map_err(|_| rejected(BlockError::Exhausted));
-            timer.and_then(|timer| {
-                if cancelled() {
-                    return Err(rejected(BlockError::Cancelled));
-                }
-                exchange(&mut online.host, self.port, disk, &timer)
-            })
-        } else {
-            Err(rejected(BlockError::DeviceLost))
-        };
+        let timer = TaskDeadline::new().map_err(|_| rejected(BlockError::Exhausted))?;
+        if cancelled() {
+            return Err(rejected(BlockError::Cancelled));
+        }
+        let mut pipe = crate::usb::xhci::Pipe::runtime(&self.host.online, live, self.port, &timer);
+        let result = exchange(&mut pipe, &mut disk);
+        let mut live = pipe.finish();
+        let lost = || WriteError::MayHaveWritten(BlockError::DeviceLost);
+        let online = live.as_mut().ok_or_else(lost)?;
+        let entry = online
+            .attachment(self.port.path)
+            .as_mut()
+            .filter(|entry| core::ptr::eq(&*entry.identity, self))
+            .ok_or_else(lost)?;
+        entry.transport = Some(disk);
         if let Err(IoError::Command(error)) = &result {
             crate::klog::public!(
                 "USB storage port {}: {operation} failed ({error:x?})",
@@ -219,8 +221,6 @@ impl Attachment {
                 return result;
             }
         }
-        entry.next = online.attachments.take();
-        online.attachments = Some(entry);
         result
     }
 }
@@ -238,10 +238,8 @@ impl Device for Attachment {
 
     fn read(&self, first: u64, dest: &mut [u8]) -> Result<(), BlockError> {
         self.geometry.sector(first, dest.len())?;
-        self.io("read", |host, port, disk, timer| {
-            read_blocks(host, port, disk, timer, first, dest)
-        })
-        .map_err(IoError::cause)?;
+        self.io("read", |pipe, disk| read_blocks(pipe, disk, first, dest))
+            .map_err(IoError::cause)?;
         self.statistics.complete(false, dest.len());
         Ok(())
     }
@@ -250,10 +248,8 @@ impl Device for Attachment {
         self.geometry
             .sector(first, src.len())
             .map_err(WriteError::NotSubmitted)?;
-        self.io("write", |host, port, disk, timer| {
-            write_blocks(host, port, disk, timer, first, src)
-        })
-        .map_err(IoError::write_error)?;
+        self.io("write", |pipe, disk| write_blocks(pipe, disk, first, src))
+            .map_err(IoError::write_error)?;
         self.statistics.complete(true, src.len());
         Ok(())
     }
@@ -711,7 +707,8 @@ impl Worker {
         let result = if now >= probe.deadline {
             Err(Error::Timeout)
         } else {
-            match probe.scsi.poll(&mut online.host.pipe(port, Some(timer))) {
+            let poll = probe.scsi.poll(&mut online.host.pipe(port, Some(timer)));
+            match poll {
                 Ok(Some(disk)) => self.storage.attach_disk(online, port, disk),
                 Ok(None) => {
                     if probe.next_poll == 0 {

@@ -577,7 +577,19 @@ impl Prepared {
     }
 }
 
+// A parked BOT request has one TD, a UAS batch at most three per tag.
+// Only the device-lock owner drains this inbox. Disable Slot discards it
+// before reuse and invalidates the old owner's generation.
+#[derive(Default)]
+struct Inbox {
+    parked: bool,
+    events: [Option<Trb>; 3 * super::uas::DEPTH],
+    overflow: bool,
+}
+
 struct Slot {
+    generation: u64,
+    inbox: Inbox,
     // Each slot serializes its BOT phases. These pages stay mapped until
     // controller retirement and are recycled only after Disable Slot.
     tx: Page,
@@ -602,6 +614,8 @@ const _: () = assert!(size_of::<[Option<Owned<SlotGroup>>; SLOT_GROUPS]>() <= PA
 impl Slot {
     fn fund(domain: &mut Domain, streams: bool) -> Result<Self, Error> {
         Ok(Self {
+            generation: 0,
+            inbox: Inbox::default(),
             tx: domain.page(Access::Read)?,
             rx: domain.page(Access::Write)?,
             uas: if streams {
@@ -622,6 +636,8 @@ impl Slot {
 
     /// Call only after the matching Disable Slot completion.
     fn reset(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.inbox = Inbox::default();
         if let Some(resources) = self.uas.as_deref_mut() {
             resources.reset();
         }
@@ -705,7 +721,29 @@ impl Controller {
         write_trb(&self.command, index, self.producer, trb);
     }
 
+    // Every event consumer, including idle scans and command waits,
+    // forwards completions belonging to sleeping storage tasks.
     fn next_event(&mut self) -> Option<Trb> {
+        loop {
+            let event = self.pop_event()?;
+            let slot = (event.control >> 24) as u8;
+            if (event.control >> 10) & 63 != TRANSFER_COMPLETE
+                || slot == 0
+                || slot > self.layout.slots
+                || !self.slot(slot).inbox.parked
+            {
+                return Some(event);
+            }
+            let inbox = &mut self.slot_mut(slot).inbox;
+            if let Some(cell) = inbox.events.iter_mut().find(|cell| cell.is_none()) {
+                *cell = Some(event);
+            } else {
+                inbox.overflow = true;
+            }
+        }
+    }
+
+    fn pop_event(&mut self) -> Option<Trb> {
         let words = self.events.cpu_ptr::<u32>();
         // SAFETY: segment fits its mapped page. xHCI writes the cycle bit
         // last, and the host advances ERDP only after copying the event.
@@ -1160,8 +1198,7 @@ impl Controller {
 
     #[cfg(not(feature = "qualification"))]
     pub(super) fn idle_port_events(&mut self) {
-        // The controller gate excludes every command and transfer while its
-        // owner is idle. PORTSC retains change bits until explicitly cleared.
+        // next_event routes parked transfers. PORTSC retains change bits.
         for _ in 0..ENTRIES {
             let Some(event) = self.next_event() else {
                 break;
@@ -1472,6 +1509,17 @@ impl Controller {
             setup,
         };
         let event = self.wait_completion(timer, None, None, watch, target)?;
+        self.validate_transfer(slot, endpoint, last, allow_short, event)
+    }
+
+    fn validate_transfer(
+        &self,
+        slot: u8,
+        endpoint: u8,
+        last: u64,
+        allow_short: bool,
+        event: Trb,
+    ) -> Result<usize, Error> {
         let residue = event.status & 0x00ff_ffff;
         const SUCCESS: u32 = 1;
         const SHORT_PACKET: u32 = 13;
@@ -2492,19 +2540,7 @@ impl Controller {
         port: Port,
         timer: Option<&'a crate::process::TaskDeadline>,
     ) -> Pipe<'a> {
-        Pipe {
-            phase: "command",
-            phase_start: 0,
-            endpoint: 0,
-            host: self,
-            slot: port.slot,
-            binding: port.binding,
-            sense: None,
-            watch: port.watch,
-            #[cfg(feature = "idle-io-trace")]
-            port: port.number,
-            timer,
-        }
+        Pipe::new(Host::Direct(self), port, timer)
     }
 
     #[cfg(not(feature = "qualification"))]
@@ -2665,11 +2701,170 @@ pub(super) fn trace_queue(operation: &str, queued: u64) {
     }
 }
 
+type Live<'a> = crate::vfs::Guard<'a, Option<super::storage::Online>>;
+type Gate = crate::vfs::Sleeping<Option<super::storage::Online>>;
+
+// Early enumeration has exclusive ownership. Published devices may yield
+// the controller, always retaining the per-device lock and private DMA.
+enum Host<'a> {
+    Direct(&'a mut Controller),
+    Runtime(&'a Gate, Option<Live<'a>>),
+}
+
+impl core::ops::Deref for Host<'_> {
+    type Target = Controller;
+    fn deref(&self) -> &Controller {
+        match self {
+            Self::Direct(host) => host,
+            Self::Runtime(_, live) => &live.as_deref().unwrap().as_ref().unwrap().host,
+        }
+    }
+}
+impl core::ops::DerefMut for Host<'_> {
+    fn deref_mut(&mut self) -> &mut Controller {
+        match self {
+            Self::Direct(host) => host,
+            Self::Runtime(_, live) => &mut live.as_deref_mut().unwrap().as_mut().unwrap().host,
+        }
+    }
+}
+
+impl<'a> Pipe<'a> {
+    fn new(host: Host<'a>, port: Port, timer: Option<&'a crate::process::TaskDeadline>) -> Self {
+        #[cfg(feature = "idle-io-trace")]
+        let controller = host.layout.function.0;
+        Pipe {
+            #[cfg(feature = "idle-io-trace")]
+            controller,
+            phase: "command",
+            phase_start: 0,
+            endpoint: 0,
+            host,
+            slot: port.slot,
+            binding: port.binding,
+            sense: None,
+            watch: port.watch,
+            #[cfg(feature = "idle-io-trace")]
+            port: port.number,
+            timer,
+        }
+    }
+
+    pub(super) fn runtime(
+        gate: &'a Gate,
+        live: Live<'a>,
+        port: Port,
+        timer: &'a crate::process::TaskDeadline,
+    ) -> Self {
+        Self::new(Host::Runtime(gate, Some(live)), port, Some(timer))
+    }
+
+    pub(super) fn finish(self) -> Live<'a> {
+        let Host::Runtime(_, Some(live)) = self.host else {
+            unreachable!()
+        };
+        live
+    }
+
+    fn event(&mut self) -> Option<Trb> {
+        let inbox = &mut self.host.slot_mut(self.slot).inbox;
+        if let Some(first) = inbox.events[0].take() {
+            inbox.events.rotate_left(1);
+            return Some(first);
+        }
+        self.host.next_event()
+    }
+
+    fn wait_io(&mut self, mut poll: impl FnMut(&mut Self) -> bool) -> Result<(), Error> {
+        let start = clock::monotonic_ns()?;
+        let deadline = start.saturating_add(1_000_000_000);
+        while !poll(self) {
+            let now = clock::monotonic_ns()?;
+            if now >= deadline {
+                return Err(Error::Timeout);
+            }
+            let Some(timer) = self.timer.filter(|_| now.saturating_sub(start) >= 50_000) else {
+                core::hint::spin_loop();
+                continue;
+            };
+            let wake = deadline.min(now.saturating_add(100_000));
+            if let Host::Runtime(gate, guard) = &mut self.host {
+                let slot = guard
+                    .as_deref_mut()
+                    .unwrap()
+                    .as_mut()
+                    .unwrap()
+                    .host
+                    .slot_mut(self.slot);
+                let generation = slot.generation;
+                slot.inbox.parked = true;
+                drop(guard.take());
+                timer.park_storage_until(wake);
+                // Cancellation cannot bypass DMA settlement.
+                *guard = Some(gate.cleanup());
+                let online = guard
+                    .as_deref_mut()
+                    .unwrap()
+                    .as_mut()
+                    .ok_or(Error::Invalid)?;
+                let slot = online.host.slot_mut(self.slot);
+                if slot.generation != generation {
+                    return Err(Error::Invalid);
+                }
+                slot.inbox.parked = false;
+                if slot.inbox.overflow {
+                    return Err(Error::Invalid);
+                }
+            } else {
+                timer.park_storage_until(wake);
+            }
+        }
+        Ok(())
+    }
+
+    fn bulk_wait(&mut self, last: u64, allow_short: bool) -> Result<usize, Error> {
+        let endpoint = self.endpoint;
+        let slot = self.slot;
+        fence(Ordering::Release);
+        let layout = &self.host.layout;
+        layout
+            .regs
+            .w32(layout.doorbell + u64::from(slot) * 4, u32::from(endpoint));
+        let mut completion = None;
+        self.wait_io(|pipe| {
+            if !pipe.host.port_unchanged(pipe.watch) {
+                return true;
+            }
+            for _ in 0..ENTRIES {
+                let Some(event) = pipe.event() else { break };
+                #[cfg(not(feature = "qualification"))]
+                if pipe.host.capture_hid(event) {
+                    continue;
+                }
+                if (event.control >> 10) & 63 != PORT_CHANGE {
+                    completion = Some(event);
+                    return true;
+                }
+            }
+            pipe.host.layout.regs.r32(pipe.host.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
+        })?;
+        self.host.validate_transfer(
+            slot,
+            endpoint,
+            last,
+            allow_short,
+            completion.ok_or(Error::Invalid)?,
+        )
+    }
+}
+
 pub(super) struct Pipe<'a> {
     phase: &'static str,
     phase_start: u64,
     endpoint: u8,
-    host: &'a mut Controller,
+    #[cfg(feature = "idle-io-trace")]
+    controller: u32,
+    host: Host<'a>,
     slot: u8,
     binding: super::class::Binding,
     sense: Option<super::bot::Sense>,
@@ -2721,7 +2916,7 @@ impl Bulk for Pipe<'_> {
 
     #[cfg(feature = "idle-io-trace")]
     fn trace_command(&self, tag: u32, cdb: &[u8], bytes: u32, result: &str) {
-        let controller = self.host.layout.function.0;
+        let controller = self.controller;
         let port = self.port;
         let lba = match cdb {
             [0x28 | 0x2a, _, a, b, c, d, ..] => Some(u32::from_be_bytes([*a, *b, *c, *d])),
@@ -2761,17 +2956,7 @@ impl Bulk for Pipe<'_> {
             status: bytes.len() as u32,
             control: (1 << 10) | (1 << 5),
         }]);
-        self.host
-            .transfer_residue(
-                self.slot,
-                self.bulk().out.dci,
-                last,
-                self.timer,
-                false,
-                self.watch,
-                None,
-            )
-            .map(drop)
+        self.bulk_wait(last, false).map(drop)
     }
 
     fn receive(&mut self, bytes: &mut [u8]) -> Result<(), Error> {
@@ -2803,15 +2988,7 @@ impl Pipe<'_> {
             status: bytes.len() as u32,
             control: (1 << 10) | (1 << 5) | (u32::from(allow_short) << 2),
         }]);
-        let residue = self.host.transfer_residue(
-            self.slot,
-            self.bulk().read.dci,
-            last,
-            self.timer,
-            allow_short,
-            self.watch,
-            None,
-        )?;
+        let residue = self.bulk_wait(last, allow_short)?;
         let size = bytes.len().checked_sub(residue).ok_or(Error::Invalid)?;
         // SAFETY: the completion covers the copied prefix, and
         // no request is in flight against the device-owned staging page.
