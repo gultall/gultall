@@ -21,6 +21,11 @@ build tools and test helpers available to the selected scenario.
 - `just test kernel` runs the QEMU kernel matrix. A workflow with the same
   name as a scenario runs its standard sequence without arguments.
   Pass scenario options to run the underlying Python check directly.
+- `just test archives` exercises File Manager on a copy of the live image.
+  Add `--volume fat32` or `--volume exfat` for a hotplugged USB disk, or
+  `--volume share` for a temporary export using virtiofsd. The slower
+  `--volume large` scenario uses resize2fs to expand the copy's data
+  partition to 768 MiB and checks every byte of a 513 MiB extracted file.
 - `just test shutdown` and `just test symlinks` exercise a live system disk.
   Pass `--image PATH --output NEW_DIRECTORY` for a specific run. Use
   `--legacy` only with the original pre-session images.

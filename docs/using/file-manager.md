@@ -25,6 +25,37 @@ Unsupported types such as symbolic links can leave partial results. Folder
 moves do not merge existing directories. Cross-volume directory moves
 report EXDEV.
 
+## Browse an archive
+
+Double-click a ZIP, 7z, RAR, TAR, compressed TAR, CAB, ISO, LHA, CPIO or
+AR file to browse it in the current tab. Archive folders are read-only.
+Use **Up** at the archive root to return to its containing folder. The
+path in the address field works inside File Manager. It does not mount
+the archive as a filesystem.
+
+Select files or folders and use **Archive → Extract Selected** (Ctrl+E).
+Double-clicking an archived file also opens the destination picker.
+**Extract All** (Ctrl+Shift+E) starts at the archive root even when
+viewing a nested folder. Choose an existing destination folder. Matching
+directories merge and existing files prompt for a decision.
+
+File Manager skips links, special files, encrypted entries and unsafe
+paths. Some compression methods are unsupported. File Manager keeps an
+index of member names in memory and reuses it while you browse an unchanged
+archive on filesystems that report content revisions.
+
+The address bar shows progress. Press Esc to cancel. Completed files and
+directories remain in place if you cancel or a later file fails.
+
+- **ext4** publishes each file atomically. File Manager decodes into a
+  temporary file in the destination folder, verifies it, then renames it
+  into place. Allow space for the entire new file, even for an overwrite.
+- **FAT32, exFAT and host shares** use two passes. File Manager checks the
+  selected data first, then reads the archive again to write the files
+  directly. An interruption or write error can leave a partial file, even
+  when replacing an existing one. Quarantined archives require ext4 to
+  preserve the quarantine mark.
+
 ## File conflicts
 
 Copy To, Move To, Paste and drag share the same conflict dialog. If a

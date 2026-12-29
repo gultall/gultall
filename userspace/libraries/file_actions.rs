@@ -121,6 +121,24 @@ pub(super) fn parent(path: &[u8]) -> &[u8] {
 pub(super) fn extension(path: &[u8]) -> Option<&[u8]> {
     let name = basename(path);
     let dot = name.iter().rposition(|&b| b == b'.')?;
+    // Use the same association for the two spellings of compressed tar
+    // suffixes without claiming standalone compression streams.
+    if dot > 4 && name[dot - 4..dot].eq_ignore_ascii_case(b".tar") {
+        for (filter, alias) in [
+            ("gz", "tgz"),
+            ("bz2", "tbz2"),
+            ("xz", "txz"),
+            ("zst", "tzst"),
+            ("lz4", "tlz4"),
+            ("lz", "tlz"),
+            ("lzma", "tlzma"),
+            ("z", "taz"),
+        ] {
+            if name[dot + 1..].eq_ignore_ascii_case(filter.as_bytes()) {
+                return Some(alias.as_bytes());
+            }
+        }
+    }
     (dot > 0 && valid_type(&name[dot + 1..])).then_some(&name[dot + 1..])
 }
 
@@ -482,6 +500,8 @@ pub(super) fn open_using(
 fn type_keys_and_shipped_defaults_are_case_insensitive() {
     assert_eq!(extension(b"/data/a.b/Hello.JPG"), Some(b"JPG".as_slice()));
     assert_eq!(extension(b"/data/.profile"), None);
+    assert_eq!(extension(b"a.TAR.GZ"), Some(b"tgz".as_slice()));
+    assert_eq!(extension(b"a.gz"), Some(b"gz".as_slice()));
     assert_eq!(extension(b"/data/x."), None);
     assert_eq!(extension(b"/data/x.bad key"), None);
     assert_eq!(extension(b"/data/.hidden.txt"), Some(b"txt".as_slice()));

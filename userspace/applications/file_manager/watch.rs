@@ -188,6 +188,7 @@ impl Window {
             let pending = bytes(&[self.directory()]).and_then(|path| {
                 Job::start(
                     Task::Listing {
+                        index: None.into(),
                         path,
                         hidden: self.page.hidden,
                         displayed: true,

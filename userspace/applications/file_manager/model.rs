@@ -75,6 +75,8 @@ pub(super) struct Row {
 }
 
 pub(super) struct Listing {
+    pub index: Option<super::archive::Index>,
+    pub archive: Option<super::archive::Location>,
     names: Buffer<u8>,
     pub rows: Buffer<Row>,
 }
@@ -82,6 +84,8 @@ pub(super) struct Listing {
 impl Listing {
     pub fn empty() -> Self {
         Self {
+            index: None,
+            archive: None,
             names: Buffer::new(),
             rows: Buffer::new(),
         }
@@ -229,7 +233,26 @@ impl Listing {
         Ok(listing)
     }
 
-    fn sort(&mut self, order: Order) {
+    // A directory can be implicit in thousands of descendant paths.
+    pub fn merge_directories(&mut self) -> Result<()> {
+        let mut kept = 0;
+        for i in 0..self.rows.len() {
+            if kept > 0 && self.name(i) == self.name(kept - 1) {
+                if self.rows[i].kind != p::FS_DIRECTORY_KIND
+                    || self.rows[kept - 1].kind != p::FS_DIRECTORY_KIND
+                {
+                    return Err(super::archive::BAD);
+                }
+                continue;
+            }
+            self.rows.swap(kept, i);
+            kept += 1;
+        }
+        self.rows.truncate(kept);
+        Ok(())
+    }
+
+    pub fn sort(&mut self, order: Order) {
         let names = &self.names;
         self.rows.sort_unstable_by(|a, b| {
             let folder = |row: &Row| order.folders && row.kind == p::FS_DIRECTORY_KIND;
@@ -417,15 +440,16 @@ pub(super) fn rename_exclusive(source: &[u8], target: &[u8], witness: &Handle) -
 }
 
 fn rename_retained(source: &[u8], target: &[u8], witness: &Handle, directory: bool) -> Result<()> {
-    rename_checked(source, target, witness, directory, None)
+    rename_checked(source, target, witness, directory, None, false)
 }
 
-fn rename_checked(
+pub(super) fn rename_checked(
     source: &[u8],
     target: &[u8],
     witness: &Handle,
     directory: bool,
     replace: Option<(u64, u64)>,
+    preserve_acl: bool,
 ) -> Result<()> {
     let (instance, inode) = identity(&fs::stat(witness)?);
     let d = p::FsRenameExpectedDesc {
@@ -433,6 +457,11 @@ fn rename_checked(
         version: 2,
         flags: if replace.is_some() {
             p::FS_RENAME_MATCH_DEST
+                | if preserve_acl {
+                    p::FS_RENAME_PRESERVE_DEST_ACL
+                } else {
+                    0
+                }
         } else {
             p::FS_RENAME_NO_REPLACE
         } | p::FS_RENAME_MATCH_SOURCE
@@ -462,16 +491,31 @@ enum Policy<'a> {
 
 fn approve(source: &[u8], target: &[u8], conflicts: &Conflicts<'_>) -> Result<Option<Handle>> {
     let witness = metadata_handle(target, p::FS_FILE_KIND)?;
+    approve_existing(source, target, conflicts, witness, false)
+}
+
+pub(super) fn approve_existing(
+    source: &[u8],
+    target: &[u8],
+    conflicts: &Conflicts<'_>,
+    witness: Handle,
+    direct: bool,
+) -> Result<Option<Handle>> {
     if fs::stat(&witness)?.kind != p::FS_FILE_KIND {
         return Err(-17);
     }
-    Ok(match conflicts.choose(source, target)? {
+    Ok(match conflicts.choose(source, target, direct)? {
         ChoiceOnConflict::Skip => None,
         ChoiceOnConflict::Overwrite => Some(witness),
     })
 }
 
-fn overwrite(target: &[u8], input: &Handle, witness: &Handle, quarantined: bool) -> Result<Handle> {
+pub(super) fn overwrite(
+    target: &[u8],
+    input: &Handle,
+    witness: &Handle,
+    quarantined: bool,
+) -> Result<Handle> {
     let expected = identity(&fs::stat(witness)?);
     if expected == identity(&fs::stat(input)?) {
         return Err(-22);
@@ -793,7 +837,7 @@ fn copy_tree(
     Ok(())
 }
 
-fn mark(output: &Handle) -> Result<()> {
+pub(super) fn mark(output: &Handle) -> Result<()> {
     let desc = p::FsQuarantineDesc {
         size: size_of::<p::FsQuarantineDesc>() as u64,
         version: 1,
@@ -961,7 +1005,7 @@ pub(super) fn transfer(
                 }
                 // Native moves preserve the inode. FAT has no MATCH_DEST,
                 // so overwrite the checked open file before conditional removal.
-                match rename_checked(source, &target, witness, false, Some(id)) {
+                match rename_checked(source, &target, witness, false, Some(id), false) {
                     Err(-95) => {
                         replacement = existing;
                         Policy::Approved(&replacement)

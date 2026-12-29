@@ -97,7 +97,7 @@ APPLICATION_ICONS = {
 }
 # These M9c programs are included in qualification images.
 SYSTEM_PAYLOADS = NORMAL_PAYLOADS - {"filesystem", "filesystem_rust"}
-SYSTEM_PAYLOADS.add("pdf_render")
+SYSTEM_PAYLOADS.update(("pdf_render", "archive_reader"))
 C_FLAGS = ["clang", "-c", "-target", "x86_64-none-elf", "-Os", "-ffreestanding",
            "-fno-stack-protector", "-fno-pic", "-mno-red-zone", "-Wall", "-Wextra", "-Werror"]
 

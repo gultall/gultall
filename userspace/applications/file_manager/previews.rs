@@ -195,7 +195,11 @@ impl Window {
         if self.previews.cleared {
             policy.cache_mib = 0;
         }
-        if self.page.work.is_some() || policy.mode == Mode::Never || self.page.trash.is_some() {
+        if self.page.listing.archive.is_some()
+            || self.page.work.is_some()
+            || policy.mode == Mode::Never
+            || self.page.trash.is_some()
+        {
             return Ok(());
         }
         let Some(Ok(db)) = self.page.registry.as_ref() else {

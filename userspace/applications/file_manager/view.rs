@@ -980,7 +980,21 @@ fn draw_toolbar(window: &Window, paint: &mut Paint<'_>) -> Result<()> {
         bar.address.width.saturating_sub(offset + 1),
         address.height - 2,
     );
-    field_text(paint, contents, &window.page.address, window.page.editing)?;
+    if !window.page.editing
+        && let Some((job, super::Foreground::Extract)) = &window.page.work
+    {
+        let mut line = Line::new();
+        let (verifying, files, bytes) = job.progress();
+        let action = if verifying { "Verifying" } else { "Extracting" };
+        let _ = write!(
+            line,
+            "{action}   Esc to cancel   {} KiB   {files} files complete",
+            bytes / 1024
+        );
+        paint.text(contents, line.text(), INK)?;
+    } else {
+        field_text(paint, contents, &window.page.address, window.page.editing)?;
+    }
     beveled_button(
         paint,
         bar.list,
@@ -1336,7 +1350,10 @@ fn draw(window: &Window, paint: &mut Paint<'_>) -> Result<()> {
     }
     if !window.compact_icons() {
         draw_status(window, paint)?;
-    } else if window.page.editing || window.address_list.is_some() {
+    } else if window.page.editing
+        || window.address_list.is_some()
+        || matches!(window.page.work, Some((_, super::Foreground::Extract)))
+    {
         draw_toolbar(window, paint)?;
     }
     if window.size.1 >= window.tab_top() + crate::tabs::HEIGHT {
@@ -1528,6 +1545,7 @@ fn take_error(window: &mut Window) -> Option<&'static str> {
     }
     let error = window.error.take()?;
     let message = match error {
+        super::archive::BAD => "Corrupt or unsupported archive",
         -2 => "Item or destination does not exist",
         -12 => "Out of memory",
         -13 => "Permission denied",

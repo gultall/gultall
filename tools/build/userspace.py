@@ -244,6 +244,9 @@ def stage_payloads(qualification, system, jobs, kernel=None, *, profile):
     if not desktop_tests:
         import pdf_render
         pdf_render.build(sysroot, jobs)
+        call(["bash", "tools/archive_reader.sh", sysroot, BUILD / "archive_reader.elf",
+              ROOT / "userspace/libexec/archive/main.c"])
+        PAYLOAD_INVENTORY["archive_reader"] = "/usr/libexec/archive-reader"
         PAYLOAD_INVENTORY["pdf_render"] = "/usr/libexec/pdf-render"
         build_ui(text_objects)
 

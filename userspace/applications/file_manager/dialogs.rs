@@ -1154,6 +1154,7 @@ fn prepare_picked_transfer(
 use super::work::{ChoiceOnConflict, Conflict};
 
 struct Collision {
+    direct: bool,
     paths: PathWell,
     focus: usize,
     repeat: bool,
@@ -1195,7 +1196,11 @@ impl Dialog for Collision {
         paint.fill(rect(0, 0, w, h), FACE);
         paint.text(
             rect(16, 12, w.saturating_sub(32), 22),
-            "A file with this name already exists in the destination.",
+            if self.direct {
+                "An interrupted overwrite can leave this file incomplete."
+            } else {
+                "A file with this name already exists in the destination."
+            },
             INK,
         )?;
         self.paths.draw(paint, Self::paths(paint.size))?;
@@ -1285,6 +1290,7 @@ fn collision(
         },
     )?;
     let mut dialog = Collision {
+        direct: conflict.direct,
         paths,
         focus: 0,
         repeat: false,
@@ -1398,10 +1404,16 @@ pub(super) fn pending(client: &Client<Window>, font: &mut Font) -> bool {
 fn operate(client: &Client<Window>, font: &mut Font, mut prompt: Prompt) -> Result<()> {
     use crate::ui_dialogs::{self, Buttons, Choice, Icon, Message, Mode};
     match prompt.operation {
-        Edit::Copy | Edit::Move => {
+        Edit::Copy | Edit::Move | Edit::Extract(_) => {
             let mut home = crate::buffer::Buffer::new();
             home.append(&client.state.borrow().home)?;
-            let title = if prompt.operation == Edit::Copy {
+            let title = if let Edit::Extract(all) = prompt.operation {
+                if all {
+                    "Extract All to Folder"
+                } else {
+                    "Extract Selected to Folder"
+                }
+            } else if prompt.operation == Edit::Copy {
                 "Copy to Folder"
             } else {
                 "Move to Folder"
@@ -1420,6 +1432,9 @@ fn operate(client: &Client<Window>, font: &mut Font, mut prompt: Prompt) -> Resu
             if let Some((selection, ())) =
                 ui_dialogs::pick_prepared(client, font, picker, |_| Ok(()))?
             {
+                if let Edit::Extract(all) = prompt.operation {
+                    return client.state.borrow_mut().extract(all, selection.path());
+                }
                 let moving = prompt.operation == Edit::Move;
                 let prepared = {
                     let state = client.state.borrow();
@@ -1533,7 +1548,7 @@ impl Dialog for Prompt {
         paint.fill(rect(0, 0, w, h), FACE);
         let inner = |y, h| rect(12, y, w.saturating_sub(24), h);
         let details = match self.operation {
-            Edit::Copy | Edit::Move | Edit::Delete => unreachable!(),
+            Edit::Copy | Edit::Move | Edit::Extract(_) | Edit::Delete => unreachable!(),
             Edit::Rename => "New name. Rename can replace a compatible item.",
             Edit::NewFolder => "Folder name",
         };
@@ -1668,6 +1683,7 @@ mod tests {
 
     fn collision_dialog() -> Collision {
         Collision {
+            direct: false,
             paths: PathWell::with_advance(
                 b"/a/item",
                 b"/b/item",

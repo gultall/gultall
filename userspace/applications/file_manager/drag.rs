@@ -116,6 +116,7 @@ impl Window {
     fn file_drag_ready(&self) -> bool {
         !self.closed
             && self.page.trash.is_none()
+            && self.page.listing.archive.is_none()
             && self.page.work.is_none()
             && !self.page.history.is_empty()
             && self.page.next_directory.is_none()

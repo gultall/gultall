@@ -6,6 +6,7 @@ mod app_menu;
 #[path = "../appearance/settings.rs"]
 #[allow(dead_code)]
 mod appearance_settings;
+mod archive;
 #[path = "../../libraries/buffer.rs"]
 mod buffer;
 #[path = "../../libraries/checkbox.rs"]
@@ -132,6 +133,7 @@ enum Button {
     NewTab,
     CloseTab,
     NewFolder,
+    Extract(bool),
     Refresh,
     Hidden,
     Settings,
@@ -227,63 +229,93 @@ const MENUS: &[app_menu::Menu<Button>] = &[
             ),
         ],
     },
+    VIEW_MENU,
+    GO_MENU,
+];
+const VIEW_MENU: app_menu::Menu<Button> = app_menu::Menu {
+    about: None,
+    label: "View",
+    parent: None,
+    mnemonic: b'v',
+    items: &[
+        app_menu::Item {
+            icon: crate::app_menu::MenuIcon::Generic,
+            label: "Refresh",
+            action: Some(Button::Refresh),
+            shortcut: None,
+        },
+        menu_item(
+            "List",
+            Button::List,
+            app_menu::Shortcut::ctrl(2, false, "Ctrl+1"),
+        ),
+        menu_item(
+            "Icons",
+            Button::Icons,
+            app_menu::Shortcut::ctrl(3, false, "Ctrl+2"),
+        ),
+        menu_item(
+            "Show Hidden Files",
+            Button::Hidden,
+            app_menu::Shortcut::ctrl(35, false, "Ctrl+H"),
+        ),
+    ],
+};
+const GO_MENU: app_menu::Menu<Button> = app_menu::Menu {
+    about: None,
+    label: "Go",
+    parent: None,
+    mnemonic: b'g',
+    items: &[
+        menu_item(
+            "Back",
+            Button::Back,
+            app_menu::Shortcut::alt(105, false, "Alt+Left"),
+        ),
+        menu_item(
+            "Forward",
+            Button::Forward,
+            app_menu::Shortcut::alt(106, false, "Alt+Right"),
+        ),
+        menu_item(
+            "Up",
+            Button::Up,
+            app_menu::Shortcut::alt(103, false, "Alt+Up"),
+        ),
+        menu_item(
+            "Address Bar",
+            Button::Address,
+            app_menu::Shortcut::ctrl(38, false, "Ctrl+L"),
+        ),
+    ],
+};
+const ARCHIVE_MENUS: &[app_menu::Menu<Button>] = &[
+    APPLICATION,
     app_menu::Menu {
         about: None,
-        label: "View",
+        label: "Archive",
         parent: None,
-        mnemonic: b'v',
+        mnemonic: b'r',
         items: &[
-            app_menu::Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "Refresh",
-                action: Some(Button::Refresh),
-                shortcut: None,
-            },
             menu_item(
-                "List",
-                Button::List,
-                app_menu::Shortcut::ctrl(2, false, "Ctrl+1"),
+                "Extract Selected...",
+                Button::Extract(false),
+                app_menu::Shortcut::ctrl(18, false, "Ctrl+E"),
             ),
             menu_item(
-                "Icons",
-                Button::Icons,
-                app_menu::Shortcut::ctrl(3, false, "Ctrl+2"),
+                "Extract All...",
+                Button::Extract(true),
+                app_menu::Shortcut::ctrl(18, true, "Ctrl+Shift+E"),
             ),
             menu_item(
-                "Show Hidden Files",
-                Button::Hidden,
-                app_menu::Shortcut::ctrl(35, false, "Ctrl+H"),
+                "Select All",
+                Button::SelectAll,
+                app_menu::Shortcut::ctrl(30, false, "Ctrl+A"),
             ),
         ],
     },
-    app_menu::Menu {
-        about: None,
-        label: "Go",
-        parent: None,
-        mnemonic: b'g',
-        items: &[
-            menu_item(
-                "Back",
-                Button::Back,
-                app_menu::Shortcut::alt(105, false, "Alt+Left"),
-            ),
-            menu_item(
-                "Forward",
-                Button::Forward,
-                app_menu::Shortcut::alt(106, false, "Alt+Right"),
-            ),
-            menu_item(
-                "Up",
-                Button::Up,
-                app_menu::Shortcut::alt(103, false, "Alt+Up"),
-            ),
-            menu_item(
-                "Address Bar",
-                Button::Address,
-                app_menu::Shortcut::ctrl(38, false, "Ctrl+L"),
-            ),
-        ],
-    },
+    VIEW_MENU,
+    GO_MENU,
 ];
 
 const TRASH_MENUS: &[app_menu::Menu<Button>] = &[
@@ -349,6 +381,7 @@ enum Edit {
     Move,
     Rename,
     Delete,
+    Extract(bool),
     NewFolder,
 }
 
@@ -359,6 +392,7 @@ impl Edit {
             Self::Move => "Move To",
             Self::Rename => "Rename",
             Self::Delete => "Delete",
+            Self::Extract(_) => "Extract",
             Self::NewFolder => "New Folder",
         }
     }
@@ -383,6 +417,7 @@ enum History {
 }
 enum Foreground {
     List(History),
+    Extract,
     Transfer(Transfer),
     TrashList,
     TrashWatch,
@@ -629,6 +664,7 @@ impl Window {
                     tab.work = Some((
                         Job::start(
                             Task::Listing {
+                                index: None.into(),
                                 path: bytes(&[path])?,
                                 hidden: prefs.hidden,
                                 order: prefs.order,
@@ -776,6 +812,7 @@ impl Window {
         self.page.work = Some((
             Job::start(
                 Task::Listing {
+                    index: self.page.listing.index.take().into(),
                     path,
                     hidden: self.page.hidden,
                     displayed: false,
@@ -846,7 +883,11 @@ impl Window {
         let _ = if matches!(mode, History::Refresh) && *path == *self.directory() {
             self.page.tree.refresh()
         } else {
-            self.page.tree.navigate(&path)
+            self.page.tree.navigate(
+                listing
+                    .archive
+                    .map_or(&path[..], |loc| parent(&path[..loc.root])),
+            )
         };
         self.pressed = None;
         match mode {
@@ -875,7 +916,15 @@ impl Window {
             self.page.address = address;
         }
         self.cancel_band();
-        self.page.directory_watch.install(watch);
+        if let Some(location) = listing.archive {
+            self.page.directory_watch.stop();
+            if location.skipped {
+                self.device_status =
+                    Some(("Unsafe or unsupported archive entries were omitted", true));
+            }
+        } else {
+            self.page.directory_watch.install(watch);
+        }
         if matches!(mode, History::Refresh) {
             self.remap_selection(&listing);
             self.page.top = self.page.top.min(
@@ -950,6 +999,9 @@ impl Window {
                 Task::Registry(home, self.page.global_icons.is_empty()),
                 IconRequest::Registry,
             );
+        }
+        if self.page.listing.archive.is_some() {
+            return Ok(());
         }
         if let Some(index) = (0..self.page.visuals.len()).find(|&i| {
             self.visible_icon(i)
@@ -1087,6 +1139,37 @@ impl Window {
                 match (pending, outcome) {
                     (Foreground::List(mode), Ok(Output::Listing(path, listing, watch))) => {
                         self.install_list(listing, path, mode, watch).err()
+                    }
+                    (Foreground::Extract, Ok(Output::Extracted(skipped))) => {
+                        self.device_status = Some((
+                            if skipped {
+                                "Extraction incomplete. Some entries were skipped."
+                            } else {
+                                "Extraction complete"
+                            },
+                            skipped,
+                        ));
+                        None
+                    }
+                    (Foreground::Extract, Err(error)) => {
+                        self.device_status = Some((
+                            match error {
+                                archive::QUARANTINE => {
+                                    "Quarantined files require an ext4 destination."
+                                }
+                                archive::BAD => {
+                                    "Extraction incomplete. Corrupt or unsupported data."
+                                }
+                                -13 => "Extraction incomplete. Permission denied.",
+                                -125 => "Extraction cancelled. Partial files may remain.",
+                                -28 => "Extraction incomplete. No space available.",
+                                -95 => "Extraction incomplete. Unsupported destination operation.",
+                                -116 => "Archive changed. Refresh before extracting.",
+                                _ => "Extraction incomplete. Check the destination.",
+                            },
+                            true,
+                        ));
+                        None
                     }
                     (Foreground::Transfer(_), Ok(Output::Transfer)) => {
                         if !self.transfer_queue.is_empty() {
@@ -1611,6 +1694,9 @@ impl Window {
             return Ok(());
         }
         let (path, kind) = self.operand()?;
+        if self.page.listing.archive.is_some() {
+            return self.button(Button::Extract(false));
+        }
         self.popup = Some(Popup::for_entry(at, &path, kind, false));
         if kind == p::FS_DIRECTORY_KIND {
             let folder = Folder::open_for_browsing(&path)?;
@@ -1630,14 +1716,43 @@ impl Window {
         if self.page.trash.is_some() {
             return Ok(());
         }
-        let (path, _) = self.operand()?;
+        let (path, kind) = self.operand()?;
+        if self.page.listing.archive.is_some() {
+            return if kind == p::FS_DIRECTORY_KIND {
+                self.navigate(path, History::New)
+            } else {
+                self.button(Button::Extract(false))
+            };
+        }
         let (path, kind) = model::follow(path)?;
         self.activate_path(path, kind)
     }
 
     fn activate_path(&mut self, path: Buffer<u8>, kind: u64) -> Result<()> {
         if kind != p::FS_DIRECTORY_KIND {
-            let chooser = file_actions::open(&path, false, self.session.0, &self.env)?;
+            let mut browse = false;
+            let chooser = file_actions::open_using(
+                &path,
+                false,
+                &self.env,
+                |app, name| {
+                    if app.id.as_ref() == b"/usr/launcher/file-manager.jsonc" && self.wake != 0 {
+                        browse = true;
+                        Ok(())
+                    } else {
+                        file_actions::launch_handler(
+                            &app.descriptor,
+                            name,
+                            self.session.0,
+                            &self.env,
+                        )
+                    }
+                },
+                |name| file_actions::run(name, self.session.0, &self.env),
+            )?;
+            if browse {
+                return self.navigate(path, History::New);
+            }
             self.open_with = chooser.map(|chooser| OpenWith::new(chooser, &self.env));
             return Ok(());
         }
@@ -1664,6 +1779,13 @@ impl Window {
     }
 
     fn action(&mut self, action: Action) -> Result<()> {
+        if self.page.listing.archive.is_some() {
+            return match action {
+                Action::Open => self.double_click(),
+                Action::Copy | Action::ClipboardCopy => self.button(Button::Extract(false)),
+                _ => Err(-30),
+            };
+        }
         if let Some(entries) = &self.page.trash {
             let entry = entries
                 .get(self.page.selected.ok_or(-2)?)
@@ -1691,16 +1813,12 @@ impl Window {
         let (path, kind) = self.operand()?;
         match action {
             Action::Open if kind == p::FS_DIRECTORY_KIND => self.navigate(path, History::New),
+            Action::Open if kind == p::FS_FILE_KIND => self.activate_path(path, kind),
             Action::Run if kind == p::FS_FILE_KIND => {
                 file_actions::run(&path, self.session.0, &self.env)
             }
-            Action::Open | Action::OpenWith if kind == p::FS_FILE_KIND => {
-                let chooser = file_actions::open(
-                    &path,
-                    action == Action::OpenWith,
-                    self.session.0,
-                    &self.env,
-                )?;
+            Action::OpenWith if kind == p::FS_FILE_KIND => {
+                let chooser = file_actions::open(&path, true, self.session.0, &self.env)?;
                 self.open_with = chooser.map(|chooser| OpenWith::new(chooser, &self.env));
                 Ok(())
             }
@@ -1777,6 +1895,7 @@ impl Window {
         }
         let field = match operation {
             Edit::Delete => None,
+            Edit::Extract(_) => Some(Field::new(parent(&source))?),
             Edit::Copy | Edit::Move => Some(Field::new(self.directory())?),
             Edit::Rename => Some(Field::new(basename(&source))?),
             Edit::NewFolder => Some(Field::new(b"")?),
@@ -1798,7 +1917,7 @@ impl Window {
         let field = prompt.field.as_ref().map_or(&b""[..], |field| &field.bytes);
         let directory = prompt.kind == p::FS_DIRECTORY_KIND;
         match prompt.operation {
-            Edit::Copy | Edit::Move => unreachable!(),
+            Edit::Copy | Edit::Move | Edit::Extract(_) => unreachable!(),
             Edit::Rename | Edit::NewFolder => {
                 if !model::component(field) {
                     return Err(-22);
@@ -1915,6 +2034,32 @@ impl Window {
         self.dirty = true;
     }
 
+    fn extract(&mut self, all: bool, destination: &[u8]) -> Result<()> {
+        let location = self.page.listing.archive.ok_or(-22)?;
+        let mut selected = archive::Paths::new();
+        if !all {
+            if self.page.selection.is_empty() {
+                return Err(-22);
+            }
+            for &i in self.page.selection.iter() {
+                selected.add(
+                    self.page.listing.name(i),
+                    self.page.listing.rows[i].kind == p::FS_DIRECTORY_KIND,
+                )?;
+            }
+            selected.sort();
+        }
+        let request = archive::Extraction {
+            location,
+            path: bytes(&[self.directory()])?,
+            destination: bytes(&[destination])?,
+            selected,
+        };
+        self.start_mutation(Task::Extract(request), Foreground::Extract)?;
+        self.page.note = Some("Extracting...");
+        Ok(())
+    }
+
     fn button(&mut self, button: Button) -> Result<()> {
         match button {
             Button::ClipboardCut if !self.page.editing => self.action(Action::ClipboardCut),
@@ -1931,6 +2076,7 @@ impl Window {
                 Ok(())
             }
             Button::ClipboardCut | Button::ClipboardCopy => unreachable!(),
+            Button::ClipboardPaste if self.page.listing.archive.is_some() => Err(-30),
             Button::ClipboardPaste => {
                 self.clipboard = Some(ClipboardRequest::Paste);
                 Ok(())
@@ -1965,6 +2111,18 @@ impl Window {
                 self.session.0,
                 &self.env,
             ),
+            Button::Extract(all) => {
+                let location = self.page.listing.archive.ok_or(-22)?;
+                if !all && self.page.selection.is_empty() {
+                    return Err(-22);
+                }
+                self.ask(
+                    Edit::Extract(all),
+                    bytes(&[&self.directory()[..location.root]])?,
+                    p::FS_FILE_KIND,
+                )
+            }
+            Button::NewFolder if self.page.listing.archive.is_some() => Err(-30),
             Button::NewFolder => self.ask(Edit::NewFolder, Buffer::new(), p::FS_DIRECTORY_KIND),
             Button::Settings => {
                 self.settings_requested = true;
@@ -2075,6 +2233,12 @@ impl Window {
         let shift = self.modifiers & 3 != 0;
         let ctrl = self.modifiers & 12 != 0;
         let alt = self.modifiers & 48 != 0;
+        if code == 1
+            && let Some((job, Foreground::Extract)) = &self.page.work
+        {
+            job.cancel();
+            return Ok(());
+        }
         if self.page.trash.is_some() && alt && code == 62 {
             self.closed = true;
             return Ok(());
@@ -2149,7 +2313,7 @@ impl Window {
                     }
                     self.last_click = None;
                     self.context((x, y))?;
-                } else if view::files_pane(self, x, y) {
+                } else if self.page.listing.archive.is_none() && view::files_pane(self, x, y) {
                     self.dismiss_popup();
                     self.last_click = None;
                     self.page.editing = false;
@@ -2216,6 +2380,8 @@ impl Window {
     fn menus(&self) -> &'static [app_menu::Menu<Button>] {
         if self.page.trash.is_some() {
             TRASH_MENUS
+        } else if self.page.listing.archive.is_some() {
+            ARCHIVE_MENUS
         } else {
             MENUS
         }

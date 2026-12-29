@@ -13,17 +13,19 @@ use crate::{
 use core::{
     cell::UnsafeCell,
     ptr::NonNull,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
 };
 use gultall_syscall as p;
 
 pub(super) enum Task {
     Listing {
+        index: core::cell::Cell<Option<super::archive::Index>>,
         path: Buffer<u8>,
         hidden: bool,
         displayed: bool,
         order: model::Order,
     },
+    Extract(super::archive::Extraction),
     Watch(u64, u64),
     TreeListing(Buffer<u8>, bool),
     Registry(Option<Buffer<u8>>, bool),
@@ -57,6 +59,7 @@ pub(super) enum Task {
 
 pub(super) enum Output {
     Listing(Buffer<u8>, Listing, Option<super::watch::Subscription>),
+    Extracted(bool),
     DirectoryChanged,
     TreeListing(Listing),
     Choice(Choice),
@@ -73,12 +76,42 @@ impl Task {
         let stop = &shared.stop;
         match self {
             Self::Listing {
+                index,
                 path,
                 hidden,
                 displayed,
                 order,
             } => Listing::read_resolved(path, *hidden, *displayed, *order, stop)
-                .map(|(resolved, listing, watch)| Output::Listing(resolved, listing, watch)),
+                .map(|(resolved, listing, watch)| Output::Listing(resolved, listing, watch))
+                .or_else(|error| {
+                    if *displayed || !matches!(error, -20 | -2 | -22) {
+                        return Err(error);
+                    }
+                    let listing = super::archive::list(
+                        path,
+                        *hidden,
+                        *order,
+                        stop,
+                        error,
+                        index.take(),
+                        &shared.decoder,
+                    )?;
+                    Ok(Output::Listing(
+                        crate::launcher_descriptor::bytes(&[path])?,
+                        listing,
+                        None,
+                    ))
+                }),
+            Self::Extract(request) => request
+                .run(
+                    stop,
+                    &shared.decoder,
+                    &Conflicts {
+                        shared,
+                        default: core::cell::Cell::new(None),
+                    },
+                )
+                .map(Output::Extracted),
             Self::Watch(directory, since) => {
                 super::watch::generation(*directory, *since).map(|_| Output::DirectoryChanged)
             }
@@ -187,6 +220,7 @@ pub(super) enum ChoiceOnConflict {
 }
 
 pub(super) struct Conflict {
+    pub direct: bool,
     pub source: Buffer<u8>,
     pub target: Buffer<u8>,
 }
@@ -206,11 +240,19 @@ pub(super) struct Conflicts<'a> {
 }
 
 impl Conflicts<'_> {
-    pub fn choose(&self, source: &[u8], target: &[u8]) -> Result<ChoiceOnConflict> {
+    pub fn progress(&self, verifying: bool, files: u64, bytes: u64) {
+        self.shared.verifying.store(verifying, Ordering::Relaxed);
+        self.shared.files.store(files, Ordering::Relaxed);
+        self.shared.bytes.store(bytes, Ordering::Relaxed);
+        let _ = send(self.shared.wake, &header(0x100, 0, 0), None);
+    }
+
+    pub fn choose(&self, source: &[u8], target: &[u8], direct: bool) -> Result<ChoiceOnConflict> {
         if let Some(choice) = self.default.get() {
             return Ok(choice);
         }
         let conflict = Conflict {
+            direct,
             source: crate::launcher_descriptor::bytes(&[source])?,
             target: crate::launcher_descriptor::bytes(&[target])?,
         };
@@ -252,6 +294,10 @@ struct Shared {
     wake: u64,
     finished: AtomicBool,
     stop: AtomicBool,
+    decoder: AtomicU64,
+    verifying: AtomicBool,
+    bytes: AtomicU64,
+    files: AtomicU64,
     output: UnsafeCell<Option<Result<Output>>>,
 }
 
@@ -275,6 +321,10 @@ impl Job {
                 wake,
                 finished: AtomicBool::new(false),
                 stop: AtomicBool::new(false),
+                decoder: AtomicU64::new(0),
+                verifying: AtomicBool::new(false),
+                bytes: AtomicU64::new(0),
+                files: AtomicU64::new(0),
                 output: UnsafeCell::new(None),
             });
         }
@@ -297,8 +347,26 @@ impl Job {
         unsafe { self.ptr.as_ref() }
     }
 
+    pub fn progress(&self) -> (bool, u64, u64) {
+        let shared = self.shared();
+        (
+            shared.verifying.load(Ordering::Relaxed),
+            shared.files.load(Ordering::Relaxed),
+            shared.bytes.load(Ordering::Relaxed),
+        )
+    }
+
     pub fn cancel(&self) {
-        self.shared().stop.store(true, Ordering::Relaxed);
+        // Pair with the registration handshake in Reader::start. Either
+        // cancel observes the decoder or the worker sees stop before it
+        // instructs the helper to begin reading the archive.
+        self.shared().stop.store(true, Ordering::SeqCst);
+        let pid = self.shared().decoder.swap(0, Ordering::SeqCst);
+        if pid != 0 {
+            // Exit can race this request. Closing the helper's pipe wakes
+            // the worker even while libarchive is skipping a large member.
+            let _ = p::process_terminate(pid);
+        }
         let state = &self.shared().decision;
         if state.swap(CANCEL, Ordering::AcqRel) == ASK {
             p::futex_wake(state, 1);
@@ -356,7 +424,12 @@ desktop::entry!(worker_entry, worker_main);
 extern "C" fn worker_main(raw: u64) -> ! {
     // SAFETY: the owner initialized Shared and joins before releasing it.
     let shared = unsafe { &*(raw as *const Shared) };
-    let result = shared.task.run(shared);
+    let mut result = shared.task.run(shared);
+    shared.decoder.store(0, Ordering::SeqCst);
+    // A cancellation can surface as a short pipe read or coincide with EOF.
+    if matches!(shared.task, Task::Extract(_)) && shared.stop.load(Ordering::SeqCst) {
+        result = Err(-125);
+    }
     // SAFETY: only this worker accesses the slot before publishing finished.
     unsafe { *shared.output.get() = Some(result) };
     shared.finished.store(true, Ordering::Release);

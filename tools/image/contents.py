@@ -63,6 +63,8 @@ def assemble(compiler, kernel, legacy_desktop, sysroot, system):
         system_files["/usr/share/welcome/tips.txt"] = ROOT / "config/welcome-tips.txt"
     system_files["/usr/share/licenses/argon2/LICENSE"] = ROOT / "vendor/argon2/LICENSE"
     system_files["/usr/share/licenses/lodepng/LICENSE"] = ROOT / "vendor/lodepng/LICENSE"
+    if "archive_reader" in PAYLOAD_INVENTORY:
+        system_files["/usr/share/licenses/archive-reader/NOTICES"] = BUILD / "archive-notices"
     if "pdf_viewer" in PAYLOAD_INVENTORY:
         system_files["/usr/share/documents/Guide.pdf"] = ROOT / "config/pdf-guide.pdf"
         system_files["/usr/share/licenses/pdf-render/NOTICES"] = BUILD / "pdf-licenses.txt"
