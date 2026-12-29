@@ -2,7 +2,10 @@
 // per-file writes and inject a conflicting update partway through a save.
 const {Session,newProject}=await import(scriptArgs[1]+"/session.js");
 let disk, next=0;
+const privateData=new Map();
 globalThis.Rad={
+    location:path=>path,
+    record:(dir,name)=>(dir===root?disk:privateData).get(name)??null,
     home:"/home/user",
     randomIdBytes() {
         const b=new Uint8Array(16);
@@ -14,7 +17,8 @@ globalThis.Rad={
     scan(root,read) {
         for (const [path,text] of disk) if (!path.startsWith(".")) read(path,text);
     },
-    save(root,path,before,after) {
+    save(dir,path,before,after) {
+        if (dir!==root) { privateData.set(path,after); return; }
         if ((disk.get(path)??null)!==before) throw Error("conflict");
         if (after===null) disk.delete(path);
         else disk.set(path,after);
@@ -52,31 +56,51 @@ project.save();
 check(!disk.has(second) && !disk.has("forms/Form2.ts") && !disk.has(unit));
 check(disk.get("main.ts")===original);
 
-// Deliver a sibling editor change during the nested confirmation pump.
-const windows=new Map();
-let handle=0;
-globalThis.Application={peer(form){windows.set(form.title,form);return ++handle;},dispose(){}};
+let owner,handle=0;
+globalThis.Application={peer(form){owner=form;return ++handle;},dispose(){},timer(){},
+    loadPreferences:()=>"{}",savePreferences(){}};
 globalThis.NativeWindow={
-    open:()=>handle,close(){},placement:()=>[0,0,400,264],updateDisplay(){},invalidate(){},
+    open:()=>handle,close(){},placement:()=>[0,0,780,510],updateDisplay(){},invalidate(){},focus(){},
 };
-const {MessageBox}=await import(scriptArgs[1]+"/ui.js");
-await import(scriptArgs[1]+"/studio.js");
-const toolbar=windows.get("App Studio").controls;
-const browser=windows.get("Project").controls;
-browser[1].onClick(); // Add Form2
-toolbar[8].onClick(); // Open Form2 source
-const editor=windows.get("forms/Form2.ts").controls[0];
-toolbar[7].onClick(); // Reselect Form2
-let edits=0;
-MessageBox.show=()=>{
-    editor.text+="// change "+(++edits)+"\n";
-    editor.onChange();
-    return "discard";
-};
-browser[3].onClick();
-check(windows.get("Form2").visible && toolbar[1].text.includes("canceled"));
-toolbar[5].onClick(); // Close
-check(windows.get("Form2").visible && toolbar[1].text.includes("canceled"));
-toolbar[4].onClick(); // Save both newer edits
-check(edits===2 && disk.get("forms/Form2.ts").endsWith("// change 1\n// change 2\n"));
+const {settings,arrange}=await import(scriptArgs[1]+"/panes.js");
+const layout=settings({left:-4,split:"50",right:12000,project:"bad"});
+check(layout.left===104 && layout.right===174 && layout.project===true);
+const big=arrange(layout,1280,720,56);
+check(big.project.width===174 && big.properties.height>0 && big.center.width>=960);
+for (const w of [280,480,780,1000]) {
+    for (const h of [110,320,510,860]) {
+        const {center,project,toolbox}=arrange({...layout,output:true},w,h,56);
+        check(center.width>=0 && center.height>=0 && toolbox.width<=center.x);
+        check(center.x+center.width<=project.x && project.x+project.width===w);
+    }
+}
+check(JSON.stringify(big)===JSON.stringify(arrange(layout,1280,720,56)));
+
+// Drive the real shell and session through an in-memory form host. A project
+// argument bypasses the chooser, so this also runs before desktop startup.
+const sdk=scriptArgs[1];
+const {MessageBox}=await import(sdk+"/ui.js");
+scriptArgs[1]=root;
+let choice="cancel",questions=0;
+MessageBox.show=()=>{questions++;return choice;};
+await import(sdk+"/studio.js");
+function key(code,ctrl=false,shift=false) {
+    check(owner.onKeyDown({type:"keyDown",code,ctrl,shift,repeat:false}));
+}
+const surface=owner.controls.find(c=>c.id===40);
+check(handle===1 && surface.visible);
+key(88);
+check(!surface.visible);
+key(88);
+check(surface.visible);
+const tool=owner.controls.find(c=>c.id===41);
+tool.onClick({type:"click"});
+surface.onPointerDown({code:272,x:40,y:60});
+key(17,true);
+check(questions===1 && surface.visible); // cancel dirty tab close
+choice="save";
+key(17,true);
+check(questions===2 && !surface.visible);
+check(JSON.parse(disk.get("forms/Form1.form.json")).children.length===1);
+check(disk.get("main.ts")===original);
 print("workspace passed");

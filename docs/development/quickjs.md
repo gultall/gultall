@@ -198,8 +198,11 @@ pane.children = [notes, clear];
 new Form("Notes", 320, 200, [pane]).show();
 ```
 
-Form height includes the 24-pixel native menu. Layout uses the remaining
-client area. `layout` returns placements with absolute bounds and ancestor
+Form height includes the 24-pixel native menu by default. Set
+`nativeMenu` to false before showing a window to reclaim that space
+(native v2 flag `PUI_NO_MENU`). Use `onLayout(width, height)` to update
+geometry with `Canvas.setBounds` before arranging the client area. Avoid
+invalidating or changing windows in this callback. `layout` returns placements with absolute bounds and ancestor
 clips. Each paint recomputes them from the constructor geometry. Set
 `anchors` to an array of edges. Opposing edges stretch, a single right or
 bottom edge follows the parent, and left and top are the defaults. Set

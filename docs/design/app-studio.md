@@ -40,19 +40,19 @@ actions, a multiline body, Open, Save and Save As, modified tracking, closing
 confirmation, word wrap, font selection, modeless Find, line and column status
 and About. Console Application demonstrates arguments and standard streams.
 
-For a blank application, open a slim menu and toolbar across the top, Toolbox
-on the left, Form1 in the center and separate Project and Properties windows
-stacked on the right. Use native Gultall controls and the desktop theme. Each
-window moves independently. Switching to another app hides floating tools,
-leaving forms and code visible. Returning raises the group and restores focus.
-Keep tools out of the way of the separately running program.
+Open each project in one native window with a menu, toolbar and status bar.
+Put Toolbox on the left, Project above Properties on the right and collapsible
+output below. Remember pane sizes per user and fit them to the available space.
+Start with Form1 in the central tab strip. Each form has Design and Code views
+on one tab. F12 switches between them. Give standalone modules code-only tabs.
+Keep selection, scroll and edits when switching documents.
 
 1. Drag a button from the toolbox, or select the tool and draw its bounds.
    Double-clicking a toolbox item inserts a default-sized instance.
 2. Set its name to `clearButton` and text to Clear. Add a multiline field
    named `body`. Resize the form and check its anchors.
-3. Double-click the button on the form. Leave the form visible and open its
-   source in a separate window. Object and event dropdowns select the existing
+3. Double-click the button on the form. Switch to the same tab's
+   Code view. Object and event dropdowns select the existing
    handler or create a typed stub exactly once in that form's module.
 4. Write `event.form.body.text = ""`. Run with F5. Try two instances and
    verify that only the invoking document clears.

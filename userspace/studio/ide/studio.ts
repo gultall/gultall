@@ -73,6 +73,10 @@ class Studio implements Workspace {
     readonly tabs:Document[]=[];
     tab?:Document;
     private disposed=false;
+    private removed?:string;
+    historyTarget():string {
+        return this.removed??this.path;
+    }
     constructor(readonly session:Session) {}
     get revision() { return this.disposed?-1:this.session.revision; }
     get root() { return this.session.root; }
@@ -100,6 +104,7 @@ class Studio implements Workspace {
         if (owner.visible) inspector.invalidate();
     }
     private modified(path:string) {
+        this.removed=undefined;
         this.session.changed(path);
         message="Modified";
         update();
@@ -122,6 +127,7 @@ class Studio implements Workspace {
     edit(path:string,position?:number) { this.open(path,"code",position); }
 
     open(path:string,view?:View,position?:number) {
+        this.removed=undefined;
         const entry=this.entries().find(e=>e.path===path ||
             (e.form && modulePath(e.path,this.session.project.designs.get(e.path)!)===path));
         if (!entry) throw Error("Missing document "+path);
@@ -165,7 +171,12 @@ class Studio implements Workspace {
         this.activate(this.tab && this.tabs.includes(this.tab)?this.tab:this.tabs.at(-1));
     }
     history(redo:boolean) {
-        if (redo?this.session.redo(this.path):this.session.undo(this.path)) this.reconcile();
+        const target=this.historyTarget();
+        if (redo?this.session.redo(target):this.session.undo(target)) {
+            this.reconcile();
+            if (this.removed && this.files.has(target)) this.open(target);
+            else if (!this.files.has(target)) this.removed=target;
+        }
     }
     add(form:boolean) {
         const path=this.session.add(form);
@@ -179,6 +190,7 @@ class Studio implements Workspace {
         if (this!==current || path!==this.path || revision!==this.revision)
             return status("Remove canceled. Project or selection changed.");
         this.session.remove(path);
+        this.removed=path;
         this.reconcile();
     }
     private confirm(path?:string):boolean {
@@ -201,6 +213,7 @@ class Studio implements Workspace {
     }
     close():boolean {
         if (!this.confirm()) return false;
+        this.session.snapshot();
         this.disposed=true;
         editor.reset();
         editor.hide();
@@ -227,8 +240,8 @@ function enabled(action:Command):boolean {
     switch(action) {
     case "new": case "open": case "project": case "toolbox": case "properties": case "output": return true;
     case "saveAll": case "run": case "addForm": case "addUnit": case "close": return !!current;
-    case "undo": return !!current?.tab && current.session.canUndo(current.path);
-    case "redo": return !!current?.tab && current.session.canRedo(current.path);
+    case "undo": return !!current && current.session.canUndo(current.historyTarget());
+    case "redo": return !!current && current.session.canRedo(current.historyTarget());
     case "design": return !!current?.tab?.form;
     default: return !!current?.tab;
     }
@@ -358,7 +371,7 @@ function checkpoint() {
     if (!owner.visible) return;
     if (!prompting) {
         panels.save();
-        try { if (current?.session.dirty) current.session.snapshot(); }
+        try { current?.session.snapshot(); }
         catch (e) {status("Recovery: "+String(e));}
     }
     Application.timer(owner.peer,10000,checkpoint);

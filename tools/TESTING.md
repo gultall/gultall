@@ -118,9 +118,13 @@ conflicting saves, rollback and removal with an in-memory filesystem.
 In the graphical guest, open App Studio and choose New. Add a form and
 a unit, edit the unit, save, close and reopen. Verify both forms and the
 edited module. Select Form1, drag a button onto it and double-click the
-button. Switch to Terminal and back. Check that only floating tools hide
-and that Properties retains the selection. Change desktop resolution and
-verify all title bars remain accessible. Remove the extra form and unit,
+button. Toggle F12, cycle tabs with Ctrl+Tab and check the handler and
+selection persist. Cancel a dirty tab close, then test save and discard.
+Open another project in a second App Studio instance. Verify independent
+task switching, minimize and close. At 800×600 and a larger size, resize
+and collapse panes, scroll an oversized design and drag controls. Check hit
+testing, focus and pane bounds after reopening at the smaller size.
+Remove the extra form and unit,
 save and reopen. Verify the original form and handler remain.
 
 ### App Studio forms
