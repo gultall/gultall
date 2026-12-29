@@ -79,8 +79,10 @@ output with the dividers. Pane preferences are saved per user.
 Choose + Form or + Unit to add another form or a plain TypeScript module.
 The workspace leaves main.ts alone. Before running, import the new form
 from main.ts or another reachable module, for example
-`import "./forms/Form2.js";`. Choose Remove on a form to remove both files,
-or on a standalone source file to remove just that module. Update references
+`import "./forms/Form2.js";`. **Project → Remove** and the trash button both
+use the selected Project row, even when another tab is active. Removing
+a form deletes both files on save. Removing a standalone source file
+deletes just that module. Update references
 in your code. Keep the entry module and at least one form.
 
 Ctrl+S saves the active document, including both files of a form.
