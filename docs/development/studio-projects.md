@@ -58,15 +58,22 @@ to browse the project.
 
 ## App Studio workspace
 
-Launch App Studio from Programs, or run `app-studio [PROJECT]`. Enter the path
-to a new directory and click New for a blank graphical application. Use
-Open with the path to an existing graphical project. A new project starts
+Launch App Studio from Programs or run `app-studio`. On **New**, enter a
+project name and choose a parent folder. **Create** makes a new directory
 with Form1, an editable main.ts and a form module importing MessageBox.
+Choose **Existing** to browse to a folder containing project.json. **Recent**
+lists the last ten project folders opened by this user. If one has moved,
+use **Existing** to open its new location. Ctrl+Tab cycles chooser pages.
+Escape leaves the workspace open. Ctrl+N and Ctrl+O bring the chooser back.
+Running `app-studio PROJECT` opens the project directly.
 See the [designer walkthrough](studio-designer.md) for editing and running.
 
-Each project occupies one window. Select a form in Project and press F12
-to switch between Design and Code on the same tab. Standalone modules open
-in Code only. Ctrl+Tab cycles documents. Resize the side panes and bottom
+Each project occupies one window. Double-click a form in Project to open
+its designer or a standalone module to open its code. The form and its
+TypeScript module share one row and one tab. Select a row and use **Code**
+(F7) or **Design** (Shift+F7), or right-click the row for both commands.
+F12 switches the active form view. Ctrl+Tab cycles documents.
+Resize the side panes and bottom
 output with the dividers. Pane preferences are saved per user.
 
 Choose + Form or + Unit to add another form or a plain TypeScript module.
