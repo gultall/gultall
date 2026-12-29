@@ -74,8 +74,8 @@ def assemble(compiler, kernel, legacy_desktop, sysroot, system):
             system_files[path] = ROOT / source
     if "editor" in PAYLOAD_INVENTORY:
         grammars = ROOT / "vendor/textmate-grammars"
-        for name in ("C", "JSON", "Lua", "Python", "JavaScript"):
-            source = ROOT / "config/editor/grammars" if name in ("Python", "JavaScript") else grammars
+        for name in ("C", "JSON", "Lua", "Python", "JavaScript", "TypeScript"):
+            source = ROOT / "config/editor/grammars" if name in ("Python", "JavaScript", "TypeScript") else grammars
             system_files[f"/usr/share/editor/grammars/{name}.tmLanguage.json"] = source / f"{name}.tmLanguage.json"
         for name in ("LICENSE-C", "LICENSE-JSON", "LICENSE-LUA", "LICENSE-VSCODE"):
             system_files[f"/usr/share/licenses/editor-grammars/{name}"] = grammars / name

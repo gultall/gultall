@@ -19,6 +19,7 @@ pub(super) enum Language {
     Lua,
     Python,
     JavaScript,
+    TypeScript,
 }
 
 impl Language {
@@ -38,6 +39,8 @@ impl Language {
             Self::Python
         } else if suffix.eq_ignore_ascii_case(b"js") || suffix.eq_ignore_ascii_case(b"mjs") {
             Self::JavaScript
+        } else if suffix.eq_ignore_ascii_case(b"ts") {
+            Self::TypeScript
         } else {
             Self::Plain
         }
@@ -48,6 +51,7 @@ impl Language {
             Self::C => Some(b"/usr/share/editor/grammars/C.tmLanguage.json"),
             Self::Json => Some(b"/usr/share/editor/grammars/JSON.tmLanguage.json"),
             Self::Lua => Some(b"/usr/share/editor/grammars/Lua.tmLanguage.json"),
+            Self::TypeScript => Some(b"/usr/share/editor/grammars/TypeScript.tmLanguage.json"),
             Self::JavaScript => Some(b"/usr/share/editor/grammars/JavaScript.tmLanguage.json"),
             Self::Python => Some(b"/usr/share/editor/grammars/Python.tmLanguage.json"),
             Self::Plain => None,
@@ -60,6 +64,7 @@ impl Language {
             Self::Json => "JSON",
             Self::Lua => "Lua",
             Self::JavaScript => "JavaScript",
+            Self::TypeScript => "TypeScript",
             Self::Python => "Python",
             Self::Plain => "Plain Text",
         }
@@ -371,4 +376,48 @@ fn script_grammars_track_multiline_state() {
         assert_eq!(syntax.color(3, 9), Style::Number.color());
         assert_eq!(syntax.color(3, 13), Style::Comment.color());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn typescript_detection_overrides_and_incremental_edits() {
+    const TS: &[u8] = include_bytes!("../../../config/editor/grammars/TypeScript.tmLanguage.json");
+    let source = "interface Box<T> { value: T }\n/*\ntype Name = Box<string>;\n*/\nconst n: number = 42;\nconst é = 'ok';\n";
+    let mut doc = Document::new().unwrap();
+    doc.replace(0, 0, source).unwrap();
+    let mut syntax = Syntax::default();
+
+    syntax.select(b"", Some(Language::TypeScript));
+    syntax.renamed(b"new.txt");
+    assert_eq!(syntax.label(), "TypeScript");
+    syntax.select(b"new.txt", None);
+    assert_eq!(syntax.label(), "Plain Text");
+    syntax.renamed(b"/a.b/new.ts");
+    assert_eq!(syntax.label(), "TypeScript");
+    syntax.select(b"new.ts", Some(Language::Plain));
+    assert_eq!(syntax.update(&doc, 0, 6), (false, false));
+    syntax.select(b"new.D.TS", None);
+    assert_eq!(syntax.label(), "TypeScript");
+    assert_eq!(Language::from_path(b"new.ts.bak"), Language::Plain);
+    assert_eq!(Language::from_path(b"a.ts/file.js"), Language::JavaScript);
+
+    syntax.grammar = Some(Grammar::load(TS).unwrap());
+    assert_eq!(syntax.update(&doc, 0, 6), (true, false));
+    assert_eq!(syntax.color(0, 0), Style::Keyword.color());
+    assert_eq!(syntax.color(0, 10), Style::Name.color());
+    assert_eq!(syntax.color(0, 14), Style::Name.color());
+    assert_eq!(syntax.color(2, 0), Style::Comment.color());
+    assert_eq!(syntax.color(4, 9), Style::Name.color());
+    assert_eq!(syntax.color(4, 18), Style::Number.color());
+    assert_eq!(syntax.color(5, "const é = ".len()), Style::String.color());
+    let start = source.find("/*").unwrap();
+    doc.replace(start, start + 2, "").unwrap();
+    syntax.changed(start);
+    assert_eq!(syntax.update(&doc, 0, 6), (true, false));
+    assert_eq!(syntax.color(2, 0), Style::Keyword.color());
+    assert_eq!(syntax.color(2, 5), Style::Name.color());
+    assert_eq!(syntax.color(2, 16), Style::Name.color());
+    syntax.renamed(b"file.mjs");
+    assert_eq!(syntax.label(), "JavaScript");
+    assert_eq!(syntax.color(2, 0), None);
 }

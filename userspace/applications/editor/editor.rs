@@ -335,6 +335,12 @@ const MENUS: &[Menu<Command>] = &[
                 action: Some(Command::Syntax(Some(syntax::Language::JavaScript))),
                 shortcut: None,
             },
+            Item {
+                icon: crate::app_menu::MenuIcon::Generic,
+                label: "TypeScript",
+                action: Some(Command::Syntax(Some(syntax::Language::TypeScript))),
+                shortcut: None,
+            },
         ],
     },
 ];
