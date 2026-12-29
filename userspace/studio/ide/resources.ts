@@ -1,9 +1,9 @@
 import {Button,Form,Image,Label,ListBox,MessageBox,OpenDialog,SystemIcons,TextBox,
         resourceName,type SystemIcon} from "./ui.js";
 import type {Component,Design} from "./project.js";
-import {assetPath,importAsset,preview} from "./assets.js";
+import {assetPath,importAsset} from "./assets.js";
 import type {Workspace,CodeEditor} from "./contract.js";
-import {sources,visual} from "./stock.js";
+import {assetPreview,sources,visual} from "./stock.js";
 import {json,type Session} from "./session.js";
 
 interface Choice {key:string;text:string;icon?:SystemIcon}
@@ -59,7 +59,7 @@ export function chooseProperty(ws:Workspace,item:Component) {
             choices.push({key:path,text:path.slice(7)});
         const key=chooseItem(ws.owner,"Picture • Project Resources",choices,String(p.resource??""));
         if (key===undefined) return;
-        if (key && !preview(ws.files,key)) throw Error("Unsupported image. Choose a bitmap up to 2048 × 2048.");
+        if (key && !assetPreview(ws.files,key)) throw Error("Unsupported image. Choose a bitmap up to 2048 × 2048.");
         p.resource=key;
     } else if (item.type==="Action") {
         const choices=Object.entries(SystemIcons).map(([key,icon])=>({key,text:key,icon}));
@@ -113,7 +113,7 @@ export function manageResources(ws:Workspace,session:Session,editor:CodeEditor,r
         const current=path();
         rename.enabled=remove.enabled=name.enabled=!!current;
         name.text=current?.split("/").pop()??"";
-        image.picture=current?preview(ws.files,current):undefined;
+        image.picture=current?assetPreview(ws.files,current):undefined;
         if (current) {
             const {group,key}=resourceName(current);
             hint.text="Resources."+group+"."+key;

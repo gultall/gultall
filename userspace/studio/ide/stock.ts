@@ -1,4 +1,4 @@
-import {preview as assetPreview} from "./assets.js";
+import {decodeAsset} from "./assets.js";
 import {palette,Canvas,Panel,layout,intersect,type Rect,type Measure,type Placement} from "./ui.js";
 import * as stock from "./ui.js";
 import type {Workspace} from "./contract.js";
@@ -87,6 +87,20 @@ export interface Item extends Placement {
     inner?:Rect;
 }
 export const contains=(r:Rect,x:number,y:number)=>x>=r.x && y>=r.y && x<r.x+r.width && y<r.y+r.height;
+
+// Never run a user-supplied decoder. Bound the preview cache across tabs.
+const cache=new Map<string,{input:string;image?:stock.Bitmap}>();
+export function assetPreview(files:Map<string,string>,path:string):stock.Bitmap|undefined {
+    const input=files.get(path);
+    if (input===undefined || !path.startsWith("assets/")) return;
+    const previous=cache.get(path);
+    if (previous && previous.input===input) return previous.image;
+    if (cache.size>=4) cache.clear();
+    let image:stock.Bitmap|undefined;
+    try {image=stock.decodeImage(new Uint8Array(decodeAsset(input)));} catch { /* no preview */ }
+    cache.set(path,{input,image});
+    return image;
+}
 
 // Only a visual constructor named in the installed metadata is eligible.
 // Never pass unknown keys, handlers or project modules through to the painter.
