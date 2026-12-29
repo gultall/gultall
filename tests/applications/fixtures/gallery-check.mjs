@@ -1,6 +1,6 @@
 // Run under the SDK bootstrap QuickJS with the staged share path as argv[1].
 function check(ok,message) { if (!ok) throw Error(message); }
-let id=0,handle=0;
+let id=0,handle=0,surfaces;
 const tasks=new Map(),windows=new Map();
 globalThis.Application={
     timer(peer,delay,fn) { tasks.set(++id,fn); return id; },
@@ -11,6 +11,7 @@ globalThis.Application={
 };
 globalThis.NativeWindow={
     open(title,width,height,owner,controls,receive) {
+        surfaces=controls;
         windows.set(++handle,receive);
         return handle;
     },
@@ -141,5 +142,48 @@ const date=new ui.DatePicker(3,0,0,140,32);
 date.value="2024-02-29";
 date.onKeyDown({code:103});
 check(date.value==="2025-02-28","leap year");
+for (const nativeMenu of [false,true]) {
+    const blank=new ui.Form("Empty");
+    blank.nativeMenu=nativeMenu;
+    blank.show();
+    check(surfaces.length===1,"empty forms can be painted");
+    blank.appearance.background=0x123456;
+    const fills=[];
+    windows.get(handle)(1,{type:"paint",width:400,height:276,draw(op,color){
+        if (!op) fills.push(color);
+        return 0;
+    }});
+    check(fills[0]===0x123456,"runtime background on empty form");
+    blank.close();
+}
+const caption=new ui.Label(1,0,0,80,30,"Hello");
+const responsive=new ui.Form("Layout",400,300,[caption]);
+responsive.onLayout=w=>{
+    caption.fontSize=w<400?14:18;
+    responsive.appearance.bold=true;
+};
+responsive.show();
+const redraw=NativeWindow.invalidate;
+NativeWindow.invalidate=()=>{throw Error("invalidation during paint");};
+windows.get(handle)(1,{type:"paint",width:400,height:276,draw:()=>0});
+NativeWindow.invalidate=redraw;
+check(caption.fontSize===18 && caption.bold,"appearance from layout");
+responsive.close();
+for (const type of ["Button","TextBox","ListBox","ComboBox","TabControl","CheckBox"]) {
+    const control=new ui[type](1,0,0,160,90);
+    control.background=0x123456;
+    control.text="Hello";
+    control.items=["Hello"];
+    control.selectedIndex=0;
+    if (type==="Button") control.primary=true;
+    function trace(enabled,focused) {
+        const ops=[];
+        const g=new ui.Graphics((...args)=>{ops.push(args);return 10;},0,0,160,90);
+        control.onPaint({graphics:control.paintGraphics(g,160,90),width:160,height:90,focused,enabled});
+        return JSON.stringify(ops);
+    }
+    check(trace(true,false)!==trace(false,false),type+" disabled");
+    check(trace(true,false)!==trace(true,true),type+" focus");
+}
 form.close();
 print("Gallery host checks passed");

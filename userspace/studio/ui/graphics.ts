@@ -26,6 +26,16 @@ export class Graphics {
         return new Graphics(this.draw,this.left,this.top,this.width,this.height,style);
     }
 
+    // Blend stock chrome and text towards the control surface. Keep
+    // measurement, image bytes and native command flags untouched.
+    muted(background:number):Graphics {
+        return new Graphics((op,color,...args)=>{
+            if (op===0 || op===1 || op===5 || op===8)
+                color=(color & background)+(((color ^ background) & 0xfefefe)>>>1);
+            return this.draw(op,color,...args);
+        },this.left,this.top,this.width,this.height,this.style);
+    }
+
     clip(x:number, y:number, width:number, height:number):Graphics {
         if (![x,y,width,height].every(Number.isSafeInteger) || width < 0 || height < 0)
             throw new RangeError("invalid clip");
@@ -151,6 +161,9 @@ export interface Rect {x:number; y:number; width:number; height:number}
 export class Canvas extends Appearance {
     hovered=false;
     protected override appearanceChanged() { this.refresh(); }
+    protected stateGraphics(g:Graphics,enabled=this.enabled) {
+        return !enabled && this.styled?g.muted(this.fill??0x202936):g;
+    }
     paintGraphics(g:Graphics,width:number,height:number) {
         const fill=this.fill;
         if (fill!==undefined) g.fillRect(0,0,width,height,fill);

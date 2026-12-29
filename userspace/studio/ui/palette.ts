@@ -27,6 +27,7 @@ export class Appearance {
     inherit(parent?:Appearance) { this.#parent=parent; }
     protected appearanceChanged() {}
     private set<K extends AppearanceKey>(key:K,value:AppearanceValues[K]) {
+        if (value===this.#local[key]) return;
         if (value===undefined) delete this.#local[key];
         else {
             if (!validAppearance(key,value)) throw RangeError("Invalid "+key);

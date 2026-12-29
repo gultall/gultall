@@ -202,11 +202,14 @@ whose type-specific checks belong to the component registry.
 A form may include an `appearance` object, for example
 `{"fontSize":18,"foreground":"text","background":3163488}`. Child controls
 store each override directly in `properties`. Omit a key to inherit from the
-nearest ancestor that sets it. In TypeScript, assign the same fields on
-the form or control. Assign `undefined` to clear an override.
+nearest ancestor that sets it. In TypeScript, use `this.appearance` for
+the form. Control names such as `background` remain available. As with
+`title`, a control or method called `appearance` conflicts with the form
+property. Rename it before building. Assign fields directly on
+controls and use `undefined` to clear an override.
 
 ```ts
-this.fontFamily = "JetBrains Mono NL";
+this.appearance.fontFamily = "JetBrains Mono NL";
 this.panel1.foreground = "focus";
 this.label1.foreground = 0x63e8c3;
 this.label1.bold = true;

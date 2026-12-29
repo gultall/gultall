@@ -1,4 +1,4 @@
-import {Button,Form,ListBox,MessageBox,TextBox,ComboBox} from "./ui.js";
+import {dispatchShortcut,editingActions,Button,Form,ListBox,MessageBox,TextBox,ComboBox} from "./ui.js";
 import type {Workspace} from "./contract.js";
 import type {Control} from "./project.js";
 import {sources} from "./stock.js";
@@ -44,7 +44,7 @@ export function applyRows(ws:Workspace,c:Control,rows:Row[],initial?:Row) {
             for (const child of c.children??[]) if ((child.properties.page??0)===r.original) {
                 const copy=duplicate(child);
                 copy.properties.page=i;
-                copy.tabIndex=(c.children?.length??0)+children.length;
+                // Keep the original traversal order independent of stacking.
                 children.push(copy);
             }
         });
@@ -55,9 +55,12 @@ export function applyRows(ws:Workspace,c:Control,rows:Row[],initial?:Row) {
         }
         ws.design.bindings=bindings.filter(b=>!removed.has(b.source));
     }
-    const images=p.imageIndices;
-    if (Array.isArray(images) && images.length)
-        p.imageIndices=rows.map((r,i)=>r.original===undefined?i:images[r.original]??r.original);
+    if (c.type==="ListView" || c.type==="DataGrid") {
+        // The painter uses the original row number for implicit image slots.
+        const images=Array.isArray(p.imageIndices)?p.imageIndices:[];
+        if (images.length || rows.some((r,i)=>r.original!==undefined && r.original!==i))
+            p.imageIndices=rows.map((r,i)=>r.original===undefined?i:images[r.original]??r.original);
+    }
     p.items=rows.map(r=>r.text);
     p.selectedIndex=index<0 && c.type==="TabControl"?0:index;
 }
@@ -77,9 +80,16 @@ export function editRows(ws:Workspace,c:Control,active:number,command?:string) {
     const dialog=new Form(tabs?"Tab pages":"Edit items",440,370);
     dialog.nativeMenu=false;
     const list=new ListBox(1,10,10,420,180);
-    const field=new TextBox(2,10,200,292,30),column=new ComboBox(3,310,200,120,30);
+    const column=new ComboBox(3,310,200,120,30);
     const columns=c.type==="ListView" || c.type==="DataGrid"?
         Math.max(1,Math.min(128,Math.floor(Number(p.columns??(c.type==="DataGrid"?2:1))))):1;
+    class CellEditor extends TextBox {
+        override replaceSelection(text:string) {
+            // A pasted tab must never replace or shift an adjacent column.
+            super.replaceSelection(columns>1?text.replace(/\t/g," "):text);
+        }
+    }
+    const field=new CellEditor(2,10,200,292,30);
     column.items=Array.from({length:columns},(_,i)=>"Column "+(i+1));
     column.selectedIndex=0;
     column.visible=columns>1;
@@ -152,7 +162,9 @@ export function editRows(ws:Workspace,c:Control,active:number,command?:string) {
         if (field.enabled) field.focus();
         else add.focus();
     }
+    const edits=Object.values(editingActions(dialog,error=>ws.status(String(error))));
     dialog.onKeyDown=e=>{
+        if (dialog.activeControl===field && dispatchShortcut(edits,e)) return true;
         if (e.code===1) dialog.close();
         else if (e.ctrl && [103,108].includes(e.code)) change(e.code===103?"Up":"Down");
         else if (e.code===110) change("Add");

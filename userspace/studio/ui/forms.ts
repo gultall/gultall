@@ -93,10 +93,16 @@ export interface CommandPopup extends Canvas {
     menuPointer(event:PointerEvent):boolean;
 }
 
-export class Form extends Appearance {
-    protected override appearanceChanged() {
-        if (this.handle && !this.preparingPaint) NativeWindow.invalidate(this.handle);
-    }
+class FormAppearance extends Appearance {
+    constructor(private readonly redraw:()=>void) {super();}
+    protected override appearanceChanged() {this.redraw();}
+}
+
+export class Form {
+    // Project fields can use names such as background, bold and fontSize.
+    readonly appearance:Appearance=new FormAppearance(()=>{
+        if (this.handle && !painting) NativeWindow.invalidate(this.handle);
+    });
     // Set before show() when the application supplies its own menu.
     nativeMenu=true;
     private menuHeight=24;
@@ -126,7 +132,7 @@ export class Form extends Appearance {
     onClosing?:(event:ClosingEvent)=>void;
 
     constructor(public title:string, public width=400, public height=300,
-                public controls:Canvas[]=[]) {super();}
+                public controls:Canvas[]=[]) {}
 
     get peer():number {
         if (!this.handle) throw new ReferenceError("form is not open");
@@ -166,15 +172,17 @@ export class Form extends Appearance {
             return;
         }
         if (this.child && event.type !== "paint" && event.type !== "pointerCancel") return;
-        painting = event.type === "paint";
+        // Layout and focus changes can also request invalidation. The
+        // current paint covers them and native windows are borrowed until it returns.
+        const previous=painting;
+        painting = previous || event.type === "paint";
         try {
             this.route(event);
         } finally {
-            painting = false;
+            painting = previous;
         }
     };
 
-    private preparingPaint=false;
     private measured=new Map<Canvas,[number,number]>();
     private clientWidth=0;
     private clientHeight=0;
@@ -246,7 +254,7 @@ export class Form extends Appearance {
             this.clientWidth,this.clientHeight,c=>{
                 if (g) this.measured.set(c,c.preferredSize((s,n)=>g.styled(c).measureText(s,n)));
                 return this.measured.get(c)??[c.width,c.height];
-            },this);
+            },this.appearance);
         const eligible=this.eligible=new Set(placements.filter(p=>p.enabled && p.clip.width && p.clip.height)
                                          .map(p=>p.control));
         const stops:Canvas[]=[];
@@ -257,28 +265,20 @@ export class Form extends Appearance {
             }
         };
         order(this.controls);
-        // Dismissing a popup or cancelling a press can request a repaint.
-        // The pending paint already covers these changes, and the host
-        // prohibits window operations while the frame is borrowed.
-        this.preparingPaint=event.type==="paint";
-        try {
-            if (!this.focused || !eligible.has(this.focused)) {
-                this.focused?.dismissPopup();
-                this.focused=stops[0];
-            }
-            if (this.capture && !eligible.has(this.capture)) {
-                const c=this.capture;
-                this.capture=undefined;
-                c.dispatch({type:"pointerCancel",width:c.bounds.width,height:c.bounds.height,
-                            x:0,y:0,code:0,ctrl:false,shift:false,focused:false});
-                if (!this.handle || event.type==="pointerUp" || event.type==="pointerCancel") return;
-            }
-        } finally {
-            this.preparingPaint=false;
+        if (!this.focused || !eligible.has(this.focused)) {
+            this.focused?.dismissPopup();
+            this.focused=stops[0];
+        }
+        if (this.capture && !eligible.has(this.capture)) {
+            const c=this.capture;
+            this.capture=undefined;
+            c.dispatch({type:"pointerCancel",width:c.bounds.width,height:c.bounds.height,
+                        x:0,y:0,code:0,ctrl:false,shift:false,focused:false});
+            if (!this.handle || event.type==="pointerUp" || event.type==="pointerCancel") return;
         }
         if (event.type==="paint" && g) {
             const {height,draw}=event;
-            if (this.fill!==undefined) g.fillRect(0,0,event.width,height,this.fill);
+            if (this.appearance.fill!==undefined) g.fillRect(0,0,event.width,height,this.appearance.fill);
             for (const {control:c,bounds:b,clip,enabled} of placements) {
                 if (!clip.width || !clip.height) continue;
                 // Keep drawing local, even for controls clipped on the leading edge.
@@ -380,12 +380,12 @@ export class Form extends Appearance {
         const surface=new Canvas(1,0,0,this.width,this.height-this.menuHeight,1|2|16);
         if (!this.nativeMenu)
             return NativeWindow.open(this.title,this.width,this.height,this.group?.handle??owner,
-                                     this.bound.size?[surface]:[],this.receive,this.group?.tool,true);
+                                     [surface],this.receive,this.group?.tool,true);
         if (this.group)
             return NativeWindow.open(this.title,this.width,this.height,this.group.handle,
-                                     this.bound.size?[surface]:[],this.receive,this.group.tool);
+                                     [surface],this.receive,this.group.tool);
         return NativeWindow.open(this.title,this.width,this.height,owner,
-                                 this.bound.size?[surface]:[],this.receive);
+                                 [surface],this.receive);
     }
 
     protected get listener():Listener { return this.receive; }
@@ -401,7 +401,7 @@ export class Form extends Appearance {
         this.opened = true;
         this.receiver = host.peer(this);
         try {
-            for (const control of controlsIn(this.controls,this)) {
+            for (const control of controlsIn(this.controls,this.appearance)) {
                 const id = control.id;
                 if (this.bound.has(id)) throw new Error("duplicate control ID");
                 control.attach({
@@ -416,7 +416,7 @@ export class Form extends Appearance {
                         this.capture=enabled?control:undefined;
                     },
                     invalidate:()=>{
-                        if (!this.preparingPaint) NativeWindow.invalidate(this.handle);
+                        if (!painting) NativeWindow.invalidate(this.handle);
                     },
                 });
                 this.bound.set(id,control);

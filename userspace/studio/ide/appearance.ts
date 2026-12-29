@@ -1,4 +1,4 @@
-import {Appearance,Button,Canvas,CheckBox,ComboBox,Form,Label,TextBox,appearanceDefaults,
+import {dispatchShortcut,editingActions,MessageBox,Appearance,Button,Canvas,CheckBox,ComboBox,Form,Label,TextBox,appearanceDefaults,
         families,nonText,rgb,systemColors,validAppearance,type AppearanceKey,type Color} from "./ui.js";
 import type {Control} from "./project.js";
 import type {Designer,Workspace} from "./contract.js";
@@ -80,7 +80,9 @@ function chooser(owner:Form,key:AppearanceKey,base:Appearance,mixed:Set<string>)
     reset.onClick=()=>dialog.close("reset");
     ok.onClick=()=>dialog.close("ok");
     cancel.onClick=()=>dialog.close();
+    const edits=Object.values(editingActions(dialog,error=>MessageBox.show(dialog,String(error))));
     dialog.onKeyDown=e=>{
+        if (dialog.activeControl===entry && dispatchShortcut(edits,e)) return true;
         if (e.code===1) dialog.close();
         else if (e.code===28 && dialog.activeControl===entry && ok.enabled) dialog.close("ok");
         else return false;

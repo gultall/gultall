@@ -246,7 +246,8 @@ const {applyRows}=await import(sdk+"/gultall/collection.js");
 const modal=ui.Form.prototype.showModal;
 let interact;
 ui.Form.prototype.showModal=function() {
-    for (const c of this.controls) c.attach({invalidate(){},focus(){}});
+    this.dispatch=(source,event,handler)=>handler?.(event);
+    for (const c of this.controls) c.attach({form:this,invalidate(){},focus(){}});
     return interact(this);
 };
 design.select();
@@ -305,6 +306,10 @@ const snapshot=json(ws.design);
 surface.onPointerDown(point(40,11));surface.onPointerUp(point(40,11));
 check(json(ws.design)===snapshot,"browse without editing");
 design.select(pages);
+const earlier=make("TextBox",[0,0,42,22]);
+earlier.properties.page=1;
+nestedPanel.tabIndex=1;
+pages.children.push(earlier);
 const oldBinding={id:id(),source:nestedButton.id,event:"click",handler:"newClick"};
 ws.design.bindings.push(oldBinding);
 interact=dialog=>{
@@ -316,11 +321,16 @@ interact=dialog=>{
 };
 field("items").open();
 check(pages.properties.selectedIndex===2 && nestedPanel.properties.page===0,"startup and children follow pages");
-const clone=pages.children[1].children[0];
+const clone=pages.children[2].children[0];
+check(pages.children[3].tabIndex<pages.children[2].tabIndex,"duplicate page preserves custom traversal");
 check(clone.id!==nestedButton.id && clone.name!==nestedButton.name &&
     ws.design.bindings.some(b=>b.source===clone.id && b.id!==oldBinding.id && b.handler==="newClick"),"duplicate binding");
 applyRows(ws,pages,[{original:2,text:"General"},{original:3,text:"About"}]);
 check(!pages.children.length && !ws.design.bindings.some(b=>b.handler==="newClick"),"remove subtrees and bindings");
+const implicit=make("ListView",[0,0,100,60]);
+const reversed=[{original:1,text:"Second"},{original:0,text:"First"}];
+applyRows(ws,implicit,reversed,reversed[0]);
+check(String(implicit.properties.imageIndices)==="1,0","implicit image slots follow list rows");
 const lv=make("ListView",[2,196,200,80]);
 lv.properties={columns:2,items:["same","same",""],imageIndices:[4,5,6],selectedIndex:1};
 ws.design.children.push(lv);
@@ -329,7 +339,12 @@ design.select(lv);
 interact=dialog=>{
     const [list,text,column]=dialog.controls;
     column.selectedIndex=1;column.onChange();
-    text.text='α, "β"';text.onChange();
+    Object.defineProperty(dialog,"activeControl",{value:text});
+    const native=globalThis.NativeWindow;
+    globalThis.NativeWindow={clipboard:()=>'α,\t"β"'};
+    try {
+        check(dialog.onKeyDown({type:"keyDown",ctrl:true,code:47}),"Ctrl+V into a cell");
+    } finally {globalThis.NativeWindow=native;}
     dialog.controls.find(b=>b.text==="Up").onClick();
     return "ok";
 };
@@ -364,14 +379,22 @@ for (const type of ["ListBox","ComboBox"]) {
     check(control.properties.items[1]==='a,"b"' && control.properties.selectedIndex===0,type+" edit");
 }
 ui.Form.prototype.showModal=modal;
+// These were valid project names before appearance settings existed.
+for (const name of ["background","fontSize","bold"]) {
+    const image=make("Image",[0,0,50,50]);
+    image.name=name;
+    ws.design.children.push(image);
+}
+ws.changed();
 const typed=new Map(ws.files);
 typed.set(module,typed.get(module).replace("Form1Form {",`Form1Form {
     changeAppearance() {
-        this.fontFamily = "JetBrains Mono NL";
+        this.appearance.fontFamily = "JetBrains Mono NL";
         this.${linked.name}.bold = false;
         this.${linked.name}.foreground = "focus";
         this.${linked.name}.fontSize = undefined;
-        this.background = 0;
+        this.appearance.background = 0;
+        this.background.visible = false;
     }
 `));
 check(typed.get(module)!==ws.files.get(module),"type-check runtime edits");

@@ -285,6 +285,10 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     function renameControl(target:Component,name:string) {
         const ws=host();
         if (!ws || target.name===name) return;
+        if (name==="appearance") {
+            ws.status("The form already has an appearance property. Choose another name.");
+            return;
+        }
         const bindings=ws.design.bindings.filter(b=>b.source===target.id && b.handler.startsWith(target.name+"_"));
         const answer=bindings.length?MessageBox.show(ws.owner,"Rename matching handlers too?",{
             title:"Rename "+target.name,buttons:"yesNo"}):"no";

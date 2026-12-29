@@ -70,7 +70,7 @@ export function generate(project, palette, inputs) {
         const fields = [], initialize = [], events = [];
         for (const [key,value] of Object.entries(design.appearance??{})) {
             if (!validAppearance(key,value)) fail("invalid form appearance "+key);
-            initialize.push(`this[${quote(key)}] = ${quote(value)};`);
+            initialize.push(`this.appearance[${quote(key)}] = ${quote(value)};`);
         }
         const controls = new Map([[design.id, "this"]]);
         const components = design.components ?? [];

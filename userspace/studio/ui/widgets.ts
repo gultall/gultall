@@ -19,7 +19,7 @@ export class Label extends Canvas {
     override tabStop=false;
     constructor(id:number,x:number,y:number,width:number,height:number,public text="",flags=0) {
         super(id,x,y,width,height,flags);
-        this.onPaint=({graphics:g,height:h})=>g.text(0,centered(h,this.fontSize),this.text,this.ink,this.fontSize);
+        this.onPaint=({graphics:g,height:h,enabled})=>this.stateGraphics(g,enabled).text(0,centered(h,this.fontSize),this.text,this.ink,this.fontSize);
     }
     override preferredSize(measure:Measure):[number,number] {
         return [measure(this.text,this.fontSize),this.fontSize+8];
@@ -37,7 +37,8 @@ export class Button extends Label {
         this.onPaint=({graphics:g,width:w,height:h,focused,enabled=this.enabled})=>{
             if (this.styled) {
                 const bg=this.fill??well;
-                box(g,w,h,focused || this.primary,this.pressed?highlight(this):bg);
+                box(g,w,h,focused,this.pressed?highlight(this):bg);
+                if (this.primary) g.line(2,2,w-3,2,focus);
                 if (enabled && this.hovered) g.line(2,h-3,w-3,h-3,this.ink);
                 if (!enabled) g.line(2,2,w-3,2,0x8995a5);
                 const dx=this.pressed?1:0;
@@ -72,7 +73,8 @@ export class Button extends Label {
 export class CheckBox extends Button {
     checked=false;
     onChange?:Change;
-    override onPaint:Canvas["onPaint"]=({graphics:g,height:h,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,height:h,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         const y=Math.floor(h/2)-7;
         const color=focused?focus:edge;
         if (this instanceof RadioButton) {
@@ -114,7 +116,8 @@ export class RadioButton extends CheckBox {
 export class GroupBox extends Panel {
     text="";
     override get header():number { return this.fontSize+8; }
-    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         box(g,w,h,false,this.fill);
         g.text(6,this.fontSize+2,this.text,this.ink,this.fontSize);
     };
@@ -129,7 +132,8 @@ export class Splitter extends Panel {
         n=Math.max(0,Math.min(length-2*this.padding-6,n));
         if (this.position!==n) { this.position=n; this.change(this.onChange); }
     }
-    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         const end=(this.horizontal?h:w)-2*this.padding;
         const p=this.padding+Math.max(0,Math.min(this.position,end-6));
         if (this.horizontal) g.fillRect(0,p,w,6,focused?focus:edge);
@@ -178,7 +182,8 @@ export class TabControl extends Panel {
     override onPointerDown:Canvas["onPointerDown"]=e=>{
         if (e.y<this.header) this.choose(Math.floor(e.x*this.items.length/e.width));
     };
-    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         const x=(i:number)=>Math.floor(i*w/this.items.length);
         this.items.forEach((s,i)=>{
             const width=x(i+1)-x(i);
@@ -259,7 +264,8 @@ export class ListBox extends Canvas {
         }
         thumb(g,r,this.topIndex,this.items.length,this.rows);
     }
-    override onPaint:Canvas["onPaint"]=({graphics:g,width,height,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width,height,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         box(g,width,height,focused,this.fill);
         this.drawList(g,{x:0,y:0,width,height});
     };
@@ -300,7 +306,8 @@ export class ComboBox extends ListBox {
         else this.select(navigate(e.code,this.selectedIndex,this.items.length,this.rows));
     };
     override onPointerDown=()=>this.toggle();
-    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         box(g,w,h,focused,this.fill);
         this.drawRow(g,{x:2,y:2,width:w-20,height:h-4},this.selectedIndex,true);
         const mid=Math.floor(h/2);
@@ -422,7 +429,8 @@ export class TextBox extends Canvas {
         this.reveal=false;
         this.invalidate();
     };
-    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         box(g,w,h,focused,this.fill);
         const lines=this.value.split("\n"),prefix=Array.from(this.value).slice(0,this.caret).join("").split("\n");
         const line=prefix.length-1;

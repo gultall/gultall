@@ -231,7 +231,8 @@ export class Slider extends RangeControl {
     override onPointerUp=()=>{
         if (this.dragging) { this.dragging=false; this.capturePointer(false); }
     };
-    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         const vertical=this.vertical,size=vertical?h:w,cross=vertical?w:h;
         const pos=Math.round((size-this.thumb)*(vertical?1-this.fraction:this.fraction));
         const track=this.thumb===10?4:cross;
@@ -254,7 +255,8 @@ export class ProgressBar extends Canvas {
     override tabStop=false;
     value=0;
     maximum=100;
-    override onPaint:Canvas["onPaint"]=({graphics:g,width,height})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width,height,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         g.fillRect(0,0,width,height,this.fill??well);
         g.fillRect(0,0,Math.round(width*clamp(this.value/Math.max(1,this.maximum),0,1)),height,focus);
     };
@@ -264,7 +266,8 @@ export class SpinBox extends RangeControl {
     override onPointerDown=(e:PointerEvent)=>{
         if (e.code===272) this.setValue(this.value+(e.x<e.width/2?-1:1)*this.step);
     };
-    override onPaint:Canvas["onPaint"]=({graphics:g,width,height,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width,height,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         const y=center(height,this.fontSize),text=String(this.value);
         g.fillRect(0,0,width,height,this.fill??well);
         g.text(5,y,"-",focused?focus:ink,this.fontSize);
@@ -318,7 +321,8 @@ abstract class CalendarField extends Canvas {
         this.active=clamp(Math.floor(e.x*3/Math.max(1,e.width-22)),0,2);
         this.refresh();
     };
-    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
+    override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused,enabled})=>{
+        g=this.stateGraphics(g,enabled);
         const y=center(h,this.fontSize),field=Math.floor((w-22)/3);
         g.fillRect(0,0,w,h,this.fill??well);
         for (let i=0;i<3;i++) {
