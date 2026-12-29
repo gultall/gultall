@@ -152,6 +152,7 @@ impl Attachment {
         ) -> Result<(), IoError>,
     ) -> Result<(), IoError> {
         let rejected = |error| IoError::Local(WriteError::NotSubmitted(error));
+        let queued = crate::process::now();
         let mut live = crate::block::lock_controller(&self.host.online).map_err(|error| {
             rejected(if error == FsError::NoMemory {
                 BlockError::Exhausted
@@ -162,6 +163,7 @@ impl Attachment {
         let online = live
             .as_mut()
             .ok_or_else(|| rejected(BlockError::DeviceLost))?;
+        crate::usb::xhci::trace_queue(operation, queued);
         if !online.host.selective_port_present(self.port) {
             return Err(rejected(BlockError::DeviceLost));
         }

@@ -19,6 +19,7 @@ pub(super) trait Bulk {
         false
     }
 
+    fn phase(&mut self, _phase: &'static str) {}
     fn send(&mut self, bytes: &[u8]) -> Result<(), Error>;
     fn receive(&mut self, bytes: &mut [u8]) -> Result<(), Error>;
     fn receive_short(&mut self, bytes: &mut [u8]) -> Result<usize, Error>;
@@ -158,7 +159,9 @@ fn exchange(
     length: u32,
     data: Data<'_>,
 ) -> Result<Status, Error> {
+    pipe.phase("command");
     pipe.send(wrapper)?;
+    pipe.phase("data");
     let mut expected_residue = 0;
     match data {
         Data::None => (),
@@ -171,6 +174,7 @@ fn exchange(
         Data::Out(bytes) => pipe.send(bytes)?,
     }
     let mut status = [0; 13];
+    pipe.phase("status");
     pipe.receive(&mut status)?;
     if status[..4] == *b"USBS" && status[4..8] == tag.to_le_bytes() {
         let residue = u32::from_le_bytes(status[8..12].try_into().unwrap());

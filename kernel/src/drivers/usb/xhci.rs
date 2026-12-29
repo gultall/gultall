@@ -2490,6 +2490,9 @@ impl Controller {
         timer: Option<&'a crate::process::TaskDeadline>,
     ) -> Pipe<'a> {
         Pipe {
+            phase: "command",
+            phase_start: 0,
+            endpoint: 0,
             host: self,
             slot: port.slot,
             binding: port.binding,
@@ -2640,7 +2643,29 @@ impl Port {
     }
 }
 
+fn report_slow(elapsed: u64) -> bool {
+    use core::sync::atomic::AtomicU64;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let now = crate::process::now();
+    elapsed >= 250_000_000
+        && NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |next| {
+                (now >= next).then(|| now.saturating_add(1_000_000_000))
+            })
+            .is_ok()
+}
+
+pub(super) fn trace_queue(operation: &str, queued: u64) {
+    let elapsed = crate::process::now().saturating_sub(queued);
+    if report_slow(elapsed) {
+        crate::klog::public!("USB storage {operation} queue wait {} us", elapsed / 1000);
+    }
+}
+
 pub(super) struct Pipe<'a> {
+    phase: &'static str,
+    phase_start: u64,
+    endpoint: u8,
     host: &'a mut Controller,
     slot: u8,
     binding: super::class::Binding,
@@ -2663,7 +2688,23 @@ impl Bulk for Pipe<'_> {
             self.sense = sense;
             Ok(status)
         } else {
-            super::bot::bot_command(self, tag, cdb, data)
+            let started = crate::process::now();
+            let result = super::bot::bot_command(self, tag, cdb, data);
+            let now = crate::process::now();
+            let elapsed = now.saturating_sub(started);
+            if result.is_err() || report_slow(elapsed) {
+                crate::klog::public!(
+                    "USB BOT slot={} ep={} opcode={:#x} phase={} phase_us={} command_us={} error={:?}",
+                    self.slot,
+                    self.endpoint,
+                    cdb[0],
+                    self.phase,
+                    now.saturating_sub(self.phase_start) / 1000,
+                    elapsed / 1000,
+                    result.as_ref().err()
+                );
+            }
+            result
         }
     }
 
@@ -2692,7 +2733,12 @@ impl Bulk for Pipe<'_> {
         );
     }
 
+    fn phase(&mut self, phase: &'static str) {
+        self.phase = phase;
+        self.phase_start = crate::process::now();
+    }
     fn send(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.endpoint = self.bulk().out.dci;
         if bytes.is_empty() || bytes.len() > PAGE as usize || !self.host.port_unchanged(self.watch)
         {
             return Err(Error::Invalid);
@@ -2746,6 +2792,7 @@ impl Pipe<'_> {
         {
             return Err(Error::Invalid);
         }
+        self.endpoint = self.bulk().read.dci;
         let data = self.host.data.device_addr();
         let last = self.host.slot_mut(self.slot).bulk_in.submit(&[Trb {
             parameter: data,

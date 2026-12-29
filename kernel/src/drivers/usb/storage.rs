@@ -331,6 +331,7 @@ impl Storage {
             &TaskDeadline,
         ) -> Result<(), IoError>,
     ) -> Result<(), IoError> {
+        let queued = crate::process::now();
         let mut live = crate::block::lock_controller(&self.online).map_err(|error| {
             WriteError::NotSubmitted(if error == FsError::NoMemory {
                 BlockError::Exhausted
@@ -341,6 +342,7 @@ impl Storage {
         let state = live
             .as_mut()
             .ok_or(WriteError::NotSubmitted(BlockError::DeviceLost))?;
+        crate::usb::xhci::trace_queue(operation, queued);
         let root = state.root.as_mut().expect("root device");
         if cancelled() {
             return Err(WriteError::NotSubmitted(BlockError::Cancelled).into());
