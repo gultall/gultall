@@ -401,8 +401,9 @@ UI_APPS = {*BOARD_GAMES, *CARD_GAMES, "welcome", "control_panel", "system_proper
            "json_editor", "hex_editor", "appearance", "date_time_settings", "file_manager", "resource_monitor", "open", "association_settings", "user_manager"}
 
 
-# The kernel's protected login service admission requires a static desktop-shell.
-DYNAMIC_UI_APPS = UI_APPS - {"desktop_shell", "welcome"}
+# Protected service launches require static images. Init also starts open
+# as a session-owned helper so the document survives the shell job.
+DYNAMIC_UI_APPS = UI_APPS - {"desktop_shell", "welcome", "open"}
 UI_SONAME = "libgultall_ui.so.1"
 
 

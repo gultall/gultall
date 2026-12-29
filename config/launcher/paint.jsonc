@@ -1,4 +1,6 @@
 {
   "name": "Paint",
-  "executable": "/bin/paint"
+  "executable": "/bin/paint",
+  "file_types": ["png"],
+  "mime_types": ["image/png"]
 }

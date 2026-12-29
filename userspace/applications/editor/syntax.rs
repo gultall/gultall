@@ -20,6 +20,12 @@ pub(super) enum Language {
     Python,
     JavaScript,
     TypeScript,
+    Cpp,
+    Rust,
+    Assembly,
+    Shell,
+    Html,
+    Css,
 }
 
 impl Language {
@@ -29,21 +35,29 @@ impl Language {
             return Self::Plain;
         };
         let suffix = &name[dot + 1..];
-        if suffix.eq_ignore_ascii_case(b"c") || suffix.eq_ignore_ascii_case(b"h") {
-            Self::C
-        } else if suffix.eq_ignore_ascii_case(b"json") || suffix.eq_ignore_ascii_case(b"jsonc") {
-            Self::Json
-        } else if suffix.eq_ignore_ascii_case(b"lua") {
-            Self::Lua
-        } else if suffix.eq_ignore_ascii_case(b"py") {
-            Self::Python
-        } else if suffix.eq_ignore_ascii_case(b"js") || suffix.eq_ignore_ascii_case(b"mjs") {
-            Self::JavaScript
-        } else if suffix.eq_ignore_ascii_case(b"ts") {
-            Self::TypeScript
-        } else {
-            Self::Plain
-        }
+        let extensions: &[(Self, &[&[u8]])] = &[
+            (Self::C, &[b"c", b"h"]),
+            (Self::Json, &[b"json", b"jsonc"]),
+            (Self::Lua, &[b"lua"]),
+            (Self::Python, &[b"py"]),
+            (Self::JavaScript, &[b"js", b"mjs", b"cjs", b"jsx"]),
+            (Self::TypeScript, &[b"ts", b"tsx"]),
+            (Self::Cpp, &[b"cpp", b"cc", b"cxx", b"hpp", b"hh", b"hxx"]),
+            (Self::Rust, &[b"rs"]),
+            (Self::Assembly, &[b"s", b"asm"]),
+            (Self::Shell, &[b"sh"]),
+            (Self::Html, &[b"html", b"htm"]),
+            (Self::Css, &[b"css"]),
+        ];
+        extensions
+            .iter()
+            .find_map(|(language, aliases)| {
+                aliases
+                    .iter()
+                    .any(|ext| suffix.eq_ignore_ascii_case(ext))
+                    .then_some(*language)
+            })
+            .unwrap_or_default()
     }
 
     fn asset(self) -> Option<&'static [u8]> {
@@ -54,11 +68,17 @@ impl Language {
             Self::TypeScript => Some(b"/usr/share/editor/grammars/TypeScript.tmLanguage.json"),
             Self::JavaScript => Some(b"/usr/share/editor/grammars/JavaScript.tmLanguage.json"),
             Self::Python => Some(b"/usr/share/editor/grammars/Python.tmLanguage.json"),
+            Self::Cpp => Some(b"/usr/share/editor/grammars/Cpp.tmLanguage.json"),
+            Self::Rust => Some(b"/usr/share/editor/grammars/Rust.tmLanguage.json"),
+            Self::Assembly => Some(b"/usr/share/editor/grammars/Assembly.tmLanguage.json"),
+            Self::Shell => Some(b"/usr/share/editor/grammars/Shell.tmLanguage.json"),
+            Self::Html => Some(b"/usr/share/editor/grammars/Html.tmLanguage.json"),
+            Self::Css => Some(b"/usr/share/editor/grammars/Css.tmLanguage.json"),
             Self::Plain => None,
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(super) const fn label(self) -> &'static str {
         match self {
             Self::C => "C",
             Self::Json => "JSON",
@@ -66,6 +86,12 @@ impl Language {
             Self::JavaScript => "JavaScript",
             Self::TypeScript => "TypeScript",
             Self::Python => "Python",
+            Self::Cpp => "C++",
+            Self::Rust => "Rust",
+            Self::Assembly => "Assembly",
+            Self::Shell => "Shell",
+            Self::Html => "HTML",
+            Self::Css => "CSS",
             Self::Plain => "Plain Text",
         }
     }
@@ -89,6 +115,7 @@ pub(super) struct Syntax {
     language: Language,
     grammar: Option<Grammar>,
     failed: bool,
+    retrying_line: bool,
     lines: Option<Buffer<Line>>,
     runs: Option<Buffer<Run>>,
 }
@@ -100,6 +127,7 @@ impl Syntax {
         self.language = language;
         self.grammar = None;
         self.failed = false;
+        self.retrying_line = false;
         self.lines = None;
         self.runs = None;
     }
@@ -130,6 +158,7 @@ impl Syntax {
     }
 
     pub(super) fn changed(&mut self, at: usize) {
+        self.retrying_line = false;
         if let (Some(lines), Some(runs)) = (&mut self.lines, &mut self.runs) {
             let valid = lines.partition_point(|line| line.next <= at);
             let end = valid.checked_sub(1).map_or(0, |last| lines[last].runs_end);
@@ -154,10 +183,20 @@ impl Syntax {
     /// Stop at the viewport bottom. The second result requests another
     /// interleaved slice after giving queued window input a chance to run.
     pub(super) fn update(&mut self, doc: &Document, top: usize, rows: usize) -> (bool, bool) {
+        self.update_with(doc, top, rows, Grammar::line)
+    }
+
+    fn update_with(
+        &mut self,
+        doc: &Document,
+        top: usize,
+        rows: usize,
+        tokenize: impl FnMut(&mut Grammar, &str, &mut State, &mut [Style]) -> Result<()>,
+    ) -> (bool, bool) {
         if self.language == Language::Plain || self.failed || rows == 0 {
             return (false, false);
         }
-        match self.advance(doc, top, (top + rows).min(doc.lines)) {
+        match self.advance(doc, top, (top + rows).min(doc.lines), tokenize) {
             Ok(result) => result,
             Err(_) => {
                 self.failed = true;
@@ -169,7 +208,13 @@ impl Syntax {
         }
     }
 
-    fn advance(&mut self, doc: &Document, top: usize, target: usize) -> Result<(bool, bool)> {
+    fn advance(
+        &mut self,
+        doc: &Document,
+        top: usize,
+        target: usize,
+        mut tokenize: impl FnMut(&mut Grammar, &str, &mut State, &mut [Style]) -> Result<()>,
+    ) -> Result<(bool, bool)> {
         if self.grammar.is_none() {
             self.load()?;
         }
@@ -213,7 +258,17 @@ impl Syntax {
             text[length] = b'\n';
             let line = core::str::from_utf8(&text[..=length]).map_err(|_| -84)?;
             let mut colors = [Style::Text; LINE_BYTES + 1];
-            grammar.line(line, &mut state, &mut colors[..=length])?;
+            // Cold regex execution or preemption can consume the wall-clock
+            // budget. Yield once before retrying this line from the last
+            // committed state. Partial colors and state are local to this pass.
+            match tokenize(grammar, line, &mut state, &mut colors[..=length]) {
+                Err(-110) if !self.retrying_line => {
+                    self.retrying_line = true;
+                    break;
+                }
+                result => result?,
+            }
+            self.retrying_line = false;
 
             let mut previous = Style::Text;
             for (column, &style) in colors[..length].iter().enumerate() {
@@ -420,4 +475,170 @@ fn typescript_detection_overrides_and_incremental_edits() {
     syntax.renamed(b"file.mjs");
     assert_eq!(syntax.label(), "JavaScript");
     assert_eq!(syntax.color(2, 0), None);
+}
+
+#[cfg(test)]
+#[test]
+fn source_and_web_grammars_color_tokens_by_extension() {
+    for (extensions, language, source, checks) in [
+        (
+            "cpp cc cxx hpp hh hxx",
+            Language::Cpp,
+            "template<class T>\n/*\n42 */ return 7;",
+            &[
+                (0, 0, Style::Keyword),
+                (2, 0, Style::Comment),
+                (2, 6, Style::Keyword),
+                (2, 13, Style::Number),
+            ][..],
+        ),
+        (
+            "rs",
+            Language::Rust,
+            "fn main() { /* outer /* inner */\nend */ let s = r#\"abc\"#; }",
+            &[
+                (0, 0, Style::Keyword),
+                (1, 0, Style::Comment),
+                (1, 7, Style::Keyword),
+                (1, 18, Style::String),
+            ],
+        ),
+        (
+            "s asm",
+            Language::Assembly,
+            "start:\n  mov eax, 42 ; value",
+            &[
+                (0, 0, Style::Name),
+                (1, 2, Style::Keyword),
+                (1, 6, Style::Name),
+                (1, 11, Style::Number),
+                (1, 14, Style::Comment),
+            ],
+        ),
+        (
+            "sh",
+            Language::Shell,
+            "if true\nthen echo \"$var\" # ok",
+            &[
+                (0, 0, Style::Keyword),
+                (1, 11, Style::Name),
+                (1, 17, Style::Comment),
+            ],
+        ),
+        (
+            "html htm",
+            Language::Html,
+            "<!--\ncomment -->\n<a href=\"url\">",
+            &[
+                (1, 0, Style::Comment),
+                (2, 1, Style::Name),
+                (2, 3, Style::Keyword),
+                (2, 9, Style::String),
+            ],
+        ),
+        (
+            "css",
+            Language::Css,
+            ".card {\n color: #fff; }",
+            &[
+                (0, 0, Style::Name),
+                (1, 1, Style::Keyword),
+                (1, 8, Style::Number),
+            ],
+        ),
+        (
+            "cjs",
+            Language::JavaScript,
+            "const x = 42",
+            &[(0, 0, Style::Keyword), (0, 10, Style::Number)],
+        ),
+        (
+            "jsx",
+            Language::JavaScript,
+            "return <div>ok</div>",
+            &[
+                (0, 0, Style::Keyword),
+                (0, 8, Style::Name),
+                (0, 16, Style::Name),
+            ],
+        ),
+        (
+            "tsx",
+            Language::TypeScript,
+            "const x: number = 1;\nreturn <div />",
+            &[(0, 9, Style::Name), (1, 8, Style::Name)],
+        ),
+    ] {
+        for ext in extensions.split_whitespace() {
+            let path = format!("example.{}", ext.to_ascii_uppercase());
+            assert_eq!(Language::from_path(path.as_bytes()), language);
+        }
+        let asset = core::str::from_utf8(language.asset().unwrap()).unwrap();
+        let filename = asset.strip_prefix("/usr/share/editor/grammars/").unwrap();
+        let rules = std::fs::read(format!("config/editor/grammars/{filename}")).unwrap();
+        let mut doc = Document::new().unwrap();
+        doc.replace(0, 0, source).unwrap();
+        let mut syntax = Syntax::default();
+        syntax.select(b"", Some(language));
+        syntax.grammar = Some(Grammar::load(&rules).unwrap());
+        assert_eq!(syntax.update(&doc, 0, 10), (true, false));
+        for &(row, column, style) in checks {
+            assert_eq!(
+                syntax.color(row, column),
+                style.color(),
+                "{language:?} {row}:{column}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn c_include_and_function_body_retain_highlighting() {
+    let mut doc = Document::new().unwrap();
+    doc.replace(0, 0, "#include <stdio.h>\n/* Toggle this delimiter\nint hidden = 42;\n*/\nint main(void) {\n    puts(\"M46e native build\");\n    return 0;\n}\n").unwrap();
+    let mut syntax = Syntax {
+        language: Language::C,
+        grammar: Some(
+            Grammar::load(include_bytes!(
+                "../../../vendor/textmate-grammars/C.tmLanguage.json"
+            ))
+            .unwrap(),
+        ),
+        ..Syntax::default()
+    };
+    let timeout = |grammar: &mut Grammar, line: &str, state: &mut State, colors: &mut [Style]| {
+        grammar.line(line, state, colors)?;
+        if line.starts_with("/*") {
+            Err(-110)
+        } else {
+            Ok(())
+        }
+    };
+    // Simulate expiry after opening the comment. Retrying must not
+    // inherit the unfinished line's comment state or expose its colors.
+    assert_eq!(
+        syntax.update_with(&doc, 0, doc.lines, timeout),
+        (true, true)
+    );
+    assert_eq!(syntax.color(0, 1), Style::Keyword.color());
+    assert_eq!(syntax.color(1, 0), None);
+    assert_eq!(syntax.update(&doc, 0, doc.lines), (true, false));
+    assert_eq!(syntax.color(2, 0), Style::Comment.color());
+    assert_eq!(syntax.color(4, 0), Style::Keyword.color());
+    assert_eq!(syntax.color(5, 10), Style::String.color());
+    assert_eq!(syntax.color(6, 11), Style::Number.color());
+
+    // A persistently slow line must still terminate highlighting.
+    syntax.changed(0);
+    assert_eq!(
+        syntax.update_with(&doc, 0, doc.lines, timeout),
+        (true, true)
+    );
+    assert_eq!(
+        syntax.update_with(&doc, 0, doc.lines, timeout),
+        (true, false)
+    );
+    assert_eq!(syntax.label(), "Plain Text (syntax unavailable)");
+    assert_eq!(syntax.color(0, 1), None);
 }

@@ -35,7 +35,7 @@ def packaged_elfs(image, output):
     with TemporaryDirectory(dir=output) as scratch:
         work = Path(scratch)
         volume = extract_partition(image, system, work / "system.ext4")
-        for name in ("/bin/editor", "/bin/paint", "/bin/desktop-shell", f"/lib/{UI_SONAME}"):
+        for name in ("/bin/editor", "/bin/paint", "/bin/desktop-shell", "/bin/open", f"/lib/{UI_SONAME}"):
             binary = work / Path(name).name
             binary.write_bytes(read(volume, name))
             info = subprocess.check_output(["llvm-readelf", "-l", "-d", binary], text=True)
@@ -43,7 +43,7 @@ def packaged_elfs(image, output):
                 assert "Requesting program interpreter: /lib/ld.so" in info, name
                 assert f"Shared library: [{UI_SONAME}]" in info, name
                 assert "Shared library: [libc.so]" not in info, name
-            elif name == "/bin/desktop-shell":
+            elif name in ("/bin/desktop-shell", "/bin/open"):
                 assert "Requesting program interpreter:" not in info, name
             else:
                 assert f"Library soname: [{UI_SONAME}]" in info, name

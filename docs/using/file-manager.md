@@ -25,6 +25,15 @@ Unsupported types such as symbolic links can leave partial results. Folder
 moves do not merge existing directories. Cross-volume directory moves
 report EXDEV.
 
+## Open documents
+
+Source and web files open in Editor with [syntax highlighting](../development/syntax-highlighting.md).
+JSON and JSONC open in JSON Editor. Editor opens configuration files
+(.ini, .conf, .cfg, .toml, .yaml, .yml), logs (.log) and data files
+(.csv, .tsv, .xml) as plain text. Binary files with the .bin extension
+open in Hex Editor. PNG files open in Image Viewer. To edit a PNG,
+choose **Open With** and select **Paint**.
+
 ## Browse an archive
 
 Double-click a ZIP, 7z, RAR, TAR, compressed TAR, CAB, ISO, LHA, CPIO or

@@ -1,0 +1,10 @@
+{
+  "scopeName": "source.css",
+  "patterns": [
+    {"name": "comment.block", "begin": "/\\*", "end": "\\*/"},
+    {"name": "string.quoted", "begin": "(['\"])", "end": "\\1", "patterns": [{"name": "constant.character.escape", "match": "\\\\."}]},
+    {"name": "keyword", "match": "@[\\w-]+|!important"},
+    {"name": "meta.block", "begin": "\\{", "end": "\\}", "patterns": [{"name": "comment.block", "begin": "/\\*", "end": "\\*/"}, {"name": "string.quoted", "begin": "(['\"])", "end": "\\1", "patterns": [{"name": "constant.character.escape", "match": "\\\\."}]}, {"name": "keyword", "match": "[\\w-]+(?=\\s*:)"}, {"name": "constant.numeric", "match": "#[\\da-fA-F]+|(?:\\d*\\.)?\\d+[\\w%]*"}, {"name": "entity.name", "match": "\\b\\w+(?=\\s*\\()"}]},
+    {"name": "entity.name", "match": "[.#:]?[\\w-]+"}
+  ]
+}

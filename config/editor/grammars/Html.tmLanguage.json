@@ -1,0 +1,9 @@
+{
+  "scopeName": "text.html.basic",
+  "patterns": [
+    {"name": "comment.block", "begin": "<!--", "end": "-->"},
+    {"name": "keyword", "match": "<!\\w+[^>]*>"},
+    {"name": "entity.name.tag", "begin": "</?[a-zA-Z][\\w:.-]*", "end": ">", "patterns": [{"name": "string.quoted", "begin": "(['\"])", "end": "\\1", "patterns": [{"name": "constant.character.escape", "match": "\\\\."}]}, {"name": "keyword", "match": "[\\w:-]+(?=\\s*=)"}]},
+    {"name": "constant.character.escape", "match": "&[#\\w]+;"}
+  ]
+}

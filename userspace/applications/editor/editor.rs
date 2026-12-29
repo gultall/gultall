@@ -164,6 +164,15 @@ struct PendingClipboard {
     selection: (usize, usize),
 }
 
+const fn highlight_item(language: syntax::Language) -> Item<'static, Command> {
+    Item {
+        icon: crate::app_menu::MenuIcon::Generic,
+        label: language.label(),
+        action: Some(Command::Syntax(Some(language))),
+        shortcut: None,
+    }
+}
+
 const MENUS: &[Menu<Command>] = &[
     crate::app_menu::application!(
         "Editor",
@@ -299,48 +308,19 @@ const MENUS: &[Menu<Command>] = &[
                 action: Some(Command::Syntax(None)),
                 shortcut: None,
             },
-            Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "Plain Text",
-                action: Some(Command::Syntax(Some(syntax::Language::Plain))),
-                shortcut: None,
-            },
-            Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "C",
-                action: Some(Command::Syntax(Some(syntax::Language::C))),
-                shortcut: None,
-            },
-            Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "JSON",
-                action: Some(Command::Syntax(Some(syntax::Language::Json))),
-                shortcut: None,
-            },
-            Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "Lua",
-                action: Some(Command::Syntax(Some(syntax::Language::Lua))),
-                shortcut: None,
-            },
-            Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "Python",
-                action: Some(Command::Syntax(Some(syntax::Language::Python))),
-                shortcut: None,
-            },
-            Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "JavaScript",
-                action: Some(Command::Syntax(Some(syntax::Language::JavaScript))),
-                shortcut: None,
-            },
-            Item {
-                icon: crate::app_menu::MenuIcon::Generic,
-                label: "TypeScript",
-                action: Some(Command::Syntax(Some(syntax::Language::TypeScript))),
-                shortcut: None,
-            },
+            highlight_item(syntax::Language::Plain),
+            highlight_item(syntax::Language::C),
+            highlight_item(syntax::Language::Json),
+            highlight_item(syntax::Language::Lua),
+            highlight_item(syntax::Language::Python),
+            highlight_item(syntax::Language::JavaScript),
+            highlight_item(syntax::Language::TypeScript),
+            highlight_item(syntax::Language::Cpp),
+            highlight_item(syntax::Language::Rust),
+            highlight_item(syntax::Language::Assembly),
+            highlight_item(syntax::Language::Shell),
+            highlight_item(syntax::Language::Html),
+            highlight_item(syntax::Language::Css),
         ],
     },
 ];

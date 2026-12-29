@@ -1,0 +1,12 @@
+{
+  "scopeName": "source.asm",
+  "patterns": [
+    {"name": "comment.line", "match": "[#;].*|//.*"},
+    {"name": "comment.block", "begin": "/\\*", "end": "\\*/"},
+    {"name": "string.quoted", "begin": "(['\"])", "end": "\\1", "patterns": [{"name": "constant.character.escape", "match": "\\\\."}]},
+    {"name": "entity.name", "match": "^[ \\t]*[.\\w$]+(?=:)"},
+    {"name": "keyword", "match": "(?:^|:)\\s*\\.?[a-zA-Z]\\w*"},
+    {"name": "entity.name", "match": "(?i:%\\w+|\\b(?:[re]?[abcd]x|[re]?(?:sp|bp|si|di)|[abcd][hl]|[rxw]\\d+|[xyz]mm\\d+)\\b)"},
+    {"name": "constant.numeric", "match": "\\b(?:0[xX][\\da-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\w*"}
+  ]
+}

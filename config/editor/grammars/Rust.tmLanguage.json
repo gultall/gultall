@@ -1,0 +1,18 @@
+{
+  "scopeName": "source.rust",
+  "repository": {"block": {"name": "comment.block", "begin": "/\\*", "end": "\\*/", "patterns": [{"include": "#block"}]}},
+  "patterns": [
+    {"name": "comment.line", "match": "//.*"},
+    {"include": "#block"},
+    {"name": "string.raw", "begin": "b?r(#*)\"", "end": "\"\\1"},
+    {"name": "string.quoted", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape", "match": "\\\\."}]},
+    {"name": "string.char", "match": "'(?:\\\\.|[^'\\\\])'"},
+    {"name": "entity.name", "match": "'\\w+"},
+    {"name": "keyword", "match": "\\b(?:as|async|await|break|const|continue|crate|dyn|else|enum|extern|fn|for|if|impl|in|let|loop|match|mod|move|mut|pub|ref|return|self|Self|static|struct|super|trait|type|union|unsafe|use|where|while|yield)\\b"},
+    {"name": "support.type", "match": "\\b(?:bool|char|str|f32|f64|i8|i16|i32|i64|i128|isize|u8|u16|u32|u64|u128|usize)\\b"},
+    {"name": "constant.language", "match": "\\b(?:true|false)\\b"},
+    {"name": "constant.numeric", "match": "\\b(?:0[xX][\\da-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\w*"},
+    {"name": "entity.name", "match": "\\b\\w+!|\\b[A-Z]\\w*"},
+    {"name": "entity.name", "match": "\\b\\w+(?=\\s*\\()"}
+  ]
+}

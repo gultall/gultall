@@ -1,0 +1,12 @@
+{
+  "scopeName": "source.shell",
+  "patterns": [
+    {"name": "comment.line", "match": "(?<!\\S)#.*"},
+    {"name": "string.quoted", "begin": "'", "end": "'"},
+    {"name": "string.quoted", "begin": "\"", "end": "\"", "patterns": [{"name": "constant.character.escape", "match": "\\\\."}, {"name": "entity.name", "match": "\\$(?:\\{[^}]*\\}|\\w+|[?@*#$!-])|\\b\\w+(?==)"}]},
+    {"name": "constant.character.escape", "match": "\\\\."},
+    {"name": "entity.name", "match": "\\$(?:\\{[^}]*\\}|\\w+|[?@*#$!-])|\\b\\w+(?==)"},
+    {"name": "keyword", "match": "\\b(?:if|then|elif|else|fi|for|in|do|done|while|until|case|esac|function|break|continue|return|exit|export|local|readonly|unset|set|shift|source|echo|printf|read|test|exec|cd|pwd|true|false)\\b"},
+    {"name": "constant.numeric", "match": "\\b(?:0[xX][\\da-fA-F_]+|0[bB][01_]+|\\d[\\d_]*(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\w*"}
+  ]
+}

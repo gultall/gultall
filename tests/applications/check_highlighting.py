@@ -85,6 +85,7 @@ def stage(disk, output):
     acl.write_bytes(acl_value(False, 0o644, owner=account_ids(volume)["user"].bytes))
     commands = []
     for name, text in (("syntax.c", C), ("syntax.jsonc", JSON), ("syntax.lua", LUA),
+                       ("sample.hpp", b'// header\ntemplate<class T>\nstruct Box { T value; };\n'),
                        ("syntax.ts", TS), ("generated.d.ts", DTS),
                        ("large.c", LARGE), ("overlong.c", OVERLONG), ("syntax-check.sh", CHECK)):
         fixture = output / name
@@ -124,7 +125,9 @@ def select_syntax(screen, index):
 
 
 def open_editor(screen, file):
-    command(screen.guest, f"editor ~/{file}")
+    # Exercise the shipped associations. JSONC defaults to JSON Editor.
+    program = "editor" if file.endswith(".jsonc") else "open"
+    command(screen.guest, f"{program} ~/{file}")
     screen.see(f"opened-{file}", lambda image: editor_origin(image) is not None)
 
 
@@ -230,6 +233,11 @@ def verify(guest, disk, output):
     terminal_focus(screen, terminal)
     command(guest, "lua ~/syntax.lua > ~/syntax-lua-result")
     wait_file(guest, disk, output, f"{HOME}/syntax-lua-result", b"Lua syntax verified")
+
+    open_editor(screen, "sample.hpp")
+    colors(screen, "cpp-header", (KEYWORD, NAME, COMMENT))
+    screen.chord("alt", "f4")
+    terminal_focus(screen, terminal)
 
     print(f"Large-file scroll and recolor observed after {elapsed:.2f} seconds", flush=True)
 

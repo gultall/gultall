@@ -209,6 +209,7 @@ impl EndCache {
 
 struct Rule {
     expression: Option<Regex>,
+    search_anchored: bool,
     end: Option<End>,
     style: Option<Style>,
     content: Option<Style>,
@@ -288,6 +289,7 @@ impl Default for Rule {
     fn default() -> Self {
         Self {
             expression: None,
+            search_anchored: false,
             end: None,
             style: None,
             content: None,
@@ -369,6 +371,9 @@ impl<'a> Loader<'a> {
                 end_regex,
             )?,
             expression,
+            search_anchored: matched
+                .or(begin)
+                .is_some_and(|pattern| pattern.windows(2).any(|pair| pair == br"\G")),
             end,
             style: string(value, "name")?.and_then(Style::scope),
             content: string(value, "contentName")?.and_then(Style::scope),
@@ -479,6 +484,10 @@ impl Grammar {
         let mut pos = 0;
         let mut transitions = 0;
         let mut budget = LineBudget::new();
+        // Each search covers the rest of the line. Once a rule misses,
+        // advancing pos cannot reveal a match unless the expression uses
+        // Oniguruma's search-start anchor (\G).
+        let mut exhausted = [false; RULE_LIMIT];
         while pos <= text.len() {
             transitions += 1;
             if transitions > MAX_TRANSITIONS {
@@ -510,6 +519,9 @@ impl Grammar {
                 {
                     break;
                 }
+                if exhausted[id as usize] {
+                    continue;
+                }
                 let rule = &self.rules[id as usize];
                 if let Some(matched) = budget.search(
                     rule.expression.as_ref().unwrap(),
@@ -522,6 +534,8 @@ impl Grammar {
                     if start < before || start == before && end_tie {
                         best = Some((Some(id), matched));
                     }
+                } else if !rule.search_anchored {
+                    exhausted[id as usize] = true;
                 }
             }
             let Some((id, matched)) = best else {
@@ -585,4 +599,42 @@ fn paint(styles: &mut [Style], matched: Match, style: Style, captures: &Captures
             }
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_misses_do_not_exhaust_the_line_budget() {
+    // Without remembering misses, these ten absent rules would cost
+    // more than MAX_SEARCHES before reaching the last token.
+    let misses = r#"{"match":"absent"},"#.repeat(10);
+    let rules = format!(
+        r#"{{"scopeName":"source.test","patterns":[{misses}{{"match":"x","name":"keyword"}}]}}"#
+    );
+    let mut grammar = Grammar::load(rules.as_bytes()).unwrap();
+    let line = "x".repeat(1000) + "\n";
+    let mut styles = vec![Style::Text; line.len()];
+    grammar
+        .line(&line, &mut State::default(), &mut styles)
+        .unwrap();
+    assert_eq!(styles[999], Style::Keyword);
+}
+
+#[cfg(test)]
+#[test]
+fn search_start_anchors_are_rechecked_and_misses_stay_local_to_one_line() {
+    let mut grammar = Grammar::load(
+        br#"{"scopeName":"source.test","patterns":[
+        {"match":"end","name":"keyword"},
+        {"match":"\\Gb","name":"string"},
+        {"match":"a","name":"comment"}
+    ]}"#,
+    )
+    .unwrap();
+    let mut state = State::default();
+    let mut first = [Style::Text; 3];
+    grammar.line("ab\n", &mut state, &mut first).unwrap();
+    assert_eq!(first, [Style::Comment, Style::String, Style::Text]);
+    let mut second = [Style::Text; 4];
+    grammar.line("end\n", &mut state, &mut second).unwrap();
+    assert_eq!(second[0], Style::Keyword);
 }

@@ -1,6 +1,7 @@
 {
   "scopeName": "source.js",
   "patterns": [
+    { "name": "entity.name.tag", "match": "(?:</|(?<![\\w$])<)[A-Za-z][\\w.:-]*(?=[\\s/>])" },
     { "name": "comment.line", "match": "^#!.*|//.*" },
     { "name": "comment.block", "begin": "/\\*", "end": "\\*/" },
     { "name": "string.quoted", "begin": "(['\"])", "end": "\\1|$",
