@@ -87,7 +87,7 @@ export function parseShortcut(label:string) {
 
 export function resourceName(path:string) {
     const name=path.slice("assets/".length),ext=name.split(".").pop()!.toLowerCase();
-    const group=["png","bmp","gif","jpg","jpeg","webp","qoi"].includes(ext)?"images":
+    const group=["png","bmp","gif","jpg","jpeg","webp"].includes(ext)?"images":
         ["otf","ttf","woff","woff2"].includes(ext)?"fonts":ext==="ico"?"icons":"files";
     const key=name.replace(/\.[^./]*$/,"").replace(/[^a-zA-Z0-9_$]/g,"_").replace(/^(?=\d|$)/,"_");
     return {group,key};

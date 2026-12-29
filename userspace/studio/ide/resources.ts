@@ -1,4 +1,4 @@
-import {Button,Canvas,Form,Image,Label,ListBox,MessageBox,OpenDialog,SystemIcons,TextBox,
+import {Button,Form,Image,Label,ListBox,MessageBox,OpenDialog,SystemIcons,TextBox,
         resourceName,type SystemIcon} from "./ui.js";
 import type {Component,Design} from "./project.js";
 import {assetPath,importAsset,preview} from "./assets.js";
