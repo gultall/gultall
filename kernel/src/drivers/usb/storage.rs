@@ -429,6 +429,10 @@ impl Storage {
         let port = root.port;
         let mut pipe = super::xhci::Pipe::runtime(&self.online, live, port, &timer);
         let result = exchange(&mut pipe, &mut disk);
+        let recovered = matches!(
+            &result,
+            Err(IoError::Command(bot::CommandError::Transport(_)))
+        ) && pipe.recover_read(port, operation);
         let mut live = pipe.finish();
         let Some(state) = live.as_mut() else {
             return Err(WriteError::MayHaveWritten(BlockError::DeviceLost).into());
@@ -446,7 +450,7 @@ impl Storage {
             state
                 .host
                 .log_boot_transport_failure(port, operation, *cause);
-            if !state.host.recover_read(port, operation) {
+            if !recovered {
                 // Preserve the boot identity as a tombstone. Future callers
                 // cannot submit I/O to a slot reassigned to a different disk.
                 root.retired = true;

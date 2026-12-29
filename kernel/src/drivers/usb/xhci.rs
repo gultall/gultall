@@ -2215,8 +2215,13 @@ impl Controller {
         timer: Option<&crate::process::TaskDeadline>,
     ) -> Result<(), Error> {
         let req = [setup[0], setup[1], setup[2], setup[4]];
+        let last = self.submit_no_data(slot, setup);
+        self.transfer(slot, 1, last, timer, Some(req))
+    }
+
+    fn submit_no_data(&mut self, slot: u8, setup: [u8; 8]) -> u64 {
         let setup = u64::from_le_bytes(setup);
-        let last = self.slot_mut(slot).ep0.submit(&[
+        self.slot_mut(slot).ep0.submit(&[
             Trb {
                 parameter: setup,
                 status: 8,
@@ -2227,8 +2232,7 @@ impl Controller {
                 status: 0,
                 control: (4 << 10) | (1 << 16) | (1 << 5),
             },
-        ]);
-        self.transfer(slot, 1, last, timer, Some(req))
+        ])
     }
 
     #[cfg(feature = "vtd-tests")]
@@ -2499,27 +2503,7 @@ impl Controller {
         Ok(binding)
     }
 
-    /// A failed read can leave the BOT interface out of phase. Keep the
-    /// original error, even when a reset permits subsequent commands.
-    /// Never re-enable an uncertain writer or guess downstream identity.
-    pub(super) fn recover_read(&mut self, port: Port, operation: &str) -> bool {
-        let super::class::Binding::BulkStorage(interface) = port.binding else {
-            return false;
-        };
-        if operation != "read"
-            || port.path.route != 0
-            || port.watch.is_none()
-            || !self.port_unchanged(port.watch)
-        {
-            return false;
-        }
-        let result = self.reset_bulk(port, interface);
-        crate::klog::public!("USB BOT recovery path={} reset={result:?}", port.path);
-        result.is_ok() && self.port_unchanged(port.watch)
-    }
-
-    fn reset_bulk(&mut self, port: Port, interface: Interface) -> Result<(), Error> {
-        let slot = port.slot;
+    fn quiesce_bulk(&mut self, slot: u8, interface: Interface) -> Result<(), Error> {
         // Suppress late bulk completions until both pipes are quiescent.
         // EP0 is idle here. No command is issued to a replacement device.
         self.slot_mut(slot).inbox.park();
@@ -2553,12 +2537,6 @@ impl Controller {
                 status: 0,
                 control: (u32::from(slot) << 24) | (u32::from(ep.dci) << 16) | (16 << 10),
             })?;
-        }
-        for setup in super::bot::reset_requests(interface) {
-            if !self.port_unchanged(port.watch) {
-                return Err(Error::Invalid);
-            }
-            self.control_no_data(slot, setup)?;
         }
         Ok(())
     }
@@ -2788,6 +2766,7 @@ impl<'a> Pipe<'a> {
         #[cfg(feature = "idle-io-trace")]
         let controller = host.layout.function.0;
         Pipe {
+            current: true,
             #[cfg(feature = "idle-io-trace")]
             controller,
             phase: "command",
@@ -2820,6 +2799,42 @@ impl<'a> Pipe<'a> {
             unreachable!()
         };
         live
+    }
+
+    /// A failed read can leave the BOT interface out of phase. Keep the
+    /// original error, even when a reset permits subsequent commands.
+    /// Never re-enable an uncertain writer or guess downstream identity.
+    pub(super) fn recover_read(&mut self, port: Port, operation: &str) -> bool {
+        let super::class::Binding::BulkStorage(interface) = port.binding else {
+            return false;
+        };
+        if operation != "read"
+            || !self.current
+            || port.path.route != 0
+            || port.watch.is_none()
+            || !self.host.port_unchanged(port.watch)
+        {
+            return false;
+        }
+        let result = self.reset_bulk(interface);
+        crate::klog::public!("USB BOT recovery path={} reset={result:?}", port.path);
+        result.is_ok() && self.host.port_unchanged(port.watch)
+    }
+
+    fn reset_bulk(&mut self, interface: Interface) -> Result<(), Error> {
+        self.host.quiesce_bulk(self.slot, interface)?;
+        // Each management request gets its own one-second timeout.
+        // The failed read has already consumed its command budget.
+        self.deadline = None;
+        self.endpoint = 1;
+        for setup in super::bot::reset_requests(interface) {
+            if !self.host.port_unchanged(self.watch) {
+                return Err(Error::Invalid);
+            }
+            let last = self.host.submit_no_data(self.slot, setup);
+            self.transfer_wait(last, false)?;
+        }
+        Ok(())
     }
 
     fn event(&mut self) -> Option<Trb> {
@@ -2874,6 +2889,7 @@ impl<'a> Pipe<'a> {
                 drop(guard.take());
                 timer.park_storage_until(wake);
                 // Cancellation cannot bypass DMA settlement.
+                self.current = false;
                 *guard = Some(gate.cleanup());
                 let online = guard
                     .as_deref_mut()
@@ -2882,6 +2898,7 @@ impl<'a> Pipe<'a> {
                     .ok_or(Error::Invalid)?;
                 let slot = online.host.slot_mut(self.slot);
                 slot.inbox.resume(generation)?;
+                self.current = true;
             } else {
                 timer.park_storage_until(wake);
             }
@@ -2889,7 +2906,7 @@ impl<'a> Pipe<'a> {
         Ok(())
     }
 
-    fn bulk_wait(&mut self, last: u64, allow_short: bool) -> Result<usize, Error> {
+    fn transfer_wait(&mut self, last: u64, allow_short: bool) -> Result<usize, Error> {
         let endpoint = self.endpoint;
         let slot = self.slot;
         fence(Ordering::Release);
@@ -2926,6 +2943,9 @@ impl<'a> Pipe<'a> {
 }
 
 pub(super) struct Pipe<'a> {
+    // A failed resume forbids further submissions, including recovery
+    // against a slot which may now belong to a different device.
+    current: bool,
     phase: &'static str,
     deadline: Option<u64>,
     phase_start: u64,
@@ -3046,7 +3066,7 @@ impl Bulk for Pipe<'_> {
             status: bytes.len() as u32,
             control: (1 << 10) | (1 << 5),
         }]);
-        self.bulk_wait(last, false).map(drop)
+        self.transfer_wait(last, false).map(drop)
     }
 
     fn receive(&mut self, bytes: &mut [u8]) -> Result<(), Error> {
@@ -3079,7 +3099,7 @@ impl Pipe<'_> {
             status: bytes.len() as u32,
             control: (1 << 10) | (1 << 5) | (u32::from(allow_short) << 2),
         }]);
-        let residue = self.bulk_wait(last, allow_short)?;
+        let residue = self.transfer_wait(last, allow_short)?;
         let size = bytes.len().checked_sub(residue).ok_or(Error::Invalid)?;
         // SAFETY: the completion covers the copied prefix, and
         // no request is in flight against the device-owned staging page.

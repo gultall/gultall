@@ -187,6 +187,10 @@ impl Attachment {
         }
         let mut pipe = crate::usb::xhci::Pipe::runtime(&self.host.online, live, self.port, &timer);
         let result = exchange(&mut pipe, &mut disk);
+        let recovered = matches!(
+            &result,
+            Err(IoError::Command(bot::CommandError::Transport(_)))
+        ) && pipe.recover_read(self.port, operation);
         let mut live = pipe.finish();
         let lost = || WriteError::MayHaveWritten(BlockError::DeviceLost);
         let online = live.as_mut().ok_or_else(lost)?;
@@ -210,7 +214,7 @@ impl Attachment {
                 "USB: storage transport interrupted on port {}",
                 self.port.path
             );
-            if online.host.recover_read(self.port, operation) {
+            if recovered {
                 return result;
             }
             online
@@ -708,27 +712,34 @@ impl Worker {
         }
         let port = connection.port.unwrap();
         let mut live = self.storage.online.cleanup();
+        if live.is_none() {
+            return;
+        }
+        let poll = if now >= probe.deadline {
+            Err(Error::Timeout)
+        } else {
+            // Only this worker can retire or publish this unbound slot.
+            let mut pipe = crate::usb::xhci::Pipe::runtime(&self.storage.online, live, port, timer);
+            let result = probe.scsi.poll(&mut pipe);
+            live = pipe.finish();
+            result
+        };
         let Some(online) = live.as_mut() else {
             return;
         };
-        let result = if now >= probe.deadline {
-            Err(Error::Timeout)
-        } else {
-            let poll = probe.scsi.poll(&mut online.host.pipe(port, Some(timer)));
-            match poll {
-                Ok(Some(disk)) => self.storage.attach_disk(online, port, disk),
-                Ok(None) => {
-                    if probe.next_poll == 0 {
-                        crate::klog::public!(
-                            "USB storage port {}: waiting for disk readiness",
-                            port.path
-                        );
-                    }
-                    probe.next_poll = crate::process::now().saturating_add(PORT_POLL_NS);
-                    return;
+        let result = match poll {
+            Ok(Some(disk)) => self.storage.attach_disk(online, port, disk),
+            Ok(None) => {
+                if probe.next_poll == 0 {
+                    crate::klog::public!(
+                        "USB storage port {}: waiting for disk readiness",
+                        port.path
+                    );
                 }
-                Err(error) => Err(error),
+                probe.next_poll = crate::process::now().saturating_add(PORT_POLL_NS);
+                return;
             }
+            Err(error) => Err(error),
         };
         connection.probe = None;
         if let Err(error) = result {
