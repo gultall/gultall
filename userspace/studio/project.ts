@@ -139,7 +139,7 @@ function manifest(root: Field, modules: Set<string>): Manifest {
     return root.raw as Manifest;
 }
 
-type DesignSymbols = Pick<Symbols, "events"> & Partial<Pick<Symbols, "handlers">>;
+type DesignSymbols = Pick<Symbols, "events"> & Partial<Pick<Symbols, "handlers">> & {preserveUnknown?:boolean};
 
 function validateDesign(root: Field, modules: Set<string>, symbols: DesignSymbols, ids: Set<string>,
                         designNames: Set<string>, owners: Set<string>): Design {
@@ -160,12 +160,13 @@ function validateDesign(root: Field, modules: Set<string>, symbols: DesignSymbol
     function component(item: Field, visual: boolean) {
         const keys = ["id", "name", "type", "properties"];
         if (visual) keys.push("bounds", "anchors", "tabIndex", "children", "action");
-        const obj = item.object(keys);
+        const type = item.at("type").string(identifier);
+        const opaque = symbols.preserveUnknown && type!=="Action" && !symbols.events(type);
+        const obj = item.object(opaque ? undefined : keys);
         const id = item.at("id").unique(ids);
         item.at("name").unique(names, identifier);
-        const type = item.at("type").string(identifier);
         types.set(id, type);
-        if (type === "Action" ? visual : !symbols.events(type))
+        if (type === "Action" ? visual : !opaque && !symbols.events(type))
             item.at("type").fail("invalid component type " + type);
         item.at("properties").object();
         if (!visual) return;
@@ -190,7 +191,7 @@ function validateDesign(root: Field, modules: Set<string>, symbols: DesignSymbol
         const type = types.get(source) ?? item.at("source").fail("missing event source");
         const event = item.at("event").string(identifier);
         const events = type === "Action" ? ["execute"] : symbols.events(type);
-        if (!events?.includes(event)) item.at("event").fail("unknown event " + event);
+        if (!(symbols.preserveUnknown && !events) && !events?.includes(event)) item.at("event").fail("unknown event " + event);
         const key = source + ":" + event;
         if (bound.has(key)) item.at("event").fail("duplicate binding");
         bound.add(key);
@@ -210,7 +211,7 @@ export function openProject(files: ReadonlyMap<string, string>, symbols: Symbols
 // Form modules must exist before the compiler can resolve the default class.
 // Use this structural pass only for generation, then reopen with real symbols.
 export function parseProject(files: ReadonlyMap<string, string>, events: Symbols["events"],
-                             handlers?: Symbols["handlers"]): Result<Project> {
+                             handlers?: Symbols["handlers"], preserveUnknown = false): Result<Project> {
     try {
         const modules = new Set<string>();
         const assets = new Set<string>();
@@ -240,8 +241,8 @@ export function parseProject(files: ReadonlyMap<string, string>, events: Symbols
         const names = new Set<string>();
         const owners = new Set<string>();
         const metadata = {
-            handlers,
-            events: (type: string) => events(controls.has(type) ? "UserControl" : type),
+            handlers, preserveUnknown,
+            events: (type: string) => controls.has(type) && preserveUnknown ? undefined : events(controls.has(type) ? "UserControl" : type),
         };
         for (const [path, root] of roots)
             designs.set(path, validateDesign(root, modules, metadata, ids, names, owners));

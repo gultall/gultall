@@ -4,8 +4,8 @@ const {Session,newProject}=await import(scriptArgs[1]+"/session.js");
 let disk, next=0;
 const privateData=new Map();
 globalThis.Rad={
-    location:path=>path,
-    record:(dir,name)=>(dir===root?disk:privateData).get(name)??null,
+    location:path=>path,identity:()=>"1:1",
+    record:(dir,name)=>(dir===root?disk.get(name):privateData.get(dir+"/"+name))??null,
     home:"/home/user",
     randomIdBytes() {
         const b=new Uint8Array(16);
@@ -18,7 +18,7 @@ globalThis.Rad={
         for (const [path,text] of disk) if (!path.startsWith(".")) read(path,text);
     },
     save(dir,path,before,after) {
-        if (dir!==root) { privateData.set(path,after); return; }
+        if (dir!==root) { privateData.set(dir+"/"+path,after); return; }
         if ((disk.get(path)??null)!==before) throw Error("conflict");
         if (after===null) disk.delete(path);
         else disk.set(path,after);
@@ -80,6 +80,8 @@ check(JSON.stringify(big)===JSON.stringify(arrange(layout,1280,720,56)));
 // argument bypasses the chooser, so this also runs before desktop startup.
 const sdk=scriptArgs[1];
 const {MessageBox}=await import(sdk+"/ui.js");
+const {Trust}=await import(sdk+"/trust.js");
+new Trust(project).decide("trust");
 scriptArgs[1]=root;
 let choice="cancel",questions=0;
 MessageBox.show=()=>{questions++;return choice;};

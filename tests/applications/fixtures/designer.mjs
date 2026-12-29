@@ -30,7 +30,7 @@ const ws={
     owner:{peer:1},form:{visible:false,width:400,height:240,placement:()=>[200,120]},
     toolbox:{placement:()=>[10,100]},
     changed(){this.revision++; files.set(path,JSON.stringify(design));},
-    save(){},inspect(){},status(){},edit(file,offset){source=file;position=offset;},
+    authorize(){},save(){},inspect(){},status(){},edit(file,offset){source=file;position=offset;},
 };
 const {surface,tools,run}=designer(()=>ws);
 surface.invalidate=()=>{};

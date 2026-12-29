@@ -4,6 +4,7 @@
 #include "qjs_app.h"
 #include "qjs_window.h"
 #include "studio_run.h"
+#include "studio_preview.h"
 #include "studio_analysis.h"
 
 static JSValue home(JSContext *ctx, JSValueConst self) {
@@ -191,11 +192,29 @@ static JSValue location(JSContext *ctx, JSValueConst self, int argc, JSValueCons
     return result;
 }
 
+static JSValue project_identity(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    const char *path = JS_ToCString(ctx, args[0]);
+    if (!path) return JS_EXCEPTION;
+    int64_t dir = native_open(path, GULTALL_FS_DIRECTORY, GULTALL_FS_METADATA);
+    gultall_fs_metadata info;
+    JSValue result;
+    if (dir < 0 || native_stat(dir, &info)) result = failure(ctx, path);
+    else {
+        char key[48];
+        snprintf(key, sizeof(key), "%" PRIu64 ":%" PRIu64, info.instance, info.inode);
+        result = JS_NewString(ctx, key);
+    }
+    if (dir >= 0) gultall_handle_close(dir);
+    JS_FreeCString(ctx, path);
+    return result;
+}
+
 static int run(JSContext *ctx, int argc, char **argv) {
     static const JSCFunctionListEntry methods[] = {
         JS_CGETSET_DEF("home", home, NULL),
         JS_CFUNC_MAGIC_DEF("record", 2, record, 0),
         JS_CFUNC_MAGIC_DEF("asset", 2, record, 1),
+        JS_CFUNC_DEF("identity", 1, project_identity),
         JS_CFUNC_DEF("location", 1, location),
         JS_CFUNC_DEF("save", 4, save),
     };
@@ -215,6 +234,7 @@ static int run(JSContext *ctx, int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--design-host")) return preview_child();
     if (argc > 2) {
         fprintf(stderr, "usage: app-studio [PROJECT]\n");
         return 1;

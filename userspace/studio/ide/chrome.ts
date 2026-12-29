@@ -33,7 +33,8 @@ export function chrome(shell:Shell):Chrome {
         {text:"View",items:[code,design,command("toolbox","Toolbox"),command("project","Project"),
                              command("properties","Properties"),command("output","Output")]},
         {text:"Project",items:[form,unit,command("remove","Remove",icon.trash)]},
-        {text:"Run",items:[run]},
+        {text:"Run",items:[run,command("trust","Project Trust"),
+                            command("preview","Preview Component",undefined,ctrl(25,"Ctrl+Shift+P",true))]},
     ]);
     const toolbar=new ToolBar(101,0,24,1,33,[create,open,save,all,cut,copy,paste,undo,redo,
                                              run,code,design,form,unit]);

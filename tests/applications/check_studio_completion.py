@@ -28,7 +28,10 @@ def stage(disk, out):
     driver = Path(__file__).resolve().parent / 'fixtures/completion-guest.mjs'
     fixture = out / 'timed.js'
     code = read(volume, dest)
-    fixture.write_bytes(b'newProject(Rad.home+"/"+scriptArgs[1]);\n' + code + b'\n' + driver.read_bytes())
+    call = b'load(scriptArgs[1], false)'
+    assert code.count(call) == 1
+    code = code.replace(call, b'load(Rad.home+"/"+scriptArgs[1], true)')
+    fixture.write_bytes(code + b'\n' + driver.read_bytes())
     acl = out / 'fixture.acl'
     acl.write_bytes(acl_value(False, 0o644))
     script = (f'rm {dest}\nwrite "{fixture}" {dest}\n'
