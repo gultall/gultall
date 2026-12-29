@@ -108,7 +108,8 @@ files.set(source,text.slice(0,position)+"this.textBox1.text = 42;"+text.slice(po
 let diagnostic;
 try { await compile(host,files,new Map()); } catch (e) { diagnostic=e.diagnostics[0]; }
 check(diagnostic?.code===2322 && diagnostic.path===source,"source diagnostic");
-let reason;
+let reason,reported;
+ws.report=items=>{reported=items;};
 ws.showError=message=>{reason=message;};
 run();
 run();
@@ -119,6 +120,12 @@ run();
 const message=source+":6:10: TS2322";
 complete(0,"-"+JSON.stringify(message+"\nsecond error")+"\n");
 check(!started && reason===message,"show first diagnostic without QuickJS quoting");
+run();
+const diagnostics=await import(sdk+"/typescript/diagnostics.mjs");
+const items=diagnostics.studioDiagnostics([diagnostic]);
+complete(0,"-"+JSON.stringify(JSON.stringify({items}))+"\n");
+check(!started && reported[0].offset===diagnostic.offset &&
+    reported[0].length===diagnostic.length && reported[0].path===source,"structured F5 error");
 const result="+"+root+"/build/Test Project\n";
 run();
 ws.revision++;
@@ -127,5 +134,5 @@ check(!started,"discard stale build completion");
 files.set(source,text.slice(0,position)+call+text.slice(position));
 run();
 complete(0,result);
-check(started===1,"launch repaired project");
+check(started===1 && !reported.length,"launch repaired project and clear errors");
 print("Designer PASS");

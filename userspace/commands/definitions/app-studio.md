@@ -19,3 +19,9 @@ Adding a form does not change which form opens at startup.
 F5 saves and builds with rad, then starts the application with your permissions.
 Only run projects you trust. Ctrl+W closes a tab and prompts for unsaved changes.
 File > Close Project closes the project. Close the App Studio window to quit.
+
+In Code, press Ctrl+F7 to check unsaved files. Check and F5 report compiler
+errors in Output. Click a diagnostic or use the arrow keys and Enter to jump
+to its source span. Hover over the red underline to read the message.
+Use F8 and Shift+F8 to navigate diagnostics, or Ctrl+F8 for the selected
+message. Edit the source, then run Check again to refresh diagnostics.
