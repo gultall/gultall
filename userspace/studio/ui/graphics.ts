@@ -120,6 +120,9 @@ export class Canvas {
     visible=true;
     enabled=true;
     accessibleName="";
+    hint="";
+    hintAt(_x:number,_y:number):string { return this.hint; }
+    contextMenu?:{open(form:Form,x:number,y:number):void};
     tabStop=true;
     tabIndex=0;
     siblings:readonly Canvas[]=[];

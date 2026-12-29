@@ -260,12 +260,19 @@ function execute(action:Command) {
         case "addForm": case "addUnit": active().add(action==="addForm"); break;
         case "remove": active().remove(); break;
         case "code": case "design": active().open(active().path,action); break;
-        default: panels.toggle(action);
+        default: panels.toggle(action); update();
         }
     });
 }
 
 const shell:Shell={owner,execute,enabled,load,attempt,status,
+    checked:action=>{
+        switch (action) {
+        case "code": case "design": return current?.tab?.view===action;
+        case "toolbox": case "project": case "properties": case "output": return panels.shown(action);
+        default: return false;
+        }
+    },
     open:(path,view)=>attempt(()=>active().open(path,view)),
     entries:()=>current?.entries()??[],selected:()=>current?.path??"",workspace:()=>current};
 const design=designer(active);
@@ -347,13 +354,12 @@ owner.onLayout=(w,h)=>{
 owner.onKeyDown=(e:KeyEvent)=>{
     const code=e.code;
     let action:Command|undefined;
-    if (code===63) action="run";
-    else if (code===88 && current?.tab?.form) action=current.tab.view==="code"?"design":"code";
+    if (code===88 && current?.tab?.form) action=current.tab.view==="code"?"design":"code";
     else if (e.ctrl && code===15) {
         attempt(()=>current?.cycle(e.shift?-1:1));
         return true;
     } else if (e.ctrl) {
-        action=({31:e.shift?"saveAll":"save",17:"closeTab",44:e.shift?"redo":"undo",21:"redo",49:"new",24:"open"} as Record<number,Command>)[code];
+        if (code===44 && e.shift) action="redo";
     }
     if (action) { if (!e.repeat) execute(action); return true; }
     return bar.shortcuts(e) || (current?.tab?.view==="code" && editor.shortcuts(e));

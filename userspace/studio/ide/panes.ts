@@ -115,6 +115,6 @@ export function panes(shell:Shell) {
             dirty=false;
         } catch (e) {shell.status("Layout preferences: "+String(e));}
     }
-    return {controls:[background,...headers,...bars],layout,save,
+    return {shown:(side:Side)=>state[side],controls:[background,...headers,...bars],layout,save,
         toggle(side:Side){state[side]=!state[side];repaint();}};
 }
