@@ -1,5 +1,8 @@
 /* Registered App Studio launcher. argv[1] is display metadata only. */
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include "gultall_format.h"
@@ -211,6 +214,12 @@ static void report(JSContext *ctx, JSValue package) {
 }
 
 int main(int argc, char **argv) {
+    /* A desktop launch may have no stdout. mlibc probes even an empty
+     * stream on fflush, so remember this before opening any files. Keep
+     * writes unbuffered in that case so actual output errors still count. */
+    bool no_stdout = fcntl(STDOUT_FILENO, F_GETFD) < 0 && errno == EBADF;
+    if (no_stdout && setvbuf(stdout, NULL, _IONBF, 0))
+        return 1;
     JSRuntime *rt = JS_NewRuntime();
     if (!rt)
         return 1;
@@ -236,5 +245,5 @@ int main(int argc, char **argv) {
     if (ctx)
         JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
-    return status < 0 || fflush(stdout) || ferror(stdout) ? 1 : status;
+    return status < 0 || (!no_stdout && fflush(stdout)) || ferror(stdout) ? 1 : status;
 }
