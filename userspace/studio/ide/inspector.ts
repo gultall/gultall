@@ -3,7 +3,7 @@ import type {CodeEditor,Designer,EventChoice,Shell,Workspace} from "./contract.j
 import type {Component,Design} from "./project.js";
 import {sources} from "./stock.js";
 import {properties,type Field} from "./properties.js";
-import {eventHandler} from "./handler.js";
+import {eventHandler,eventSource} from "./handler.js";
 
 function events(ws:Workspace,item:Component|Design,choices?:EventChoice[]):Field[] {
     const {design:d}=ws;
@@ -128,9 +128,14 @@ export function inspector(shell:Shell,designer:Designer,editor:CodeEditor) {
             select(at>=0?at:rows.findIndex(f=>f.help));
         }
         if (!showEvents) return display(categorize(properties(ws,designer,editor),alphabetical));
-        const list=(choices?:EventChoice[])=>events(ws,item,choices).filter(f=>!boundOnly || f.value);
+        const source=eventSource(ws.design,item);
+        if (!source) return display([]);
+        const list=(choices?:EventChoice[])=>events(ws,source,choices).filter(f=>!boundOnly || f.value).map(f=>{
+            if (source!==item) f.help="Shared Action "+source.name+" • "+f.help;
+            return f;
+        });
         display(list());
-        if (rows.length) editor.inspectHandlers(item,choices=>{
+        if (rows.length) editor.inspectHandlers(source,choices=>{
             if (token!==sequence) return;
             const name=rows[index]?.name;
             rows=list(choices);

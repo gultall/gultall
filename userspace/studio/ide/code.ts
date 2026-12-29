@@ -2,7 +2,7 @@ import {compilerFiles} from "./assets.js";
 import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
 import type {Workspace,CodeEditor,Diagnostic,EventChoice} from "./contract.js";
 import type {Component,Design} from "./project.js";
-import {eventHandler} from "./handler.js";
+import {eventHandler,eventSource} from "./handler.js";
 import {SourceEditor,scalar} from "./syntax.js";
 import {completion,type Suggestion} from "./completion.js";
 
@@ -113,11 +113,13 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     function listEvents() {
         const ws=host(),selected=object();
         if (!ws || !selected) return;
-        eventNames="type" in selected?palette[selected.type]?.events??[]:["closing"];
-        events.items=eventNames.map(name=>{
-            const bound=ws.design.bindings.find(b=>b.source===selected.id && b.event===name);
-            return name+(bound?" → "+bound.handler:" (unbound)");
-        });
+        const source=eventSource(ws.design,selected);
+        eventNames=!source?[]:"type" in source?palette[source.type]?.events??[]:["closing"];
+        events.items=source?eventNames.map(name=>{
+            const bound=ws.design.bindings.find(b=>b.source===source.id && b.event===name);
+            const label=source===selected?name:source.name+"."+name;
+            return label+(bound?" → "+bound.handler:" (unbound)");
+        }):[];
         events.selectedIndex=eventNames.length?0:-1;
         bind.enabled=events.enabled=eventNames.length>0;
         events.invalidate();

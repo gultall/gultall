@@ -26,6 +26,10 @@
 6. Return to Design. Open the ToolBar from the tray and click **Bind**
    on its empty row. Choose the same Action. Repeat on the PopupMenu.
    For the Button choose the Action in its **action** property.
+   The linked Button's Events view, code selector and double-click
+   all use the shared Action's **execute** handler. Changing that
+   binding affects every control using the Action. Clear the Button's
+   **action** property to give it a separate **click** handler.
 7. Run. Press Ctrl+S, then try F10 and Enter, the toolbar, the button
    and a right-click on the button. Each invocation should show one
    dialog. Editing the Action caption updates every view. The first

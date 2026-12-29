@@ -150,4 +150,48 @@ session=new Session(root);
 check(ws.design.bindings[0].handler==="other" && ws.design.children[0].properties.text==="Clear" &&
     ws.design.children[1].children[0].bounds[2]===240,"reopen binding and geometry");
 await compile({encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer},ws.files,new Map());
+// The parser restores records with null prototypes. Select a real, saved
+// MenuBar, then open a shared Action from all three event entry points.
+const linked=ws.design.children[0],action=create(ws,"Action"),bar=create(ws,"MenuBar");
+linked.action=action.id;
+ws.design.bindings=[];
+bar.properties.items=[{text:"File",items:[action.id]}];
+ws.design.components.push(action,bar);
+ws.changed();
+session.save();
+session=new Session(root);
+ws.commands=()=>{};
+design.select(ws.design.components.at(-1));
+props.onClick();
+check(field("items").value==="1 item","summarize reopened menu groups");
+design.select(ws.design.children[0]);
+events.onClick();
+mode.onClick(); // exit bound-only
+align();
+check(grid.hintAt(0,2).includes("Shared Action "+action.name),"linked action is identified");
+click(0);click(0);
+const shared=ws.design.bindings[0],generated=ws.files.get(module);
+check(shared.source===action.id && shared.event==="execute" &&
+      generated.includes("ExecuteEvent"),"linked Button creates Action.execute");
+jump=undefined;
+surface.onKeyDown({code:28});
+check(jump?.file===module && ws.files.get(module)===generated,"designer opens shared handler");
+const {codeEditor}=await import(sdk+"/gultall/code.js");
+ws.selectedControl=()=>linked.id;
+const view=codeEditor(()=>ws);
+for (const c of view.controls) c.attach({invalidate(){},focus(){}});
+view.open(module);
+const [,eventList,bind]=view.controls;
+check(eventList.items[0]===action.name+".execute → "+shared.handler,"code lists shared event");
+jump=undefined;
+bind.onClick();
+check(jump?.file===module && ws.design.bindings.length===1 && ws.files.get(module)===generated,
+      "editor reuses the shared binding");
+panel.sync();
+picker.selectedIndex=0;
+set.onClick();
+check(!ws.design.bindings.length && ws.files.get(module)===generated,"unbind shared event preserves source");
+bind.onClick();
+check(ws.design.bindings.length===1 && ws.design.bindings[0].source===action.id,"editor creates shared event");
+await compile({encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer},ws.files,new Map());
 print("Inspector PASS");
