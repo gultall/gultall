@@ -34,6 +34,7 @@ pub(crate) struct Attachment {
     host: &'static Storage,
     port: Port,
     geometry: Geometry,
+    serial: crate::vfs::Sleeping<()>,
     statistics: Statistics,
 }
 
@@ -119,6 +120,7 @@ impl Storage {
             host: self,
             port,
             geometry: transport.geometry(),
+            serial: crate::vfs::Sleeping::new(()),
             statistics: Statistics::new(),
         })?;
         let mut entry = Owned::new(Attached {
@@ -153,6 +155,15 @@ impl Attachment {
     ) -> Result<(), IoError> {
         let rejected = |error| IoError::Local(WriteError::NotSubmitted(error));
         let queued = crate::process::now();
+        // Lock order is device then controller. Removal never waits for
+        // this lock while holding the controller.
+        let _serial = crate::block::lock_controller(&self.serial).map_err(|error| {
+            WriteError::NotSubmitted(if error == FsError::NoMemory {
+                BlockError::Exhausted
+            } else {
+                BlockError::Cancelled
+            })
+        })?;
         let mut live = crate::block::lock_controller(&self.host.online).map_err(|error| {
             rejected(if error == FsError::NoMemory {
                 BlockError::Exhausted

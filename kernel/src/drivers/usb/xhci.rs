@@ -568,7 +568,6 @@ impl Prepared {
             erst,
             input: domain.page(Access::Read)?,
             data: domain.page(Access::Write)?,
-            tx: domain.page(Access::Read)?,
             slots,
             submit: 0,
             dequeue: 0,
@@ -579,6 +578,10 @@ impl Prepared {
 }
 
 struct Slot {
+    // Each slot serializes its BOT phases. These pages stay mapped until
+    // controller retirement and are recycled only after Disable Slot.
+    tx: Page,
+    rx: Page,
     uas: Option<Owned<streams::Resources>>,
     #[cfg(not(feature = "qualification"))]
     interrupts: [Option<Owned<HidTransfer>>; 2],
@@ -599,6 +602,8 @@ const _: () = assert!(size_of::<[Option<Owned<SlotGroup>>; SLOT_GROUPS]>() <= PA
 impl Slot {
     fn fund(domain: &mut Domain, streams: bool) -> Result<Self, Error> {
         Ok(Self {
+            tx: domain.page(Access::Read)?,
+            rx: domain.page(Access::Write)?,
             uas: if streams {
                 Some(Owned::new(streams::Resources::fund(domain)?)?)
             } else {
@@ -649,10 +654,8 @@ pub(crate) struct Controller {
     events: Page,
     erst: Page,
     input: Page,
-    // Synchronous commands and transfers share their staging pages. Each
-    // resident slot retains its own controller-visible context and rings.
+    // Control transfers remain synchronous under the controller lock.
     data: Page,
-    tx: Page,
     slots: Slots,
     submit: usize,
     dequeue: usize,
@@ -2747,11 +2750,12 @@ impl Bulk for Pipe<'_> {
         // All previous transfers on this pipe have completed.
         unsafe {
             self.host
+                .slot(self.slot)
                 .tx
                 .cpu_ptr::<u8>()
                 .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len())
         };
-        let tx = self.host.tx.device_addr();
+        let tx = self.host.slot(self.slot).tx.device_addr();
         let last = self.host.slot_mut(self.slot).bulk_out.submit(&[Trb {
             parameter: tx,
             status: bytes.len() as u32,
@@ -2793,7 +2797,7 @@ impl Pipe<'_> {
             return Err(Error::Invalid);
         }
         self.endpoint = self.bulk().read.dci;
-        let data = self.host.data.device_addr();
+        let data = self.host.slot(self.slot).rx.device_addr();
         let last = self.host.slot_mut(self.slot).bulk_in.submit(&[Trb {
             parameter: data,
             status: bytes.len() as u32,
@@ -2813,7 +2817,8 @@ impl Pipe<'_> {
         // no request is in flight against the device-owned staging page.
         unsafe {
             self.host
-                .data
+                .slot(self.slot)
+                .rx
                 .cpu_ptr::<u8>()
                 .copy_to_nonoverlapping(bytes.as_mut_ptr(), size)
         };

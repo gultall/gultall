@@ -109,6 +109,7 @@ impl IoError {
 pub(crate) struct Storage {
     statistics: crate::block::Statistics,
     root_geometry: Option<Geometry>,
+    serial: Sleeping<()>,
     online: Sleeping<Option<Online>>,
     #[cfg(not(feature = "qualification"))]
     suspend_wake: crate::sync::Lock<SuspendWake>,
@@ -165,6 +166,7 @@ impl Storage {
         Self {
             statistics: crate::block::Statistics::new(),
             root_geometry,
+            serial: Sleeping::new(()),
             online: Sleeping::new(Some(Online {
                 host,
                 root,
@@ -332,6 +334,15 @@ impl Storage {
         ) -> Result<(), IoError>,
     ) -> Result<(), IoError> {
         let queued = crate::process::now();
+        // Lock order is device then controller. Removal never waits for
+        // this lock while holding the controller.
+        let _serial = crate::block::lock_controller(&self.serial).map_err(|error| {
+            WriteError::NotSubmitted(if error == FsError::NoMemory {
+                BlockError::Exhausted
+            } else {
+                BlockError::Cancelled
+            })
+        })?;
         let mut live = crate::block::lock_controller(&self.online).map_err(|error| {
             WriteError::NotSubmitted(if error == FsError::NoMemory {
                 BlockError::Exhausted
@@ -547,6 +558,7 @@ impl Storage {
 
     #[cfg(not(feature = "qualification"))]
     fn idle_suspend(&self, timer: &TaskDeadline) -> Result<Option<u64>, Error> {
+        let _serial = self.serial.cleanup();
         let mut live = self.online.lock().map_err(|_| Error::Invalid)?;
         let state = live.as_mut().ok_or(Error::Invalid)?;
         let root = state.root.as_mut().ok_or(Error::Invalid)?;
