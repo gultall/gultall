@@ -110,6 +110,20 @@ and `gultall/ui` from these SDK declarations. Look in `/usr/share/gultall` for
 the implementation, including the [standard Button](../../userspace/studio/ui/ui.ts)
 built on [Canvas](../../userspace/studio/ui/graphics.ts).
 
+The stock `Button` shares the native dialog painter for its gradient,
+focus outline, caption and pressed and disabled states. Moving the pointer
+over a button preserves the native idle appearance. Set `button.primary = true`
+to use the primary action colors. Route any form-wide Enter shortcut
+through the form's key handler and consume the event after handling it.
+Focused buttons already respond to Enter and Space.
+
+Override `onPaint` for a custom tile. To reuse native artwork inside a
+custom painter call `graphics.button(x, y, width, height, label, state)`.
+The optional state object accepts `primary`, `pressed`, `focused`, `disabled`
+and `fontSize` (8–64 pixels, default 15). The native equivalent is
+`PUI_DRAW_BUTTON`. Clipping a button preserves the original caption origin
+and gradient. The paint event's `enabled` flag accounts for disabled parents.
+
 Give each control a positive unique ID, position and extent in pixels below
 the 24-pixel menu bar. Resize flags combine stretch X (1), stretch Y (2),
 move right (4) and move down (8). Tab and Shift+Tab follow the form's control
