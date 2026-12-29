@@ -7,7 +7,6 @@ export interface Suggestion {
     label:string;
     kind:string;
     detail?:string;
-    insert?:string;
     recommended?:boolean;
 }
 type Operation="complete"|"signature";
@@ -63,7 +62,8 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
     editor.dismissPopup=dismiss;
     function filter() {
         const pattern=prefix.toLowerCase();
-        const visible=items.filter(i=>i.label.toLowerCase().startsWith(pattern));
+        const visible=items.filter(i=>i.label.toLowerCase().startsWith(pattern) ||
+            i.kind==="constant" && /^["']/.test(i.label) && i.label.slice(1).toLowerCase().startsWith(pattern));
         const recommended=visible.filter(i=>i.recommended);
         matches=all || !recommended.length?visible:recommended;
         selected=top=0;
@@ -104,9 +104,15 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
     function changed() {
         if (!editor.visible || editor!==host()?.owner.activeControl) {dismiss();return;}
         const before=start(),after=editor.text.slice(before.length);
-        if (active && active.operation==="complete" && before.startsWith(active.before) && after===active.after) {
+        if (active && before.startsWith(active.before) && after===active.after) {
+            // A signature describes this argument throughout its edit. A
+            // nested call, member access or argument change starts a new query.
+            if (active.operation==="signature" && !/[.,();\n]/.test(before.slice(active.before.length))) {
+                version=host()!.revision;
+                return;
+            }
             const suffix=before.slice(active.before.length);
-            if (identifier.test(suffix)) {
+            if (active.operation==="complete" && identifier.test(suffix)) {
                 version=host()!.revision;
                 prefix=suffix;
                 filter();
@@ -119,15 +125,16 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
         if (code.endsWith(".") && !/(?:^|[^$_\p{ID_Continue}])\d[\d_]*\.$/u.test(code) && !code.endsWith(".."))
             begin("complete");
         else if (/[,(]$/.test(code)) begin("signature");
-        else if (/(?:[^=!<>]=|\b(?:return|case|new|extends|implements) )$/.test(code))
+        else if (/(?:[^=!<>]= *|\b(?:return|case|new|extends|implements) )$/.test(code))
             begin("complete");
     }
     function commit(index:number) {
         if (!valid() || !matches[index]) {dismiss();return;}
         const item=matches[index],end=editor.selectionCaret;
-        const next=item.insert??item.label;
+        const next=item.label;
+        const tail=/^[$_\p{ID_Continue}]*/u.exec(active!.after)![0];
         dismiss();
-        editor.select(end-Array.from(prefix).length,end);
+        editor.select(end-Array.from(prefix).length,end+Array.from(tail).length);
         editor.replaceSelection(next);
     }
     function move(to:number) {
@@ -142,7 +149,8 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
             if (!e.ctrl && !e.shift) {
                 if ([28,96,15].includes(e.code)) {commit(selected);return true;}
                 if ([103,108,104,109].includes(e.code)) {
-                    move(selected+(e.code===103||e.code===104?-1:1)*(e.code>=104&&e.code!==108?Math.max(rows,1):1));
+                    const step=e.code===104||e.code===109?Math.max(rows,1):1;
+                    move(selected+(e.code===103||e.code===104?-step:step));
                     return true;
                 }
             }

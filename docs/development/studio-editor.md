@@ -17,18 +17,36 @@ a bound method is unrecognizable, check the status message and use Members.
 | --- | --- |
 | Ctrl+M | List functions, methods and handlers in the current buffer |
 | Ctrl+F7 | Check the open project, including unsaved files |
-| Ctrl+Space | Complete at the caret |
+| Ctrl+Space | Complete at the caret or switch between Common and All |
 | Ctrl+Shift+Space | Show a call signature inside argument parentheses |
 | Ctrl+G | Find the definition under the caret |
 | Ctrl+F, Ctrl+H | Find or replace literal text within this file |
 | F2 | Rename the selected control |
-| Esc | Close the bottom strip |
+| Esc | Dismiss suggestions or close the bottom strip |
 | Tab, Enter | Insert four spaces or start a line with matching indentation |
 
 Use the Code dropdown for the same commands. In a result list, use the
-arrows and Enter or click **Go**. Select a completion before moving the caret.
+arrows and Enter or click **Go**.
 For replacement, use **Next** to find the next match and **Replace** to
 replace a selected match and advance.
+
+### Completion and call tips
+
+In a Button click handler, type `event.` and look for `form` and `source` beside
+the caret. Type `f` to filter the list. Press Tab or Enter to accept the
+highlighted name, then type a period again to see form members. Choose an
+item by clicking it or moving with the arrows, Page Up and Page Down.
+Escape dismisses the list without changing the text. The list keeps focus
+in the editor. Each icon indicates a symbol kind and the footer spells out
+the selection's kind and shows available type information.
+
+**Common** prioritizes project members, contextual values and frequent
+properties. Click the footer or use Ctrl+Space to switch to **All**.
+Optional chaining also opens the list. A typed assignment may suggest
+literal values, including booleans and enum members. Type an opening
+parenthesis or comma to see the current call and active argument. Choose
+**Code → Toggle auto-list** to disable or restore automatic suggestions
+for this Studio session. Ctrl+Space and Ctrl+Shift+Space still work.
 
 Control rename updates TypeScript references, preserving control IDs.
 For a binding named with the control's prefix, choose **Yes** to rename the
@@ -39,16 +57,20 @@ Conflicting members and ambiguous locations abort the edit.
 
 An installed QuickJS worker loads the compiler and regenerates typed form
 bases from snapshots of the workspace. It never imports project source.
-The UI ignores replies after edits or document switches. Compiler locations
+The UI discards obsolete responses when the context changes. Prefix edits
+filter the current candidates locally, including while the first request
+is in flight. Compiler locations
 are UTF-16 offsets. The editor translates them to scalar indices with
 normalized line breaks. Diagnostics on virtual modules navigate to editable
 form source. Source highlighting is lexical and handles unfinished comments
 and strings. It treats template literals as a single string.
 
 Requests run one at a time. A serialized snapshot can occupy at most 24 MiB
-and a reply at most 1 MiB. Check and Complete list up to 256 results. Narrow
-completion by typing a longer prefix. A subsequent request starts a fresh
-worker after a transport failure.
+and a reply at most 1 MiB. Check lists up to 256 results. The worker starts
+warming on the first entry into Code. A newer queued request supersedes an
+older queued request. A transport failure restarts the worker on the next
+request. The editor caches six recent lists keyed by the document,
+surrounding source and remaining project files.
 
 Run the static worker and handler tests with the bootstrap QuickJS binary
 and the SDK staging directory containing both the compiler and compiled IDE.
@@ -98,3 +120,24 @@ both spans by typing in the IDE, verifies the saved bytes and launches the app.
 ```sh
 PYTHONPATH=.:tools python3 tests/applications/check_studio_diagnostics.py build/gultall-system.img build/diagnostics --accel tcg
 ```
+
+## Measuring completion latency
+
+Run this on a disposable copy of the built image with KVM available.
+
+```sh
+PYTHONPATH=.:tools python3 tests/applications/check_studio_completion.py build/gultall-system.img build/completion --accel kvm
+```
+
+The driver injects a timing fixture into the guest copy. It enters keys at
+the standard form event router and measures elapsed guest time until the
+paint callbacks return. The measurement includes dispatch and painting,
+and excludes USB input, compositor scanout and host screenshot latency.
+Record machine details and acceleration alongside the JSON samples.
+Keep TCG and hardware results separate.
+
+Both projects start a fresh IDE. The fixture types `event` while the worker
+warms and times the first period. It then varies the source ahead of the
+receiver for 50 fresh warm requests. Each iteration times local filtering
+and repeating the exact request separately. Inspect an unmodified desktop
+as well to verify normal input, popup placement and readable details.
