@@ -83,7 +83,9 @@ Tab to a header and press Enter or Space to toggle it with the keyboard.
 Drag a divider to resize a pane, or focus the divider and use the arrow keys.
 The workspace remembers your layout per user, including expanded sizes
 while panes are collapsed. It adapts to smaller displays without changing
-your preferred sizes.
+your preferred sizes. In a short window, the Project list uses the space
+occupied by its command buttons. Use the Project menu and the list’s
+keyboard shortcuts until the buttons fit again.
 
 Choose + Form or + Unit to add another form or a plain TypeScript module.
 The workspace leaves main.ts alone. Before running, import the new form

@@ -97,13 +97,15 @@ export function navigation(shell:Shell,tools:Toolbox):Navigation {
         choose:create=>choose(shell,create),startup:()=>choose(shell,true),
         layout(t,p) {
             tools.layout(t);
-            for (const c of [project,designer,source,form,unit,remove])
-                c.visible=!!p.width && p.height>=86;
+            project.visible=!!p.width && !!p.height;
+            const commands=project.visible && p.height>=86;
+            for (const c of [designer,source,form,unit,remove]) c.visible=commands;
             const half=Math.max(0,Math.floor(p.width/2)-3);
             const bottom=p.y+p.height-29;
             designer.setBounds(p.x+2,p.y+1,half,26);
             source.setBounds(p.x+half+4,p.y+1,half,26);
-            project.setBounds(p.x+2,p.y+29,Math.max(0,p.width-4),Math.max(0,p.height-60));
+            project.setBounds(p.x+2,p.y+(commands?29:0),Math.max(0,p.width-4),
+                              commands?p.height-60:p.height);
             const width=Math.max(0,half-14);
             form.setBounds(p.x+2,bottom,width,27);
             unit.setBounds(p.x+width+4,bottom,width,27);
