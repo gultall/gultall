@@ -1,4 +1,4 @@
-import {decodeImage,type Bitmap} from "./extras.js";
+// Recovery imports the byte codecs without opening a desktop session.
 import {canonical} from "./project.js";
 import {resourceName} from "./palette.js";
 
@@ -40,18 +40,4 @@ export function assetPath(files:Map<string,string>,name:string,old?:string):stri
 // potentially large payloads from completion and diagnostics requests.
 export function compilerFiles(files:Map<string,string>) {
     return Array.from(files,([path,value])=>[path,path.startsWith("assets/")?"":value]);
-}
-
-// Never run a user-supplied decoder. Bound the preview cache across tabs.
-const cache=new Map<string,{input:string;image?:Bitmap}>();
-export function preview(files:Map<string,string>,path:string):Bitmap|undefined {
-    const input=files.get(path);
-    if (input===undefined || !path.startsWith("assets/")) return;
-    const previous=cache.get(path);
-    if (previous && previous.input===input) return previous.image;
-    if (cache.size>=4) cache.clear();
-    let image:Bitmap|undefined;
-    try {image=decodeImage(new Uint8Array(decodeAsset(input)));} catch { /* no preview */ }
-    cache.set(path,{input,image});
-    return image;
 }
