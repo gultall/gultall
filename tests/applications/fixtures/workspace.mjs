@@ -103,4 +103,30 @@ key(17,true);
 check(questions===2 && !surface.visible);
 check(JSON.parse(disk.get("forms/Form1.form.json")).children.length===1);
 check(disk.get("main.ts")===original);
+// Select Form1 without opening it. Form2 stays active even on cancellation.
+const control=id=>owner.controls.find(c=>c.id===id);
+const commands=control(100).groups.find(g=>g.text==="Project").items;
+const remove=commands.find(a=>a.text==="Remove");
+check(!remove.enabled);
+commands.find(a=>a.text==="Add Form").execute();
+key(31,true,true);
+const list=control(200);
+list.setBounds(0,0,160,130);
+list.topIndex=0;
+check(list.selectedIndex===1);
+list.onPointerDown({code:272,x:6,y:6});
+check(list.selectedIndex===0);
+let prompts=[];
+MessageBox.show=(_,text)=>{prompts.push(text);return "cancel";};
+check(remove.execute());
+control(204).onClick();
+check(prompts.length===2 && prompts.every(text=>text==="Remove on save?\nforms/Form1.form.json\nforms/Form1.ts"));
+key(31,true,true);
+for (const form of ["Form1","Form2"]) for (const suffix of [".form.json",".ts"])
+    check(disk.has("forms/"+form+suffix));
+MessageBox.show=()=>"discard";
+check(remove.execute());
+key(31,true,true);
+for (const suffix of [".form.json",".ts"])
+    check(!disk.has("forms/Form1"+suffix) && disk.has("forms/Form2"+suffix));
 print("workspace passed");

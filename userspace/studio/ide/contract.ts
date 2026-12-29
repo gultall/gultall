@@ -58,6 +58,7 @@ export interface Shell {
     status(message:string):void;
 }
 export interface Navigation {
+    selectedPath():string|undefined;
     controls:Canvas[];
     layout(toolbox:Rect,project:Rect):void;
     update():void;

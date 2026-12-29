@@ -190,10 +190,12 @@ class Studio implements Workspace {
         if (form) status("Import ./forms/"+this.design.module.replace(/\.ts$/,".js")+" in "+this.session.project.manifest.entry+" before Run.");
     }
     remove() {
-        const {path,revision}=this;
+        const path=nav.selectedPath();
+        if (!path) return;
+        const {tab,revision}=this;
         const removed=this.session.removal(path);
         if (ask("Remove on save?\n"+removed.join("\n"),"discardCancel")!=="discard") return;
-        if (this!==current || path!==this.path || revision!==this.revision)
+        if (this!==current || tab!==this.tab || path!==nav.selectedPath() || revision!==this.revision)
             return status("Remove canceled. Project or selection changed.");
         this.session.remove(path);
         this.removed=path;
@@ -253,6 +255,7 @@ function enabled(action:Command):boolean {
     case "saveAll": case "run": case "addForm": case "addUnit": case "close": return !!current;
     case "undo": return !!current && current.session.canUndo(current.historyTarget());
     case "redo": return !!current && current.session.canRedo(current.historyTarget());
+    case "remove": return !!current && !!nav.selectedPath();
     case "design": return !!current?.tab?.form;
     default: return !!current?.tab;
     }

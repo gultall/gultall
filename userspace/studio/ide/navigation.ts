@@ -60,19 +60,15 @@ export function navigation(shell:Shell,tools:Canvas[]):Navigation {
     }
     const designer=viewButton(202,"Design","View Designer (Shift+F7)",SystemIcons.viewDesigner,()=>open("design"));
     const source=viewButton(203,"Code","View Code (F7)",SystemIcons.viewCode,()=>open("code"));
-    const remove=viewButton(204,"","Remove",SystemIcons.trash,()=>{
-        const path=project.current?.path;
-        if (!path) return;
-        if (shell.selected()!==path) shell.open(path);
-        if (shell.selected()===path) shell.execute("remove");
-    });
+    const remove=viewButton(204,"","Remove",SystemIcons.trash,()=>shell.execute("remove"));
     const form=new Button(205,0,0,1,1,"+ Form");
     const unit=new Button(206,0,0,1,1,"+ Unit");
     form.onClick=()=>shell.execute("addForm");
     unit.onClick=()=>shell.execute("addUnit");
     function availability() {
         designer.enabled=design.enabled=!!project.current?.form;
-        source.enabled=code.enabled=remove.enabled=!!project.current;
+        source.enabled=code.enabled=!!project.current;
+        remove.enabled=shell.enabled("remove");
         form.enabled=shell.enabled("addForm");
         unit.enabled=shell.enabled("addUnit");
     }
@@ -97,6 +93,7 @@ export function navigation(shell:Shell,tools:Canvas[]):Navigation {
         else navigate(e);
     };
     return {controls:[...tools,project,designer,source,form,unit,remove,popup],
+        selectedPath:()=>project.current?.path,
         choose:create=>choose(shell,create),startup:()=>choose(shell,true),
         layout(t,p) {
             const column=Math.floor(t.width/2);
