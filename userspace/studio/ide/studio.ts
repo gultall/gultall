@@ -383,9 +383,10 @@ owner.onLayout=(w,h)=>{
     const content=Math.max(0,height-54);
     design.surface.setBounds(x,y+28,width,content);
     if (current?.tab?.view==="code") editor.layout(x,y+28,width,content);
+    const viewWidth=Math.min(80,Math.floor(width/2));
     views.forEach((b,i)=>{
         b.visible=!!current?.tab?.form;
-        b.setBounds(x+i*80,y+28+content,78,25);
+        b.setBounds(x+i*viewWidth,y+28+content,Math.max(0,viewWidth-2),25);
     });
     inspector.setBounds(properties.x,properties.y,properties.width,properties.height);
     output.setBounds(area.x,area.y,area.width,area.height);

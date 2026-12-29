@@ -158,6 +158,8 @@ function frame(width,height) {
     for (const [i,b] of panes.entries()) {
         check(b.visible && b.tabStop && b.width>0 && b.height>0);
         check(b.x>=0 && b.y>=57 && b.x+b.width<=width && b.y+b.height<=height-22);
+        const body=[control(43),list,control(13),control(14)][i];
+        check(view[i].checked===(body.visible && body.width>0 && body.height>0));
         check(b.accessibleName===(view[i].checked?"Collapse ":"Restore ")+view[i].text);
     }
 }
@@ -166,7 +168,7 @@ function press(b) {
         owner.route({type,x:b.x+9,y:b.y+9,code:272});
     check(owner.activeControl===b);
 }
-for (const [w,h] of [[780,510],[1120,640]]) {
+for (const [w,h] of [[461,343],[480,320],[340,240],[280,200],[780,510],[1120,640]]) {
     frame(w,h);
     const initial=panes.map(b=>[b.x,b.y,b.width,b.height]);
     const docWidth=control(10).width;

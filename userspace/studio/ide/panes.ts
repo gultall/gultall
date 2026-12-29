@@ -29,18 +29,25 @@ export function arrange(p:Layout,w:number,h:number,top:number) {
     // Keep the two header bands even when both right-hand bodies are
     // closed. Clamp the width of the rails before squeezing the document.
     const band=Math.min(24,Math.floor(available/2));
-    const left=p.toolbox && w>=530?clamp(p.left,88,Math.floor(w*.25)):0;
+    // An expanded pane must keep its body and agree with its View check.
+    // Treat preferred minima as soft limits when shrinking the workspace.
+    const left=p.toolbox?Math.min(Math.max(p.left,88),Math.floor(w*.25)):0;
     const rail=Math.min(28,Math.floor(w/4));
     const x=left?left+5:rail;
-    const dock=(p.project || p.properties) && w-x>=350;
-    const right=dock?clamp(p.right,156,Math.floor(w*.35)):Math.min(108,Math.max(rail,w-x-164));
+    const dock=p.project || p.properties;
+    const right=dock?Math.min(Math.max(p.right,156),Math.floor(w*.35)):Math.min(108,Math.max(rail,w-x-164));
     const r=w-right;
     const center=Math.max(0,r-x-(dock?5:0));
-    const bottom=available>=180 && p.output?clamp(p.bottom,56,Math.floor(available*.45)):0;
-    const both=dock && p.project && p.properties && available>=170;
-    const upper=!dock || !p.project?band:!both?available-band:
-        clamp(Math.floor(available*p.split/100),130,Math.max(130,available-110));
+    // Keep the document tabs and Code/Design controls above Output.
+    const bottom=p.output?Math.min(Math.max(p.bottom,56),Math.floor(available*.45),
+        Math.max(22,available-112)):0;
+    const both=p.project && p.properties;
     const divider=both?5:0;
+    // When space is tight, keep a line of Properties visible and let the
+    // Project list use the space normally occupied by its command rows.
+    const maxUpper=Math.max(band,available-divider-band-22);
+    const upper=!p.project?band:!both?available-band:
+        Math.min(maxUpper,clamp(Math.floor(available*p.split/100),130,Math.max(130,available-110)));
     const lower=available-upper-divider;
     const rect=(x:number,y:number,width:number,height:number)=>({x,y,width,height:Math.max(0,height)});
     return {
