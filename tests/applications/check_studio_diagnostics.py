@@ -40,6 +40,8 @@ def verify(guest, disk, out):
             time.sleep(.2)
         raise AssertionError(name)
 
+    expect("trust", lambda im: dialog_active(im, (144, 196), (512, 184)))
+    screen.click(224, 348)  # Trust the external rad fixture before F5.
     expect("project", lambda im: dialog_active(im, (10, 33), (780, 510)))
     screen.move(714, 430)
     screen.key("f12")

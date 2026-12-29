@@ -7,15 +7,15 @@ declare const Rad:{
     location(root:string):string;
     record(root:string,name:string):string|null;
     directory(path:string,ensure:boolean):boolean;
-    scan(root:string,read:(path:string,value:string|ArrayBuffer)=>void):void;
     save(root:string,path:string,previous:string|ArrayBuffer|null,text:string|ArrayBuffer|null):void;
+    scan(root:string,read:(path:string,value:string|ArrayBuffer)=>void,execute?:boolean):void;
 };
 
 export type Choice=(summary:string)=>"restore"|"discard"|"cancel";
 
-export function scan(root:string):Files {
+export function scan(root:string,execute=false):Files {
     const result:Files=new Map();
-    Rad.scan(root,(path,value)=>result.set(path,typeof value==="string"?value:encodeAsset(value)));
+    Rad.scan(root,(path,value)=>result.set(path,typeof value==="string"?value:encodeAsset(value)),execute);
     return result;
 }
 

@@ -101,6 +101,7 @@ static int analysis_line(struct analysis_host *host, const char *line,
 
 static int studio_request(void *opaque, const char *input, const atomic_bool *cancelled,
                           char **data, size_t *length) {
+    if (input[0] == '\035') return preview_request(input+1, cancelled, data, length);
     if (input[0] != '\036') return studio_build(opaque, input, cancelled, data, length);
     struct analysis_host *host = opaque;
     if (atomic_exchange(&host->busy, true)) return EBUSY;

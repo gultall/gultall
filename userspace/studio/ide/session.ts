@@ -15,7 +15,7 @@ export function json(data:unknown):string { return JSON.stringify(data,null,2)+"
 
 function read(files:Map<string,string>):Project {
     const result=parseProject(files,type=>type==="Form"?["closing"]:type==="UserControl"?[]:
-        Object.hasOwn(palette,type)?palette[type].events:undefined);
+        Object.hasOwn(palette,type)?palette[type].events:undefined,undefined,true);
     if (!result.ok) {
         const d=result.error;
         throw Error(d.path+":"+d.line+":"+d.column+" "+d.message);
@@ -36,7 +36,7 @@ export default class ${name} extends ${name}Form {
     return path;
 }
 
-export function newProject(root:string):void {
+export function newProject(root:string):Files {
     const name=root.split("/").at(-1)!;
     if (!canonical(name) || !name.trim() || root.includes("\0")) throw Error("Enter a new folder path");
     const files=new Map([
@@ -52,6 +52,7 @@ new Application().run(new Form1());
     addDesign(files,"Form1");
     read(files);
     Rad.create(root,[...files]);
+    return files;
 }
 
 export function modulePath(path:string,design:Design):string {
@@ -76,7 +77,7 @@ export class Session {
     }
 
     constructor(readonly root:string,choose:Choice=()=>"cancel") {
-        if (!root.trim() || root.includes("\0")) throw Error("Enter a project folder path");
+        if (!root.trim() || /[\x00-\x1f]/.test(root)) throw Error("Enter a project folder path");
         const disk=scan(root);
         this.recovery=new Recovery(root,disk.get("project.json")??"");
         const {saved,files}=this.recovery.open(disk,choose);
@@ -203,12 +204,14 @@ export class Session {
         for (const [path,text] of files) this.files.set(path,text);
     }
 
+    onSaved?:()=>void;
     save(path?:string):void {
         this.changed("");
         const writes=changes(this.saved,this.files)
             .filter(([key])=>path===undefined || this.doc(key)===this.doc(path));
         read(apply(this.saved,writes,true));
         this.recovery.save(this.saved,this.files,writes,path===undefined);
+        this.onSaved?.();
         this.captured=this.revision;
     }
 

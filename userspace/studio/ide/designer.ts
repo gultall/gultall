@@ -211,6 +211,7 @@ export function designer(active:()=>Workspace):Designer {
                 if (cw<=4096 && ch<=4096) control.onPaint?.({type:"paint",graphics:view,form,source:control,
                                      width:cw,height:ch,enabled,focused:c===selected});
             } catch {view.text(4,16,"Invalid "+c.type,0xffb299);}
+            ws.preview?.paint(view,c,ws.revision);
             if (c===selected) view.fillRect(cw-10,ch-10,10,10,0x91d5ff);
         }
         if (drop) {

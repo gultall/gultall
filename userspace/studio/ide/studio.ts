@@ -1,4 +1,6 @@
 import type {Carets} from "./history.js";
+import {Trust,promptTrust} from "./trust.js";
+import {Preview} from "./preview.js";
 import {remember} from "./chooser.js";
 import {Application, Button, Canvas, Form, MessageBox, type KeyEvent} from "./ui.js";
 import {Preferences} from "./services.js";
@@ -50,7 +52,7 @@ function update() {
         editor.diagnostics([]);
     }
     const name=current?.session.project.manifest.name;
-    bar.update(name?name+(current?.session.dirty?" *":"")+"   •   "+message:message);
+    bar.update(name?(current?.trust.trusted?"":"Restricted • ")+name+(current?.session.dirty?" *":"")+"   •   "+message:message);
     nav.update();
     if (owner.visible) strip.invalidate();
 }
@@ -91,7 +93,20 @@ class Studio implements Workspace {
     historyTarget():string {
         return this.removed??this.path;
     }
-    constructor(readonly session:Session) {}
+    readonly preview=new Preview();
+    constructor(readonly session:Session,readonly trust:Trust) {}
+    authorize() {
+        try {this.trust.require();}
+        catch (e) {this.preview.reset(); design.refresh(); throw e;}
+    }
+    decide() {
+        const choice=promptTrust(owner,this.trust.location);
+        if (choice==="cancel") return;
+        this.preview.reset();
+        design.refresh();
+        this.trust.decide(choice);
+        status(this.trust.trusted?"Project trusted":"Restricted");
+    }
     get revision() { return this.disposed?-1:this.session.revision; }
     get root() { return this.session.root; }
     get files() { return this.session.files; }
@@ -164,6 +179,7 @@ class Studio implements Workspace {
     }
     private activate(doc?:Document,view?:View,position?:number,length?:number) {
         if (this.tab?.view==="design") this.tab.scroll=design.scroll();
+        this.preview.reset();
         this.tab=doc;
         if (doc && view) doc.view=doc.form?view:"code";
         design.surface.visible=doc?.view==="design";
@@ -258,12 +274,14 @@ class Studio implements Workspace {
 
 function load(root:string,create:boolean):boolean {
     if (current && !current.close()) return false;
-    if (create) newProject(root);
+    const created=create?newProject(root):undefined;
     const session=Session.open(root,summary=>{
         const choice=ask("Recovery. Save restores unsaved edits.\nDiscard removes recovery. Cancel keeps it.\n"+summary,"saveDiscardCancel");
         return choice==="save"?"restore":choice==="discard"?"discard":"cancel";
     });
-    current=new Studio(session);
+    const trust=new Trust(session);
+    if (!trust.open(created,()=>promptTrust(owner,trust.location))) return false;
+    current=new Studio(session,trust);
     current.open(session.forms[0]??session.modules[0]);
     try { remember(root); }
     catch { status("Project opened. Could not update recent projects."); }
@@ -272,7 +290,8 @@ function load(root:string,create:boolean):boolean {
 function enabled(action:Command):boolean {
     switch(action) {
     case "new": case "open": case "project": case "toolbox": case "properties": case "output": return true;
-    case "saveAll": case "run": case "addForm": case "addUnit": case "close": return !!current;
+    case "preview": return current?.tab?.view==="design" && !!current.selectedControl();
+    case "trust": case "saveAll": case "run": case "addForm": case "addUnit": case "close": return !!current;
     case "undo": return !!current && current.session.canUndo(current.historyTarget());
     case "redo": return !!current && current.session.canRedo(current.historyTarget());
     case "remove": return !!current && !!nav.selectedPath();
@@ -288,6 +307,8 @@ function execute(action:Command) {
         case "save": active().session.save(active().path); status("Saved "+active().path); break;
         case "saveAll": active().save(); break;
         case "run": design.run(); break;
+        case "trust": active().decide(); break;
+        case "preview": active().preview.request(active(),design.refresh); break;
         case "close": active().close(); break;
         case "closeTab": active().closeTab(); break;
         case "undo": case "redo": active().history(action==="redo"); break;

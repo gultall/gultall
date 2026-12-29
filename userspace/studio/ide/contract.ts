@@ -9,6 +9,8 @@ export interface Diagnostic {
     warning?:boolean;
 }
 export interface Workspace {
+    authorize():void;
+    readonly preview:import("./preview.js").Preview;
     report(items:Diagnostic[]):void;
     readonly revision:number;
     root:string;
@@ -52,7 +54,7 @@ export interface Designer {
     scroll():[number,number];
 }
 
-export type Command="new"|"open"|"save"|"saveAll"|"close"|"closeTab"|"run"|"addForm"|"addUnit"|
+export type Command="trust"|"preview"|"new"|"open"|"save"|"saveAll"|"close"|"closeTab"|"run"|"addForm"|"addUnit"|
     "remove"|"code"|"design"|"undo"|"redo"|"output"|"toolbox"|"project"|"properties";
 export interface Shell {
     owner:Form;

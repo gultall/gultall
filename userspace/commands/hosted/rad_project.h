@@ -62,7 +62,7 @@ static int transfer(uint64_t handle, void *bytes, size_t size, bool writing) {
 }
 
 static JSValue snapshot(JSContext *ctx, uint64_t directory, const char *leaf,
-                        const char *path, bool binary, JSValue callback) {
+                        const char *path, bool binary, JSValue callback, bool execute) {
     gultall_fs_open_child_desc open = {
         {sizeof(open), 4, GULTALL_FS_REGULAR | GULTALL_FS_NOFOLLOW,
          (uintptr_t)leaf, strlen(leaf), GULTALL_FS_READ | GULTALL_FS_METADATA}, directory};
@@ -70,7 +70,11 @@ static JSValue snapshot(JSContext *ctx, uint64_t directory, const char *leaf,
     if (file < 0) return failure(ctx, path);
     gultall_fs_metadata info;
     JSValue result;
-    if (native_stat(file, &info)) result = failure(ctx, path);
+    gultall_fs_quarantine_desc check = {sizeof(check), 1, GULTALL_QUARANTINE_HANDLE,
+                                        GULTALL_QUARANTINE_QUERY, file, 0};
+    if (execute && gultall_fs_quarantine(&check))
+        result = JS_ThrowInternalError(ctx, "%s: quarantine check denied", path);
+    else if (native_stat(file, &info)) result = failure(ctx, path);
     else if (info.bytes > 64 * 1024 * 1024)
         result = JS_ThrowRangeError(ctx, "%s exceeds 64 MiB", path);
     else {
@@ -101,7 +105,7 @@ static bool ends(const char *path, const char *suffix) {
  * the result against the enumerated directory before using it. V4 file
  * opens reject links atomically. Bound native recursion on the 2 MiB stack. */
 static JSValue walk(JSContext *ctx, gultall_fs_metadata parent, uint64_t dir,
-                    const char *prefix, JSValue callback, unsigned depth) {
+                    const char *prefix, JSValue callback, unsigned depth, bool execute) {
     if (depth > 128) return JS_ThrowRangeError(ctx, "project nesting exceeds 128");
     gultall_fs_entry entry;
     char leaf[256];
@@ -126,16 +130,20 @@ static JSValue walk(JSContext *ctx, gultall_fs_metadata parent, uint64_t dir,
                  (uintptr_t)leaf, entry.name_bytes, GULTALL_FS_ENUMERATE | GULTALL_FS_METADATA}, dir};
             int64_t child = native_status(gultall_fs_open((uintptr_t)&request));
             gultall_fs_metadata info;
+            gultall_fs_quarantine_desc check = {sizeof(check), 1, GULTALL_QUARANTINE_HANDLE,
+                                                GULTALL_QUARANTINE_QUERY, child, 0};
             if (child < 0 || native_stat(child, &info)) value = failure(ctx, path);
+            else if (execute && gultall_fs_quarantine(&check))
+                value = JS_ThrowInternalError(ctx, "%s: quarantine check denied", path);
             else if (info.instance != parent.instance || info.inode != entry.inode)
                 value = JS_ThrowInternalError(ctx, "%s: changed directory", path);
-            else value = walk(ctx, info, child, path, callback, depth + 1);
+            else value = walk(ctx, info, child, path, callback, depth + 1, execute);
             if (child >= 0) gultall_handle_close(child);
         } else if (entry.kind != GULTALL_FS_FILE_KIND) {
             value = JS_ThrowInternalError(ctx, "%s: expected regular file or directory", path);
         } else if (asset || !strcmp(path, "project.json") || ends(path, ".ts")
                    || ends(path, ".form.json") || ends(path, ".control.json")) {
-            value = snapshot(ctx, dir, leaf, path, asset, callback);
+            value = snapshot(ctx, dir, leaf, path, asset, callback, execute);
         }
         free(path);
         if (JS_IsException(value)) return value;
@@ -168,8 +176,13 @@ static JSValue scan(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     int64_t dir = native_open(root, GULTALL_FS_DIRECTORY | GULTALL_FS_HOSTED_CURSOR,
                              GULTALL_FS_ENUMERATE | GULTALL_FS_METADATA);
     gultall_fs_metadata info;
+    bool execute = argc > 2 && JS_ToBool(ctx, args[2]);
+    gultall_fs_quarantine_desc check = {sizeof(check), 1, GULTALL_QUARANTINE_HANDLE,
+                                        GULTALL_QUARANTINE_QUERY, dir, 0};
     JSValue value = (dir < 0 || native_stat(dir, &info)) ? failure(ctx, root)
-        : walk(ctx, info, dir, "", args[1], 0);
+        : execute && gultall_fs_quarantine(&check)
+        ? JS_ThrowInternalError(ctx, "%s: quarantine check denied", root)
+        : walk(ctx, info, dir, "", args[1], 0, execute);
 #ifdef GULTALL_RAD_CLI
     if (!JS_IsException(value) && incomplete(root)) {
         JS_FreeValue(ctx, value);

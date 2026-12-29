@@ -33,7 +33,9 @@ export function run(ws:Workspace):void {
         ws.showError(reason.split("\n")[0] || "Build failed");
     }
     try {
+        ws.authorize();
         ws.save();
+        ws.authorize();
         ws.report([]);
         const {revision,root,owner}=ws;
         const {name}=JSON.parse(ws.files.get("project.json")!);
@@ -49,6 +51,7 @@ export function run(ws:Workspace):void {
             if (error) return failed("Build failed ("+error+")");
             if (output!=="+"+path+"\n") return failed(output.slice(1));
             try {
+                ws.authorize();
                 const pid=StudioRun.start(path);
                 ws.status("Running "+name);
                 function poll():void {
