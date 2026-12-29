@@ -35,8 +35,8 @@ from DocumentForm. The compiler supplies its sibling Document.generated.ts
 in memory. Each instance gets fresh controls with typed fields and event
 handlers from the design. Use the [Standard palette](../../userspace/studio/ui/palette.ts)
 for events and properties. Generated members and the rad.generated.d.ts
-runtime declarations are reserved. Local UserControl hosting, nonvisual
-components, actions and Notepad are separate work.
+runtime declarations are reserved. The designer stores nonvisual components separately from visual children.
+Local UserControl hosting, actions and Notepad are separate work.
 
 A build produces [one executable](studio-packages.md) in build/NAME, using
 the manifest name. A release omits source snapshots. Use `--output` for a

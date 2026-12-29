@@ -3,7 +3,7 @@
 Copy [gallery.mjs](../../tests/applications/fixtures/gallery.mjs) to a Gultall
 desktop account. Run `qjs --app gallery.mjs` in a terminal. The file uses
 the same public `gultall/ui` classes as a graphical TypeScript project.
-The visual designer still has its own set of available tools.
+The [visual designer](studio-designer.md) uses the same component registry.
 
 * Select a ListView row to display its icon. ListView and DataGrid use
   tab-separated strings with equal-width columns. Click a grid cell and type

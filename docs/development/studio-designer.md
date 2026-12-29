@@ -31,14 +31,40 @@ The error names the file and line. The edited source remains available and
 the previous executable stays closed. Restore the line and press F5 again.
 Editing or changing projects while compiling invalidates the pending launch.
 
-## Current scope
+## Toolbox and component tray
 
-The surface hosts top-level text boxes and buttons. It invokes their stock
-painters without evaluating application code. Other kinds can appear as
-labels. Use the conventional exported default class extending the generated
-form base for automatic handler insertion. The binding stores the control's
-persistent ID and the method name. An unresolved existing binding opens the
-source for repair. The designer never regenerates `main.ts`.
+Click a category header to collapse or expand it. Use the wheel, the
+bottom arrow buttons or Page Up and Page Down to scroll. Tab into the
+toolbox, use the arrow keys to browse and press Enter to insert.
+
+Drop a control on a container to use coordinates relative to its content
+area. A GroupBox leaves space for its caption. FlowPanel positions its
+children automatically. GridPanel and Splitter manage both position and
+size. Splitter holds two children. Drop on a TabControl to use its selected
+page. Use the wheel over the form to scroll vertically and Shift+wheel to
+scroll horizontally.
+
+Click a nonvisual tool or drag it onto the design surface to add it to the
+tray. The tray holds timers, dialogs, clipboard components and image lists.
+Click an item to inspect it, use Left and Right to change selection and
+Ctrl+Left or Ctrl+Right to reorder. While the design surface has focus,
+Page Up and Page Down cycle components. Delete removes the selection, its
+children and their bindings. Handler code remains in your module. Ctrl+Z
+restores the removed components.
+
+Double-click an item or press Enter on a selection to open its first
+event, if available. For example, a Timer has a tick handler. Start it
+explicitly after showing the running form, using `form.timer1.start(form)`
+for a form instance named `form`. The designer calls stock visual painters
+and shows placeholders for blank images and canvases. It never starts
+project timers, opens project dialogs or evaluates project modules.
+Use the conventional exported default class extending the generated form
+base for automatic handler insertion. A binding stores the component ID
+and method name. An unresolved binding opens the source for repair.
+
+The [toolkit gallery](studio-gallery.md) shows available controls. APIs
+such as MessageBox, Preferences and Application timers are called from
+code. They have no instance to place on a form.
 
 ## Focused host check
 
@@ -48,6 +74,7 @@ After a normal image build, set `SDK` to its corresponding directory under
 ```sh
 "$SDK"/bootstrap/quickjs-*/qjs tests/applications/fixtures/navigation.mjs "$PWD/$SDK/stage/usr/share/gultall"
 "$SDK"/bootstrap/quickjs-*/qjs tests/applications/fixtures/designer.mjs "$PWD/$SDK/stage/usr/share"
+"$SDK"/bootstrap/quickjs-*/qjs tests/applications/fixtures/toolbox.mjs "$PWD/$SDK/stage/usr/share"
 ```
 
 These checks cover chooser and Project keyboard and pointer input, recent
