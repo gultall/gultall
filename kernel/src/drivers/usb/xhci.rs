@@ -2737,6 +2737,7 @@ impl<'a> Pipe<'a> {
             #[cfg(feature = "idle-io-trace")]
             controller,
             phase: "command",
+            deadline: None,
             phase_start: 0,
             endpoint: 0,
             host,
@@ -2775,9 +2776,28 @@ impl<'a> Pipe<'a> {
         self.host.next_event()
     }
 
+    fn start_command(&mut self, opcode: u8) -> u64 {
+        let now = crate::process::now();
+        self.deadline = matches!(self.host, Host::Runtime(..))
+            .then(|| super::bot::command_deadline(now, opcode));
+        now
+    }
+
+    fn check_budget(&self) -> Result<(), Error> {
+        if self
+            .deadline
+            .is_some_and(|end| crate::process::now() >= end)
+        {
+            return Err(Error::Timeout);
+        }
+        Ok(())
+    }
+
     fn wait_io(&mut self, mut poll: impl FnMut(&mut Self) -> bool) -> Result<(), Error> {
         let start = clock::monotonic_ns()?;
-        let deadline = start.saturating_add(1_000_000_000);
+        let deadline = self
+            .deadline
+            .unwrap_or_else(|| start.saturating_add(1_000_000_000));
         while !poll(self) {
             let now = clock::monotonic_ns()?;
             if now >= deadline {
@@ -2860,6 +2880,7 @@ impl<'a> Pipe<'a> {
 
 pub(super) struct Pipe<'a> {
     phase: &'static str,
+    deadline: Option<u64>,
     phase_start: u64,
     endpoint: u8,
     #[cfg(feature = "idle-io-trace")]
@@ -2886,7 +2907,7 @@ impl Bulk for Pipe<'_> {
             self.sense = sense;
             Ok(status)
         } else {
-            let started = crate::process::now();
+            let started = self.start_command(cdb[0]);
             let result = super::bot::bot_command(self, tag, cdb, data);
             let now = crate::process::now();
             let elapsed = now.saturating_sub(started);
@@ -2937,6 +2958,7 @@ impl Bulk for Pipe<'_> {
     }
     fn send(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.endpoint = self.bulk().out.dci;
+        self.check_budget()?;
         if bytes.is_empty() || bytes.len() > PAGE as usize || !self.host.port_unchanged(self.watch)
         {
             return Err(Error::Invalid);
@@ -2977,6 +2999,7 @@ impl Pipe<'_> {
     }
 
     fn read_bytes(&mut self, bytes: &mut [u8], allow_short: bool) -> Result<usize, Error> {
+        self.check_budget()?;
         if bytes.is_empty() || bytes.len() > PAGE as usize || !self.host.port_unchanged(self.watch)
         {
             return Err(Error::Invalid);

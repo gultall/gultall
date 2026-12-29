@@ -309,3 +309,16 @@ fn deferred_sense_does_not_authorize_switching_the_flush_command() {
     ));
     assert!(pipe.replies.is_empty());
 }
+
+#[test]
+fn command_budgets() {
+    let start = 900_000_001;
+    for opcode in [0x28, 0x2a] {
+        assert_eq!(bot::command_deadline(start, opcode), start + 30_000_000_000);
+    }
+    for opcode in [0x35, 0x91] {
+        assert_eq!(bot::command_deadline(start, opcode), start + 60_000_000_000);
+    }
+    assert_eq!(bot::command_deadline(start, 0x03), start + 1_000_000_000);
+    assert_eq!(bot::command_deadline(u64::MAX - 1, 0x35), u64::MAX);
+}

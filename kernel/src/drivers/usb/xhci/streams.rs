@@ -260,6 +260,10 @@ impl Pipe<'_> {
         if requests.is_empty() || requests.len() > uas::DEPTH {
             return Err(Error::Invalid);
         }
+        // Both tags in a storage batch carry the same opcode and are
+        // submitted together. Use a single deadline for the whole batch.
+        let opcode = *requests[0].cdb.first().ok_or(Error::Invalid)?;
+        let started = self.start_command(opcode);
         let mut commands = [[0; uas::COMMAND_BYTES]; uas::DEPTH];
         for (index, request) in requests.iter().enumerate() {
             commands[index] = uas::command((index + 1) as u16, request.cdb)?;
@@ -327,7 +331,7 @@ impl Pipe<'_> {
         layout.regs.w32(doorbell, u32::from(interface.pipes[0].dci));
 
         let mut failure = None;
-        self.wait_io(|pipe| {
+        let wait = self.wait_io(|pipe| {
             if !pipe.host.port_unchanged(pipe.watch)
                 || pipe.host.layout.regs.r32(pipe.host.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
             {
@@ -365,7 +369,17 @@ impl Pipe<'_> {
                 }
             }
             pending.iter().all(Pending::done)
-        })?;
+        });
+        let elapsed = crate::process::now().saturating_sub(started);
+        if wait.is_err() || failure.is_some() || report_slow(elapsed) {
+            crate::klog::public!(
+                "USB UAS slot={} opcode={opcode:#x} tags={} command_us={} wait={wait:?} failure={failure:?}",
+                self.slot,
+                requests.len(),
+                elapsed / 1000
+            );
+        }
+        wait?;
         if let Some(error) = failure {
             return Err(error);
         }

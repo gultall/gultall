@@ -3,6 +3,17 @@
 //! pipes issue the same disk commands through UAS Information Units.
 use gultall_core::Error;
 
+/// Published storage requests share an absolute budget across every phase.
+/// Enumeration and controller management keep their shorter transfer limits.
+pub(super) fn command_deadline(start: u64, opcode: u8) -> u64 {
+    let seconds = match opcode {
+        0x28 | 0x2a => 30,
+        0x35 | 0x91 => 60,
+        _ => 1,
+    };
+    start.saturating_add(seconds * 1_000_000_000)
+}
+
 pub(super) trait Bulk {
     fn scsi(&mut self, tag: u32, cdb: &[u8], data: Data<'_>) -> Result<Status, Error>
     where
