@@ -70,13 +70,17 @@ export function generate(project, palette, inputs) {
         const roots = design.children.map(construct);
         for (const {source, event, handler} of design.bindings) {
             const slot = "on" + event[0].toUpperCase() + event.slice(1);
-            events.push(`${controls.get(source)}.${slot} = (this as ${design.name}Form as Controller).${handler};`);
+            const field = controls.get(source)+"."+slot;
+            // Dispatch always gives handlers the concrete form. Retain the
+            // original event/source contract and verify the method signature.
+            events.push(`(${field} as Slot<typeof ${field}>) = (this as ${design.name}Form as Controller).${handler};`);
         }
         add(module.replace(/\.ts$/, ".generated.ts"), `import * as ui from "gultall/ui";
 import type Owner from ${quote("./" + js(module.split("/").at(-1)))};
 
 type RequireForm<T extends ${design.name}Form> = T;
 type Controller = RequireForm<Owner>;
+type Slot<T> = T extends (e: infer E)=>void ? (e: E & {form:Controller})=>void : never;
 
 export abstract class ${design.name}Form extends ui.Form {
 ${fields.join("\n")}
