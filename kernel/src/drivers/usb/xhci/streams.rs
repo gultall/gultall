@@ -123,7 +123,7 @@ const fn ring_index(pipe: usize, index: usize) -> usize {
     }
 }
 
-impl Controller {
+impl Management<'_> {
     pub(in crate::usb) fn configure_uas(
         &mut self,
         slot: u8,

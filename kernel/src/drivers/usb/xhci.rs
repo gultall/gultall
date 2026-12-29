@@ -664,7 +664,7 @@ pub(crate) struct Controller {
     events: Page,
     erst: Page,
     input: Page,
-    // Control transfers remain synchronous under the controller lock.
+    // Exclusive to the management owner, even while the controller gate is free.
     data: Page,
     slots: Slots,
     management: ManagementInbox<Trb>,
@@ -728,10 +728,7 @@ impl Controller {
                     .route(Destination::Command(event.parameter), event);
                 continue;
             }
-            if kind == TRANSFER_COMPLETE
-                && (event.control >> 16) & 31 == 1
-                && self.management.active()
-            {
+            if kind == TRANSFER_COMPLETE && (event.control >> 16) & 31 == 1 {
                 self.management.route(Destination::Control(slot), event);
                 continue;
             }
@@ -775,9 +772,9 @@ impl Controller {
         );
         Some(event)
     }
+}
 
-    /// Single outstanding command. A caller must retire the controller on
-    /// any error before issuing another command.
+impl Management<'_> {
     fn command(&mut self, trb: Trb) -> Result<Trb, Error> {
         self.command_timed(trb, None)
     }
@@ -846,7 +843,7 @@ impl Controller {
         target: WaitTarget,
     ) -> Result<Trb, Error> {
         let mut disconnected = false;
-        let waiting = wait_until(timer, || {
+        let waiting = wait_until(timer.or(self.timer), || {
             if !self.port_unchanged(watch) {
                 disconnected = true;
                 return true;
@@ -922,14 +919,16 @@ impl Controller {
             waiting.err().unwrap_or(Error::Invalid)
         })
     }
+}
 
+impl Controller {
     fn port_register(&self, port: u8) -> u64 {
         self.layout.op + PORTS + u64::from(port - 1) * 16
     }
 
     #[cfg(not(feature = "qualification"))]
     pub(super) fn selective_port_present(&self, port: Port) -> bool {
-        Self::same_port(self.layout.regs.r32(self.port_register(port.number)))
+        Controller::same_port(self.layout.regs.r32(self.port_register(port.number)))
     }
 
     #[cfg(not(feature = "qualification"))]
@@ -1034,7 +1033,9 @@ impl Controller {
     }
 
     fn port_unchanged(&self, watch: Option<u8>) -> bool {
-        watch.is_none_or(|port| Self::same_port(self.layout.regs.r32(self.port_register(port))))
+        watch.is_none_or(|port| {
+            Controller::same_port(self.layout.regs.r32(self.port_register(port)))
+        })
     }
 
     #[cfg(not(feature = "qualification"))]
@@ -1043,7 +1044,9 @@ impl Controller {
             .regs
             .w32(reg, (status & PORT_KEEP) | PORT_LINK_STROBE | link);
     }
+}
 
+impl Management<'_> {
     #[cfg(not(feature = "qualification"))]
     fn wait_link(
         &self,
@@ -1053,10 +1056,10 @@ impl Controller {
     ) -> Result<(), Error> {
         wait_until(Some(timer), || {
             let status = self.layout.regs.r32(reg);
-            !Self::same_port(status) || status & PORT_LINK == link
+            !Controller::same_port(status) || status & PORT_LINK == link
         })?;
         let status = self.layout.regs.r32(reg);
-        if !Self::same_port(status) || status & PORT_LINK != link {
+        if !Controller::same_port(status) || status & PORT_LINK != link {
             return Err(Error::Invalid);
         }
         self.layout
@@ -1075,7 +1078,7 @@ impl Controller {
     ) -> Result<bool, Error> {
         let reg = self.port_register(port.number);
         let status = self.layout.regs.r32(reg);
-        if !Self::same_port(status) {
+        if !Controller::same_port(status) {
             self.log_port_power(port, "port identity lost before stopping endpoints");
             return Err(Error::Invalid);
         }
@@ -1087,7 +1090,7 @@ impl Controller {
             match self.wait_link(reg, U0, timer) {
                 // Existing automatic link management may keep returning to
                 // U1/U2. No endpoints have been stopped yet.
-                Err(Error::Timeout) if Self::same_port(self.layout.regs.r32(reg)) => {
+                Err(Error::Timeout) if Controller::same_port(self.layout.regs.r32(reg)) => {
                     self.log_port_power(port, "port did not settle in U0 before suspend");
                     return Ok(false);
                 }
@@ -1122,7 +1125,7 @@ impl Controller {
                     "USB selective suspend: Stop Endpoint {endpoint} completion code {code}"
                 );
                 if code == CONTEXT_STATE_ERROR
-                    && Self::same_port(self.layout.regs.r32(reg))
+                    && Controller::same_port(self.layout.regs.r32(reg))
                     && self.layout.regs.r32(reg) & PORT_LINK == U0
                     && self.layout.regs.r32(self.layout.op + 4) & 0x1004 == 0
                     && port
@@ -1139,7 +1142,7 @@ impl Controller {
             }
         }
         let status = self.layout.regs.r32(reg);
-        if !Self::same_port(status) {
+        if !Controller::same_port(status) {
             self.log_port_power(port, "port identity lost after stopping endpoints");
             return Err(Error::Invalid);
         }
@@ -1167,7 +1170,7 @@ impl Controller {
     ) -> Result<(), Error> {
         let reg = self.port_register(port.number);
         let mut status = self.layout.regs.r32(reg);
-        if !Self::same_port(status) {
+        if !Controller::same_port(status) {
             return Err(Error::Invalid);
         }
         if !port.superspeed && matches!(status & PORT_LINK, U3 | RESUME) {
@@ -1178,7 +1181,7 @@ impl Controller {
             // same 40 ms guard as Linux before requesting U0.
             park_for(timer, 40_000_000)?;
             status = self.layout.regs.r32(reg);
-            if !Self::same_port(status) {
+            if !Controller::same_port(status) {
                 return Err(Error::Invalid);
             }
         }
@@ -1187,13 +1190,15 @@ impl Controller {
         }
         self.wait_link(reg, U0, timer)?;
         park_for(timer, 10_000_000)?;
-        if !Self::same_port(self.layout.regs.r32(reg)) {
+        if !Controller::same_port(self.layout.regs.r32(reg)) {
             return Err(Error::Invalid);
         }
         self.ring_stopped_endpoints(port);
         Ok(())
     }
+}
 
+impl Controller {
     fn connected(&self, port: u8) -> bool {
         self.layout.protocols[usize::from(port)].is_some_and(|protocol| {
             let status = self.layout.regs.r32(self.port_register(port));
@@ -1334,7 +1339,9 @@ impl Controller {
         }
         Ok(Some((protocol, speed)))
     }
+}
 
+impl Management<'_> {
     fn address_port(&mut self, slot: u8, link: Link, packet: u32) -> Result<(), Error> {
         let words = self.layout.context_words;
         let input = self.input.cpu_ptr::<u32>();
@@ -1538,7 +1545,9 @@ impl Controller {
         let event = self.wait_completion(timer, None, None, watch, target)?;
         self.validate_transfer(slot, endpoint, last, allow_short, event)
     }
+}
 
+impl Controller {
     fn validate_transfer(
         &self,
         slot: u8,
@@ -1572,7 +1581,9 @@ impl Controller {
         }
         Ok(residue as usize)
     }
+}
 
+impl Management<'_> {
     pub(super) fn configure_bulk(
         &mut self,
         slot: u8,
@@ -2048,7 +2059,9 @@ impl Controller {
         }
         Ok(mouse)
     }
+}
 
+impl Controller {
     #[cfg(not(feature = "qualification"))]
     fn capture_hid(&mut self, event: Trb) -> bool {
         let slot = (event.control >> 24) as u8;
@@ -2152,7 +2165,7 @@ impl Controller {
                 &mut resources.bulk_out
             };
             for (index, slot_entry) in transfer.pending.iter_mut().take(depth).enumerate() {
-                let address = base + Self::hid_buffer_offset(channel, index) as u64;
+                let address = base + Controller::hid_buffer_offset(channel, index) as u64;
                 let trb = ring.submit(&[Trb {
                     parameter: address,
                     status: u32::from(endpoint.packet),
@@ -2203,7 +2216,7 @@ impl Controller {
                 return Err(Error::Invalid);
             }
             let count = capacity - residue;
-            let offset = Self::hid_buffer_offset(channel, head);
+            let offset = Controller::hid_buffer_offset(channel, head);
             let resources = self.slot_mut(slot);
             // SAFETY: the completion settled DMA and this buffer's next TD has
             // yet to be queued. Its region lies within the slot's report page.
@@ -2240,7 +2253,9 @@ impl Controller {
         }
         Ok(drained)
     }
+}
 
+impl Management<'_> {
     fn control_no_data(&mut self, slot: u8, setup: [u8; 8]) -> Result<(), Error> {
         self.control_no_data_timed(slot, setup, None)
     }
@@ -2271,12 +2286,15 @@ impl Controller {
             },
         ])
     }
+}
 
+impl Controller {
     #[cfg(feature = "vtd-tests")]
     pub(crate) fn qualify_rings(&mut self) -> Result<(), Error> {
         // Cross both the link TRB and the end of the event segment.
+        let mut admin = Management::direct(self);
         for _ in 0..=ENTRIES {
-            self.command(Trb {
+            admin.command(Trb {
                 parameter: 0,
                 status: 0,
                 control: 23 << 10,
@@ -2284,7 +2302,9 @@ impl Controller {
         }
         Ok(())
     }
+}
 
+impl Management<'_> {
     /// A rejected device leaves no slot behind. A failure to establish
     /// slot ownership or retire a slot is fatal to the whole scan.
     pub(super) fn enumerate(
@@ -2556,7 +2576,27 @@ impl Controller {
         Ok(binding)
     }
 
-    fn quiesce_bulk(&mut self, slot: u8, interface: Interface) -> Result<(), Error> {
+    /// A failed read can leave the BOT interface out of phase. Keep the
+    /// original error, even when a reset permits subsequent commands.
+    /// Never re-enable an uncertain writer or guess downstream identity.
+    fn recover_read(&mut self, port: Port, operation: &str) -> bool {
+        let super::class::Binding::BulkStorage(interface) = port.binding else {
+            return false;
+        };
+        if operation != "read"
+            || port.path.route != 0
+            || port.watch.is_none()
+            || !self.port_unchanged(port.watch)
+        {
+            return false;
+        }
+        let result = self.reset_bulk(port, interface);
+        crate::klog::public!("USB BOT recovery path={} reset={result:?}", port.path);
+        result.is_ok() && self.port_unchanged(port.watch)
+    }
+
+    fn reset_bulk(&mut self, port: Port, interface: Interface) -> Result<(), Error> {
+        let slot = port.slot;
         // Suppress late bulk completions until both pipes are quiescent.
         // EP0 is idle here. No command is issued to a replacement device.
         self.slot_mut(slot).inbox.park();
@@ -2591,6 +2631,12 @@ impl Controller {
                 control: (u32::from(slot) << 24) | (u32::from(ep.dci) << 16) | (16 << 10),
             })?;
         }
+        for setup in super::bot::reset_requests(interface) {
+            if !self.port_unchanged(port.watch) {
+                return Err(Error::Invalid);
+            }
+            self.control_no_data(slot, setup)?;
+        }
         Ok(())
     }
 
@@ -2618,7 +2664,9 @@ impl Controller {
         self.slot_mut(slot).reset();
         Ok(())
     }
+}
 
+impl Controller {
     pub(super) fn pipe<'a>(
         &'a mut self,
         port: Port,
@@ -2786,7 +2834,7 @@ pub(super) fn trace_queue(operation: &str, queued: u64) {
     }
 }
 
-type Live<'a> = crate::vfs::Guard<'a, Option<super::storage::Online>>;
+pub(super) type Live<'a> = crate::vfs::Guard<'a, Option<super::storage::Online>>;
 type Gate = crate::vfs::Sleeping<Option<super::storage::Online>>;
 
 // Early enumeration has exclusive ownership. Published devices may yield
@@ -2811,6 +2859,88 @@ impl core::ops::DerefMut for Host<'_> {
             Self::Direct(host) => host,
             Self::Runtime(_, live) => &mut live.as_deref_mut().unwrap().as_mut().unwrap().host,
         }
+    }
+}
+
+/// The management lock pins the online controller and serializes use of
+/// its command ring, input context and EP0 scratch page. No reference into
+/// the controller may outlive the inner gate. Boot scanning is exclusive.
+pub(super) struct Management<'a> {
+    host: Host<'a>,
+    _owner: Option<crate::vfs::Guard<'a, ()>>,
+    timer: Option<&'a crate::process::TaskDeadline>,
+}
+
+impl core::ops::Deref for Management<'_> {
+    type Target = Controller;
+    fn deref(&self) -> &Controller {
+        &self.host
+    }
+}
+impl core::ops::DerefMut for Management<'_> {
+    fn deref_mut(&mut self) -> &mut Controller {
+        &mut self.host
+    }
+}
+
+impl<'a> Management<'a> {
+    pub(super) fn direct(host: &'a mut Controller) -> Self {
+        Self {
+            host: Host::Direct(host),
+            _owner: None,
+            timer: None,
+        }
+    }
+
+    pub(super) fn acquire(
+        owner: &'a crate::vfs::Sleeping<()>,
+        gate: &'a Gate,
+        timer: &'a crate::process::TaskDeadline,
+    ) -> Self {
+        let owner = owner.cleanup();
+        Self {
+            host: Host::Runtime(gate, Some(gate.cleanup())),
+            _owner: Some(owner),
+            timer: Some(timer),
+        }
+    }
+
+    #[cfg(not(feature = "qualification"))]
+    pub(super) fn live(&self) -> &Option<super::storage::Online> {
+        let Host::Runtime(_, Some(live)) = &self.host else {
+            unreachable!()
+        };
+        live
+    }
+
+    pub(super) fn live_mut(&mut self) -> &mut Option<super::storage::Online> {
+        let Host::Runtime(_, Some(live)) = &mut self.host else {
+            unreachable!()
+        };
+        live
+    }
+
+    pub(super) fn finish(self) -> Live<'a> {
+        let Host::Runtime(_, Some(live)) = self.host else {
+            unreachable!()
+        };
+        live
+    }
+
+    pub(super) fn settle(
+        &mut self,
+        port: Port,
+        operation: &str,
+        generation: u64,
+    ) -> Result<bool, Error> {
+        if self.live_mut().is_none() || !self.slot(port.slot).inbox.is_current(generation) {
+            return Ok(false);
+        }
+        if self.recover_read(port, operation) {
+            return Ok(true);
+        }
+        self.release_port(port)?;
+        Ok(false)
     }
 }
 
@@ -2862,40 +2992,11 @@ impl<'a> Pipe<'a> {
         }
     }
 
-    /// A failed read can leave the BOT interface out of phase. Keep the
-    /// original error, even when a reset permits subsequent commands.
-    /// Never re-enable an uncertain writer or guess downstream identity.
-    pub(super) fn recover_read(&mut self, port: Port, operation: &str) -> bool {
-        let super::class::Binding::BulkStorage(interface) = port.binding else {
-            return false;
-        };
-        if operation != "read"
-            || !self.current
-            || port.path.route != 0
-            || port.watch.is_none()
-            || !self.host.port_unchanged(port.watch)
-        {
-            return false;
-        }
-        let result = self.reset_bulk(interface);
-        crate::klog::public!("USB BOT recovery path={} reset={result:?}", port.path);
-        result.is_ok() && self.host.port_unchanged(port.watch)
-    }
-
-    fn reset_bulk(&mut self, interface: Interface) -> Result<(), Error> {
-        self.host.quiesce_bulk(self.slot, interface)?;
-        // Each management request gets its own one-second timeout.
-        // The failed read has already consumed its command budget.
-        self.deadline = None;
-        self.endpoint = 1;
-        for setup in super::bot::reset_requests(interface) {
-            if !self.host.port_unchanged(self.watch) {
-                return Err(Error::Invalid);
-            }
-            let last = self.host.submit_no_data(self.slot, setup);
-            self.transfer_wait(last, false)?;
-        }
-        Ok(())
+    // Mask late completions before dropping the controller lock to join
+    // the management queue. Retirement may win that race.
+    pub(super) fn mask_failed(&mut self) -> Option<u64> {
+        self.current
+            .then(|| self.host.slot_mut(self.slot).inbox.park())
     }
 
     fn event(&mut self) -> Option<Trb> {
@@ -2958,8 +3059,10 @@ impl<'a> Pipe<'a> {
                     .as_mut()
                     .ok_or(Error::Invalid)?;
                 let slot = online.host.slot_mut(self.slot);
+                // Overflow requires recovery of this slot. Retirement must
+                // never authorize recovery against a replacement slot.
+                self.current = slot.inbox.is_current(generation);
                 slot.inbox.resume(generation)?;
-                self.current = true;
             } else {
                 timer.park_storage_until(wake);
             }

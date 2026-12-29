@@ -3,7 +3,7 @@
 //! its class. Unsupported interfaces leave the port unclaimed.
 use super::{
     bot, uas,
-    xhci::{Controller, Interface, Link, Port},
+    xhci::{Controller, Interface, Link, Management, Port},
 };
 use gultall_core::Error;
 
@@ -47,7 +47,7 @@ impl Binding {
 
     pub(super) fn configure(
         self,
-        host: &mut Controller,
+        host: &mut Management<'_>,
         slot: u8,
         link: Link,
     ) -> Result<Self, Error> {

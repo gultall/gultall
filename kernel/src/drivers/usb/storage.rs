@@ -1,5 +1,6 @@
 //! Device locks serialize requests. The controller lock protects submission,
-//! completion routing and retirement, and is dropped during storage sleeps.
+//! event dispatch and online state. Management serializes slot lifetime,
+//! controller commands and the shared control-transfer scratch buffers.
 #[cfg(not(feature = "qualification"))]
 mod hotplug;
 #[cfg(not(feature = "qualification"))]
@@ -9,7 +10,7 @@ pub(crate) use hotplug::Attachment;
 
 use super::{
     bot,
-    xhci::{Controller, Port},
+    xhci::{Controller, Live, Management, Pipe, Port},
 };
 use crate::{
     block::{
@@ -110,7 +111,10 @@ impl IoError {
 pub(crate) struct Storage {
     statistics: crate::block::Statistics,
     root_geometry: Option<Geometry>,
+    // Order: per-device serial, management (when needed), online.
+    // No management operation waits for a device serial lock.
     serial: Sleeping<()>,
+    management: Sleeping<()>,
     online: Sleeping<Option<Online>>,
     #[cfg(not(feature = "qualification"))]
     suspend_wake: crate::sync::Lock<SuspendWake>,
@@ -168,6 +172,7 @@ impl Storage {
             statistics: crate::block::Statistics::new(),
             root_geometry,
             serial: Sleeping::new(()),
+            management: Sleeping::new(()),
             online: Sleeping::new(Some(Online {
                 host,
                 root,
@@ -184,6 +189,7 @@ impl Storage {
     }
 
     fn find_root(host: &mut Controller, identity: Option<Guid>) -> Result<Option<Root>, ScanError> {
+        let host = &mut Management::direct(host);
         let mut matched = None;
         for number in host.connected_ports()? {
             #[cfg(not(feature = "qualification"))]
@@ -234,7 +240,7 @@ impl Storage {
 
     #[cfg(not(feature = "qualification"))]
     fn scan_hub(
-        host: &mut Controller,
+        host: &mut Management<'_>,
         parent: Port,
         hub: super::hub::Hub,
         identity: Option<Guid>,
@@ -269,7 +275,7 @@ impl Storage {
     }
 
     fn consider(
-        host: &mut Controller,
+        host: &mut Management<'_>,
         port: Port,
         identity: Option<Guid>,
         matched: &mut Option<Root>,
@@ -325,6 +331,48 @@ impl Storage {
         Ok(())
     }
 
+    fn manage<'a>(&'a self, timer: &'a TaskDeadline) -> Management<'a> {
+        Management::acquire(&self.management, &self.online, timer)
+    }
+
+    /// Normal transfers bypass management. A failed transport masks
+    /// late events before joining the command queue in lock order.
+    fn finish_io<'a>(
+        &'a self,
+        mut pipe: Pipe<'a>,
+        port: Port,
+        operation: &str,
+        result: &Result<(), IoError>,
+        timer: &'a TaskDeadline,
+    ) -> (Live<'a>, bool) {
+        if !matches!(
+            result,
+            Err(IoError::Command(bot::CommandError::Transport(_)))
+        ) {
+            return (pipe.finish(), false);
+        }
+        let Some(generation) = pipe.mask_failed() else {
+            return (pipe.finish(), false);
+        };
+        drop(pipe);
+        let mut admin = self.manage(timer);
+        let recovered = match admin.settle(port, operation, generation) {
+            Ok(recovered) => recovered,
+            Err(error) => {
+                let mut removed = admin.live_mut().take().unwrap();
+                let stopped = removed.host.stop();
+                crate::klog::public!(
+                    "USB: failed to retire slot on {} ({error:?}), controller stop: {stopped:?}",
+                    port.path
+                );
+                #[cfg(not(feature = "qualification"))]
+                self.signal_suspend_worker(true);
+                false
+            }
+        };
+        (admin.finish(), recovered)
+    }
+
     fn io(
         &self,
         operation: &'static str,
@@ -340,6 +388,8 @@ impl Storage {
                 BlockError::Cancelled
             })
         })?;
+        let timer =
+            TaskDeadline::new().map_err(|_| WriteError::NotSubmitted(BlockError::Exhausted))?;
         let mut live = crate::block::lock_controller(&self.online).map_err(|error| {
             WriteError::NotSubmitted(if error == FsError::NoMemory {
                 BlockError::Exhausted
@@ -359,85 +409,92 @@ impl Storage {
         if cancelled() {
             return Err(WriteError::NotSubmitted(BlockError::Cancelled).into());
         }
-        let timer =
-            TaskDeadline::new().map_err(|_| WriteError::NotSubmitted(BlockError::Exhausted))?;
-        #[cfg(not(feature = "qualification"))]
-        if let Some(parent) = root.hub {
-            let check = if !state.host.selective_port_present(parent) {
-                Err(("parent root port lost", None))
-            } else {
-                match state
-                    .host
-                    .hub_status(parent, root.port.path.route as u8, Some(&timer))
-                {
-                    Ok(status) if status.same_device() => Ok(()),
-                    Ok(status) => Err(("child port status changed", Some(Ok(status)))),
-                    Err(error) => Err(("hub GET_STATUS failed", Some(Err(error)))),
-                }
-            };
-            if let Err((reason, detail)) = check {
-                // The parent connection can survive replacement of its child.
-                // Do not acknowledge the child's identity latch or submit BOT.
-                state.host.log_boot_hub_failure(
-                    parent,
-                    root.port.path.route as u8,
-                    operation,
-                    reason,
-                    detail,
-                );
-                let mut removed = live.take().unwrap();
-                let _ = removed.host.stop();
-                self.signal_suspend_worker(true);
-                return Err(WriteError::NotSubmitted(BlockError::DeviceLost).into());
-            }
-        }
-        #[cfg(not(feature = "qualification"))]
-        let resumed = if !matches!(root.suspend, PortPower::Disabled) {
-            let suspended = matches!(root.suspend, PortPower::Suspended);
-            let result = if suspended {
-                state.host.resume_port(root.port, &timer)
-            } else if state.host.selective_port_present(root.port) {
-                Ok(())
-            } else {
-                Err(Error::Invalid)
-            };
-            if let Err(error) = result {
-                // Resume is before the first BOT command of this request.
-                // A disconnect or ambiguous link failure requires retirement
-                // rather than guessing which device is on the mounted port.
-                state.host.log_port_power(
-                    root.port,
-                    if suspended {
-                        "resume failed before BOT I/O"
-                    } else {
-                        "port identity check failed before BOT I/O"
-                    },
-                );
-                let mut removed = live.take().unwrap();
-                let stopped = removed.host.stop();
-                crate::klog::public!(
-                    "USB selective suspend: port unavailable {error:?}, controller stop {stopped:?}"
-                );
-                self.signal_suspend_worker(true);
-                return Err(WriteError::NotSubmitted(BlockError::DeviceLost).into());
-            }
-            suspended
-        } else {
-            false
-        };
         let mut disk = root.disk.clone();
         let port = root.port;
+
+        #[cfg(not(feature = "qualification"))]
+        let resumed = {
+            let parent = root.hub;
+            let powered = !matches!(root.suspend, PortPower::Disabled);
+            let suspended = matches!(root.suspend, PortPower::Suspended);
+            if parent.is_some()
+                || suspended
+                || (powered && !state.host.selective_port_present(port))
+            {
+                // The device serial guard pins the boot identity. Management
+                // may have fenced the controller while we joined the queue.
+                drop(live);
+                let mut admin = self.manage(&timer);
+                if admin.live().is_none() {
+                    return Err(WriteError::NotSubmitted(BlockError::DeviceLost).into());
+                }
+                if let Some(parent) = parent {
+                    let check = if !admin.selective_port_present(parent) {
+                        Err(("parent root port lost", None))
+                    } else {
+                        match admin.hub_status(parent, port.path.route as u8, Some(&timer)) {
+                            Ok(status) if status.same_device() => Ok(()),
+                            Ok(status) => Err(("child port status changed", Some(Ok(status)))),
+                            Err(error) => Err(("hub GET_STATUS failed", Some(Err(error)))),
+                        }
+                    };
+                    if let Err((reason, detail)) = check {
+                        // The parent connection can survive replacement of its child.
+                        // Do not acknowledge the child's identity latch or submit BOT.
+                        admin.log_boot_hub_failure(
+                            parent,
+                            port.path.route as u8,
+                            operation,
+                            reason,
+                            detail,
+                        );
+                        let mut removed = admin.live_mut().take().unwrap();
+                        let _ = removed.host.stop();
+                        self.signal_suspend_worker(true);
+                        return Err(WriteError::NotSubmitted(BlockError::DeviceLost).into());
+                    }
+                }
+                if powered {
+                    let result = if suspended {
+                        admin.resume_port(port, &timer)
+                    } else if admin.selective_port_present(port) {
+                        Ok(())
+                    } else {
+                        Err(Error::Invalid)
+                    };
+                    if let Err(error) = result {
+                        // Resume is before the first BOT command of this request.
+                        // A disconnect or ambiguous link failure requires retirement
+                        // rather than guessing which device is on the mounted port.
+                        admin.log_port_power(
+                            port,
+                            if suspended {
+                                "resume failed before BOT I/O"
+                            } else {
+                                "port identity check failed before BOT I/O"
+                            },
+                        );
+                        let mut removed = admin.live_mut().take().unwrap();
+                        let stopped = removed.host.stop();
+                        crate::klog::public!(
+                            "USB selective suspend: port unavailable {error:?}, controller stop {stopped:?}"
+                        );
+                        self.signal_suspend_worker(true);
+                        return Err(WriteError::NotSubmitted(BlockError::DeviceLost).into());
+                    }
+                }
+
+                live = admin.finish();
+            }
+            suspended
+        };
         let mut pipe = super::xhci::Pipe::runtime(&self.online, live, port, &timer);
         let result = exchange(&mut pipe, &mut disk);
         #[cfg(not(feature = "qualification"))]
         if let Err(IoError::Command(bot::CommandError::Transport(cause))) = &result {
             pipe.log_boot_transport_failure(port, operation, *cause);
         }
-        let recovered = matches!(
-            &result,
-            Err(IoError::Command(bot::CommandError::Transport(_)))
-        ) && pipe.recover_read(port, operation);
-        let mut live = pipe.finish();
+        let (mut live, recovered) = self.finish_io(pipe, port, operation, &result, &timer);
         let Some(state) = live.as_mut() else {
             return Err(WriteError::MayHaveWritten(BlockError::DeviceLost).into());
         };
@@ -455,23 +512,12 @@ impl Storage {
             // Preserve the boot identity as a tombstone. Future callers
             // cannot submit I/O to a slot reassigned to a different disk.
             root.retired = true;
-            match state.host.release_port(port) {
-                Ok(()) => {
-                    #[cfg(not(feature = "qualification"))]
-                    state.host.forget_subtree(port.path);
-                    crate::klog::public!(
-                        "USB storage transport failed: {cause:?}, retired boot slot on {}",
-                        port.path
-                    );
-                }
-                Err(error) => {
-                    let mut removed = live.take().unwrap();
-                    let stopped = removed.host.stop();
-                    crate::klog::public!(
-                        "USB storage transport failed: {cause:?}, disable slot failed {error:?}, controller stop: {stopped:?}"
-                    );
-                }
-            }
+            #[cfg(not(feature = "qualification"))]
+            state.host.forget_subtree(port.path);
+            crate::klog::public!(
+                "USB storage transport failed: {cause:?}, retired boot slot on {}",
+                port.path
+            );
             #[cfg(not(feature = "qualification"))]
             self.signal_suspend_worker(true);
             return result;
@@ -508,6 +554,7 @@ impl Storage {
 
     #[cfg(not(feature = "qualification"))]
     pub(crate) fn retire(&self) -> Result<(), Error> {
+        let _management = self.management.cleanup();
         let attached = self.online.lock().map_err(|_| Error::Invalid)?.take();
         self.signal_suspend_worker(true);
         if let Some(mut attached) = attached {
@@ -583,8 +630,8 @@ impl Storage {
     #[cfg(not(feature = "qualification"))]
     fn idle_suspend(&self, timer: &TaskDeadline) -> Result<Option<u64>, Error> {
         let _serial = self.serial.cleanup();
-        let mut live = self.online.lock().map_err(|_| Error::Invalid)?;
-        let state = live.as_mut().ok_or(Error::Invalid)?;
+        let mut admin = self.manage(timer);
+        let state = admin.live_mut().as_mut().ok_or(Error::Invalid)?;
         let root = state.root.as_mut().ok_or(Error::Invalid)?;
         if root.retired {
             return Ok(None);
@@ -595,7 +642,8 @@ impl Storage {
         if crate::clock::monotonic_ns()? < deadline {
             return Ok(Some(deadline));
         }
-        root.suspend = match state.host.suspend_port(root.port, timer) {
+        let port = root.port;
+        let suspend = match admin.suspend_port(port, timer) {
             Ok(true) => {
                 if !FIRST_SUSPEND.swap(true, core::sync::atomic::Ordering::Relaxed) {
                     crate::klog::public!("USB selective suspend: root port entered U3");
@@ -610,10 +658,8 @@ impl Storage {
                 PortPower::Disabled
             }
             Err(error) => {
-                state
-                    .host
-                    .log_port_power(root.port, "suspend transition failed");
-                let mut removed = live.take().unwrap();
+                admin.log_port_power(port, "suspend transition failed");
+                let mut removed = admin.live_mut().take().unwrap();
                 let stopped = removed.host.stop();
                 crate::klog::public!(
                     "USB selective suspend: port transition failed {error:?}, controller stop {stopped:?}"
@@ -621,6 +667,14 @@ impl Storage {
                 return Err(error);
             }
         };
+        admin
+            .live_mut()
+            .as_mut()
+            .unwrap()
+            .root
+            .as_mut()
+            .unwrap()
+            .suspend = suspend;
         Ok(None)
     }
 }

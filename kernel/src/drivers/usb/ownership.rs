@@ -214,9 +214,13 @@ impl<T, const N: usize> Completions<T, N> {
         self.generation
     }
 
+    pub(crate) fn is_current(&self, generation: u64) -> bool {
+        self.generation == generation && self.parked
+    }
+
     pub(crate) fn resume(&mut self, generation: u64) -> Result<(), Error> {
         // A retired waiter must never disarm the replacement device.
-        if generation != self.generation || !self.parked {
+        if !self.is_current(generation) {
             return Err(Error::Invalid);
         }
         self.parked = false;
@@ -323,10 +327,6 @@ impl<T> ManagementInbox<T> {
             // A stale, duplicate or mismatched command implies lost ring ownership.
             self.failed = true;
         }
-    }
-
-    pub(crate) fn active(&self) -> bool {
-        self.target.is_some()
     }
 
     pub(crate) fn ready(&self) -> bool {

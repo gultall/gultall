@@ -17,7 +17,7 @@ use crate::{
             EnumerateError, EnumerateOutcome, HubFault, HubStepResult, PortReset,
             run_gated_hub_step,
         },
-        xhci::{HID_DEPTH, HID_PACKET, Path, Port},
+        xhci::{HID_DEPTH, HID_PACKET, Management, Path, Port},
     },
     vfs::FsError,
 };
@@ -189,11 +189,9 @@ impl Attachment {
         }
         let mut pipe = crate::usb::xhci::Pipe::runtime(&self.host.online, live, self.port, &timer);
         let result = exchange(&mut pipe, &mut disk);
-        let recovered = matches!(
-            &result,
-            Err(IoError::Command(bot::CommandError::Transport(_)))
-        ) && pipe.recover_read(self.port, operation);
-        let mut live = pipe.finish();
+        let (mut live, recovered) = self
+            .host
+            .finish_io(pipe, self.port, operation, &result, &timer);
         let lost = || WriteError::MayHaveWritten(BlockError::DeviceLost);
         let online = live.as_mut().ok_or_else(lost)?;
         let entry = online
@@ -224,15 +222,6 @@ impl Attachment {
                 .as_mut()
                 .unwrap()
                 .transport = None;
-            if let Err(error) = online.host.release_port(self.port) {
-                let mut removed = live.take().unwrap();
-                let _ = removed.host.stop();
-                self.host.signal_suspend_worker(true);
-                crate::klog::public!(
-                    "USB: failed to retire slot after transport error ({error:?})"
-                );
-                return result;
-            }
         }
         result
     }
@@ -364,7 +353,7 @@ impl Connection {
 
     // Caller holds the controller gate. Retain registrations until after
     // the gate is dropped. Children must settle before their parent slot.
-    fn disable(&mut self, online: &mut Online) -> Result<(), Error> {
+    fn disable(&mut self, online: &mut Management<'_>) -> Result<(), Error> {
         self.reset = None;
         self.probe = None;
         if let Some(hub) = &mut self.hub {
@@ -375,13 +364,16 @@ impl Connection {
         if let Some(port) = self.port.take() {
             let release = if matches!(port.binding(), Binding::BulkStorage(_) | Binding::Uas(_)) {
                 online
+                    .live_mut()
+                    .as_mut()
+                    .unwrap()
                     .detach(port.path)
                     .is_none_or(|entry| entry.transport.is_some())
             } else {
                 true
             };
             if release {
-                online.host.release_port(port)?;
+                online.release_port(port)?;
             }
         }
         Ok(())
@@ -438,7 +430,7 @@ impl Worker {
         &mut self.roots[index / 128][index % 128]
     }
 
-    fn refresh_root(&mut self, number: u8) {
+    fn refresh_root(&mut self, number: u8, timer: &TaskDeadline) {
         let path = Path {
             root: number,
             route: 0,
@@ -447,23 +439,26 @@ impl Worker {
         let index = usize::from(number);
         let root = &mut self.roots[index / 128][index % 128];
         let mut retired = None;
-        let mut live = storage.online.cleanup();
-        let Some(online) = live.as_mut() else {
+        let mut online = storage.manage(timer);
+        if online.live().is_none() {
             retired = root.take();
-            drop(live);
+            drop(online);
             drop(retired);
             return;
         };
-        let (connected, changed) = online.host.port_connection(number);
+        let (connected, changed) = online.port_connection(number);
         if let Some(mounted) = online
+            .live()
+            .as_ref()
+            .unwrap()
             .root
             .as_ref()
             .filter(|mounted| mounted.port.number == number)
         {
             if mounted.hub.is_some() && (!connected || changed) {
-                storage.stop_failed_host(&mut live, Error::Invalid);
+                storage.stop_failed_host(online.live_mut(), Error::Invalid);
                 retired = root.take();
-                drop(live);
+                drop(online);
                 drop(retired);
             }
             return;
@@ -475,11 +470,11 @@ impl Worker {
             if changed || !connected {
                 retired = root.take();
                 if let Some(connection) = &mut retired {
-                    connection.disable(online)?;
+                    connection.disable(&mut online)?;
                 }
-                online.host.forget_subtree(path);
+                online.forget_subtree(path);
                 if changed {
-                    online.host.acknowledge_connection(number);
+                    online.acknowledge_connection(number);
                 }
             }
             if connected {
@@ -491,7 +486,6 @@ impl Worker {
                     return Ok(());
                 }
                 let Some(outcome) = online
-                    .host
                     .poll_root(number, &mut connection.reset)
                     .map_err(EnumerateError::into_error)?
                 else {
@@ -500,7 +494,7 @@ impl Worker {
                 match outcome {
                     EnumerateOutcome::Bound(port) => {
                         if let Err(error) = connection.bind(port) {
-                            connection.disable(online)?;
+                            connection.disable(&mut online)?;
                             return Err(error);
                         }
                         connection.observed = true;
@@ -527,9 +521,9 @@ impl Worker {
         if let Err(error) = result
             && error != Error::Exhausted
         {
-            storage.stop_failed_host(&mut live, error);
+            storage.stop_failed_host(online.live_mut(), error);
         }
-        drop(live);
+        drop(online);
         drop(retired);
     }
 
@@ -542,10 +536,10 @@ impl Worker {
     }
 
     fn disable_connection(
-        live: &mut Option<Online>,
+        online: &mut Management<'_>,
         connection: &mut Connection,
     ) -> Result<(), Error> {
-        if let Some(online) = live.as_mut() {
+        if online.live().is_some() {
             connection.disable(online)?;
         }
         Ok(())
@@ -553,7 +547,7 @@ impl Worker {
 
     fn refresh_child_locked(
         &self,
-        online: &mut Online,
+        online: &mut Management<'_>,
         parent: Port,
         state: &mut HubState,
         child: u8,
@@ -565,14 +559,17 @@ impl Worker {
         let Some(path) = parent.path.downstream(child) else {
             return Err(HubFault::Controller(Error::Invalid));
         };
-        if !online.host.selective_port_present(parent) {
+        if !online.selective_port_present(parent) {
             return Err(HubFault::Gone);
         }
         let is_root = online
+            .live()
+            .as_ref()
+            .unwrap()
             .root
             .as_ref()
             .is_some_and(|root| root.port.path == path);
-        let host = &mut online.host;
+        let host = &mut *online;
         let status = host
             .hub_status(parent, child, Some(timer))
             .map_err(HubFault::Hub)?;
@@ -594,9 +591,9 @@ impl Worker {
             if let Err(error) = retired.as_mut().unwrap().disable(online) {
                 return Err(HubFault::Controller(error));
             }
-            online.host.forget_subtree(path);
+            online.forget_subtree(path);
         }
-        let host = &mut online.host;
+        let host = &mut *online;
         // The reset poll owns the change bits until completion.
         if connection.reset.is_none() {
             host.clear_hub_changes(parent, child, status, Some(timer))
@@ -647,7 +644,6 @@ impl Worker {
                     // If the downstream port bounced during reset, keep the
                     // pending bit set so the next tick clears and re-debounces it.
                     let after = online
-                        .host
                         .hub_status(parent, child, Some(timer))
                         .map_err(HubFault::Hub)?;
                     if after.connection_changed() {
@@ -706,25 +702,26 @@ impl Worker {
         Ok(())
     }
 
-    fn retire_failed(&self, connection: &mut Connection) {
-        let mut live = self.storage.online.cleanup();
-        if let Some(online) = live.as_mut() {
+    fn retire_failed(&self, connection: &mut Connection, timer: &TaskDeadline) {
+        let mut admin = self.storage.manage(timer);
+        if let Some(online) = admin.live().as_ref() {
             let boot_hub = online.root.as_ref().and_then(|root| root.hub);
             if boot_hub
                 .zip(connection.port)
                 .is_some_and(|(root, port)| root.path == port.path)
             {
-                self.storage.stop_failed_host(&mut live, Error::Invalid);
-            } else if let Err(error) = connection.disable(online) {
-                self.storage.stop_failed_host(&mut live, error);
+                self.storage
+                    .stop_failed_host(admin.live_mut(), Error::Invalid);
+            } else if let Err(error) = connection.disable(&mut admin) {
+                self.storage.stop_failed_host(admin.live_mut(), error);
             }
         }
-        drop(live);
+        drop(admin);
         connection.input = None;
         connection.hub = None;
     }
 
-    fn service_input(&self, connection: &mut Connection) -> bool {
+    fn service_input(&self, connection: &mut Connection, timer: &TaskDeadline) -> bool {
         match connection.input.as_mut().map(|input| self.reports(input)) {
             Some(Ok(())) => true,
             Some(Err(error)) => {
@@ -736,7 +733,7 @@ impl Worker {
                     crate::klog::public!("USB HID: retiring failed port {}", port.path);
                     crate::usb::inventory::remove(self.function.0, Some(port.path));
                 }
-                self.retire_failed(connection);
+                self.retire_failed(connection, timer);
                 false
             }
             None => false,
@@ -761,6 +758,9 @@ impl Worker {
             // Only this worker can retire or publish this unbound slot.
             let mut pipe = crate::usb::xhci::Pipe::runtime(&self.storage.online, live, port, timer);
             let result = probe.scsi.poll(&mut pipe);
+            if result.is_err() {
+                let _ = pipe.mask_failed();
+            }
             live = pipe.finish();
             result
         };
@@ -787,8 +787,10 @@ impl Worker {
                 "USB storage port {}: disk probe failed ({error:?})",
                 port.path
             );
-            if let Err(error) = connection.disable(online) {
-                self.storage.stop_failed_host(&mut live, error);
+            drop(live);
+            let mut admin = self.storage.manage(timer);
+            if let Err(error) = Self::disable_connection(&mut admin, connection) {
+                self.storage.stop_failed_host(admin.live_mut(), error);
             }
         }
     }
@@ -803,12 +805,12 @@ impl Worker {
         let parent = connection.port.unwrap();
         let hub = state.hub;
         match run_gated_hub_step(
-            self.storage.online.cleanup(),
+            self.storage.manage(timer),
             connection,
-            |live, conn| Self::is_boot_hub(live, conn),
+            |live, conn| Self::is_boot_hub(live.live(), conn),
             |live, conn| {
-                let online = live.as_mut().ok_or(HubFault::Gone)?;
-                let host = &mut online.host;
+                live.live().as_ref().ok_or(HubFault::Gone)?;
+                let host = live;
                 if !host.selective_port_present(parent) {
                     return Err(HubFault::Gone);
                 }
@@ -830,7 +832,7 @@ impl Worker {
                 Ok(())
             },
             |live, conn| Self::disable_connection(live, conn),
-            |live, error| self.storage.stop_failed_host(live, error),
+            |live, error| self.storage.stop_failed_host(live.live_mut(), error),
         ) {
             HubStepResult::Ok(()) => {}
             HubStepResult::Gone => return false,
@@ -850,13 +852,13 @@ impl Worker {
             if needs_refresh {
                 let mut retired = None;
                 let outcome = run_gated_hub_step(
-                    self.storage.online.cleanup(),
+                    self.storage.manage(timer),
                     connection,
-                    |live, conn| Self::is_boot_hub(live, conn),
+                    |live, conn| Self::is_boot_hub(live.live(), conn),
                     |live, conn| {
-                        let online = live.as_mut().ok_or(HubFault::Gone)?;
+                        live.live().as_ref().ok_or(HubFault::Gone)?;
                         self.refresh_child_locked(
-                            online,
+                            live,
                             parent,
                             conn.hub.as_mut().unwrap(),
                             child,
@@ -865,7 +867,7 @@ impl Worker {
                         )
                     },
                     |live, conn| Self::disable_connection(live, conn),
-                    |live, error| self.storage.stop_failed_host(live, error),
+                    |live, error| self.storage.stop_failed_host(live.live_mut(), error),
                 );
                 // Drop replaced input registrations only after the gate is released.
                 drop(retired);
@@ -895,7 +897,7 @@ impl Worker {
             return self.service_hub(connection, timer, now);
         }
         self.service_storage(connection, timer, now);
-        self.service_input(connection)
+        self.service_input(connection, timer)
     }
 
     fn reconcile_publications(&mut self) {
@@ -993,7 +995,7 @@ extern "C" fn run(argument: u64) -> ! {
                 };
                 for port in 1..=u8::MAX {
                     if worker.ports[usize::from(port)] {
-                        worker.refresh_root(port);
+                        worker.refresh_root(port, &timer);
                     }
                 }
                 worker.reconcile_publications();
@@ -1009,7 +1011,7 @@ extern "C" fn run(argument: u64) -> ! {
                         !conn.observed && (conn.reset.is_some() || conn.retries == 0)
                     })
                 {
-                    worker.refresh_root((group * 128 + index) as u8);
+                    worker.refresh_root((group * 128 + index) as u8, &timer);
                 }
                 if let Some(mut connection) = worker.roots[group][index].take() {
                     if worker.service(&mut connection, &timer, now) {
