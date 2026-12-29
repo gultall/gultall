@@ -1,4 +1,4 @@
-import {Application, Button, Canvas, Label, TextBox, type PointerEvent} from "./ui.js";
+import {Application, SystemIcons, Button, Canvas, Label, TextBox, type PointerEvent} from "./ui.js";
 import type {Workspace, Designer} from "./contract.js";
 import type {Control} from "./project.js";
 import {clickHandler} from "./handler.js";
@@ -82,8 +82,26 @@ export function designer(active:()=>Workspace):Designer {
         refresh();
     }
 
+    function symbol(type:Tool|undefined,id:number,y:number) {
+        const item=new Button(id,6,y,96,32,type??"Pointer");
+        const icon=type==="TextBox"?SystemIcons.textBox:type==="Button"?SystemIcons.button:SystemIcons.pointer;
+        item.accessibleName=item.text;
+        item.hint=type?type+" · Drag to form or press Enter to insert":"Pointer · Select and move controls";
+        item.enabled=false;
+        item.onPaint=({graphics:g,focused,width,height})=>{
+            const selected=item.enabled && armed===type;
+            g.fillRect(0,0,width,height,focused?0xffffff:selected?0x88ccff:0x41536b);
+            g.fillRect(2,2,width-4,height-4,selected?0x285482:0x25364b);
+            g.icon(Math.floor((width-14)/2),Math.floor((height-14)/2),icon,item.enabled);
+        };
+        return item;
+    }
     function tool(type:Tool,id:number,y:number):Canvas {
-        const item=new Button(id,6,y,96,32,type);
+        const item=symbol(type,id,y);
+        item.onKeyDown=e=>{
+            if (!e.repeat && surface.visible && [28,57,96].includes(e.code))
+                place(type,28,52,true);
+        };
         let pressed=false;
         item.onPointerDown=e=>{
             if (e.code!==272 || !surface.visible) return;
@@ -110,7 +128,9 @@ export function designer(active:()=>Workspace):Designer {
         };
         return item;
     }
-    const tools=[tool("TextBox",41,6),tool("Button",42,44)];
+    const pointer=symbol(undefined,43,82);
+    pointer.onClick=cancel;
+    const tools=[tool("TextBox",41,6),tool("Button",42,44),pointer];
     surface.onPaint=({graphics:g,form,width:vw,height:vh})=>{
         const ws=active();
         constrain();

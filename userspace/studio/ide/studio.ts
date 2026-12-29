@@ -1,3 +1,4 @@
+import {remember} from "./chooser.js";
 import {Application, Button, Canvas, Form, MessageBox, type KeyEvent} from "./ui.js";
 import {Preferences} from "./services.js";
 import type {Control, Design} from "./project.js";
@@ -218,6 +219,7 @@ class Studio implements Workspace {
         editor.reset();
         editor.hide();
         design.surface.visible=false;
+        for (const tool of design.tools) tool.enabled=false;
         current=undefined;
         diagnostics=[];
         status("Ready");
@@ -234,6 +236,8 @@ function load(root:string,create:boolean):boolean {
     });
     current=new Studio(session);
     current.open(session.forms[0]??session.modules[0]);
+    try { remember(root); }
+    catch { status("Project opened. Could not update recent projects."); }
     return true;
 }
 function enabled(action:Command):boolean {
