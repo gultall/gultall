@@ -7,13 +7,19 @@ function box(g:Graphics,w:number,h:number,focused:boolean,color=well) {
     g.fillRect(0,0,w,h,focused?focus:edge);
     g.fillRect(2,2,Math.max(0,w-4),Math.max(0,h-4),color);
 }
+// Prefer a visible selection even when the background is the system accent.
+function highlight(c:Canvas) {
+    const bg=c.fill??well;
+    if (bg!==selected && c.ink!==selected) return selected;
+    return bg===focus || c.ink===focus?0x93693d:focus;
+}
 const centered=(h:number,size:number)=>Math.floor(h/2+size/3);
 
 export class Label extends Canvas {
     override tabStop=false;
     constructor(id:number,x:number,y:number,width:number,height:number,public text="",flags=0) {
         super(id,x,y,width,height,flags);
-        this.onPaint=({graphics:g,height:h})=>g.text(0,centered(h,this.fontSize),this.text,ink,this.fontSize);
+        this.onPaint=({graphics:g,height:h})=>g.text(0,centered(h,this.fontSize),this.text,this.ink,this.fontSize);
     }
     override preferredSize(measure:Measure):[number,number] {
         return [measure(this.text,this.fontSize),this.fontSize+8];
@@ -29,6 +35,16 @@ export class Button extends Label {
     constructor(id:number,x:number,y:number,width:number,height:number,text="",flags=0) {
         super(id,x,y,width,height,text,flags);
         this.onPaint=({graphics:g,width:w,height:h,focused,enabled=this.enabled})=>{
+            if (this.styled) {
+                const bg=this.fill??well;
+                box(g,w,h,focused || this.primary,this.pressed?highlight(this):bg);
+                if (enabled && this.hovered) g.line(2,h-3,w-3,h-3,this.ink);
+                if (!enabled) g.line(2,2,w-3,2,0x8995a5);
+                const dx=this.pressed?1:0;
+                g.text(Math.floor((w-g.measureText(this.text,this.fontSize))/2)+dx,
+                    centered(h,this.fontSize)+dx,this.text,enabled?this.ink:0x8995a5,this.fontSize);
+                return;
+            }
             g.button(0,0,w,h,this.text,{primary:this.primary,focused,pressed:this.pressed,
                      disabled:!enabled,fontSize:this.fontSize});
         };
@@ -66,7 +82,7 @@ export class CheckBox extends Button {
             }
         } else g.fillRect(0,y,15,15,color);
         g.fillRect(3,y+3,9,9,this.checked?ink:well);
-        g.text(22,centered(h,this.fontSize),this.text,focused?focus:ink,this.fontSize);
+        g.text(22,centered(h,this.fontSize),this.text,focused?focus:this.ink,this.fontSize);
     };
     protected override click():void {
         this.checked=!this.checked;
@@ -99,8 +115,8 @@ export class GroupBox extends Panel {
     text="";
     override get header():number { return this.fontSize+8; }
     override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h})=>{
-        box(g,w,h,false);
-        g.text(6,this.fontSize+2,this.text,ink,this.fontSize);
+        box(g,w,h,false,this.fill);
+        g.text(6,this.fontSize+2,this.text,this.ink,this.fontSize);
     };
 }
 export class Splitter extends Panel {
@@ -166,9 +182,9 @@ export class TabControl extends Panel {
         const x=(i:number)=>Math.floor(i*w/this.items.length);
         this.items.forEach((s,i)=>{
             const width=x(i+1)-x(i);
-            g.fillRect(x(i),0,width,this.header,i===this.selectedIndex?selected:well);
+            g.fillRect(x(i),0,width,this.header,i===this.selectedIndex?highlight(this):this.fill??well);
             if (focused && i===this.selectedIndex) g.fillRect(x(i),0,width,2,focus);
-            g.clip(x(i),0,width,this.header).text(x(i)+6,this.fontSize+4,s,ink,this.fontSize);
+            g.clip(x(i),0,width,this.header).text(x(i)+6,this.fontSize+4,s,this.ink,this.fontSize);
         });
     };
 }
@@ -201,7 +217,7 @@ export class ListBox extends Canvas {
         const text=this.items[index];
         if (this.onDrawRow) this.onDrawRow({graphics,index,text,width:r.width,height:r.height,
                                           selected:index===this.selectedIndex,collapsed});
-        else graphics.text(4,centered(r.height,this.fontSize),text,ink,this.fontSize);
+        else graphics.text(4,centered(r.height,this.fontSize),text,this.ink,this.fontSize);
     }
     items:string[]=[];
     selectedIndex=-1;
@@ -238,13 +254,13 @@ export class ListBox extends Canvas {
             const index=i+this.topIndex;
             if (index>=this.items.length) break;
             const y=r.y+i*this.row;
-            if (index===this.selectedIndex) g.fillRect(r.x+2,y+2,Math.max(0,r.width-4),this.row-4,selected);
+            if (index===this.selectedIndex) g.fillRect(r.x+2,y+2,Math.max(0,r.width-4),this.row-4,highlight(this));
             this.drawRow(g,{x:r.x+2,y,width:r.width-8,height:this.row},index,false);
         }
         thumb(g,r,this.topIndex,this.items.length,this.rows);
     }
     override onPaint:Canvas["onPaint"]=({graphics:g,width,height,focused})=>{
-        box(g,width,height,focused);
+        box(g,width,height,focused,this.fill);
         this.drawList(g,{x:0,y:0,width,height});
     };
 }
@@ -270,7 +286,7 @@ export class ComboBox extends ListBox {
     }
     override dismissPopup():void { if (this.open) this.toggle(); }
     override paintPopup(g:Graphics,r:Rect):void {
-        g.fillRect(r.x,r.y,r.width,r.height,well);
+        g.fillRect(r.x,r.y,r.width,r.height,this.fill??well);
         this.drawList(g.clip(r.x,r.y,r.width,r.height),r);
     }
     override choosePopup(y:number):void {
@@ -285,7 +301,7 @@ export class ComboBox extends ListBox {
     };
     override onPointerDown=()=>this.toggle();
     override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
-        box(g,w,h,focused);
+        box(g,w,h,focused,this.fill);
         this.drawRow(g,{x:2,y:2,width:w-20,height:h-4},this.selectedIndex,true);
         const mid=Math.floor(h/2);
         g.line(w-15,mid-2,w-11,mid+2,ink);
@@ -324,7 +340,7 @@ export class TextBox extends Canvas {
         this.reveal=false;
     }
     protected paintLine(g:Graphics,x:number,y:number,text:string,_line:number):void {
-        g.text(x,y,text,ink,this.fontSize);
+        g.text(x,y,text,this.ink,this.fontSize);
     }
     get selectionStart():number { return Math.min(this.anchor,this.caret); }
     get selectionEnd():number { return Math.max(this.anchor,this.caret); }
@@ -407,7 +423,7 @@ export class TextBox extends Canvas {
         this.invalidate();
     };
     override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
-        box(g,w,h,focused);
+        box(g,w,h,focused,this.fill);
         const lines=this.value.split("\n"),prefix=Array.from(this.value).slice(0,this.caret).join("").split("\n");
         const line=prefix.length-1;
         this.topLine=firstRow(this.topLine,lines.length,this.rows,this.reveal?line:undefined);
@@ -425,10 +441,10 @@ export class TextBox extends Canvas {
                 const a=Math.max(0,this.selectionStart-start),b=Math.min(n,this.selectionEnd-start);
                 if (a<b) {
                     const l=width(chars.slice(0,a).join("")),r=width(chars.slice(0,b).join(""));
-                    field.fillRect(x+l,y,r-l,this.row,selected);
+                    field.fillRect(x+l,y,r-l,this.row,highlight(this));
                 }
                 this.paintLine(field,x,y+this.fontSize,text,i);
-                if (focused && i===line) field.fillRect(x+pos,y,1,this.row,ink);
+                if (focused && i===line) field.fillRect(x+pos,y,1,this.row,this.ink);
                 // Match the caret's whole-prefix rounding. Skip the scrolled
                 // prefix with a binary search before measuring visible stops.
                 const prefixWidth=(end:number)=>width(chars.slice(0,end).join(""));

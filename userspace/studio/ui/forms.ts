@@ -1,3 +1,4 @@
+import {Appearance} from "./palette.js";
 import type {Timer} from "./extras.js";
 import {windowSettings, type Geometry} from "./services.js";
 import {Canvas,Graphics,type CanvasEvent,type KeyEvent,type PointerEvent,type Rect} from "./graphics.js";
@@ -92,7 +93,10 @@ export interface CommandPopup extends Canvas {
     menuPointer(event:PointerEvent):boolean;
 }
 
-export class Form {
+export class Form extends Appearance {
+    protected override appearanceChanged() {
+        if (this.handle && !this.preparingPaint) NativeWindow.invalidate(this.handle);
+    }
     // Set before show() when the application supplies its own menu.
     nativeMenu=true;
     private menuHeight=24;
@@ -122,7 +126,7 @@ export class Form {
     onClosing?:(event:ClosingEvent)=>void;
 
     constructor(public title:string, public width=400, public height=300,
-                public controls:Canvas[]=[]) {}
+                public controls:Canvas[]=[]) {super();}
 
     get peer():number {
         if (!this.handle) throw new ReferenceError("form is not open");
@@ -180,6 +184,7 @@ export class Form {
 
     private menu?:CommandPopup;
     private tip?:{text:string;x:number;y:number};
+    private hovered?:Canvas;
     private hover?:{text:string;x:number;y:number};
     private hoverPending=false;
 
@@ -239,9 +244,9 @@ export class Form {
         this.onLayout?.(this.clientWidth,this.clientHeight);
         const placements=arrangeControls(this.controls,this.width,this.height-this.menuHeight,
             this.clientWidth,this.clientHeight,c=>{
-                if (g) this.measured.set(c,c.preferredSize((s,n)=>g.measureText(s,n)));
+                if (g) this.measured.set(c,c.preferredSize((s,n)=>g.styled(c).measureText(s,n)));
                 return this.measured.get(c)??[c.width,c.height];
-            });
+            },this);
         const eligible=this.eligible=new Set(placements.filter(p=>p.enabled && p.clip.width && p.clip.height)
                                          .map(p=>p.control));
         const stops:Canvas[]=[];
@@ -273,6 +278,7 @@ export class Form {
         }
         if (event.type==="paint" && g) {
             const {height,draw}=event;
+            if (this.fill!==undefined) g.fillRect(0,0,event.width,height,this.fill);
             for (const {control:c,bounds:b,clip,enabled} of placements) {
                 if (!clip.width || !clip.height) continue;
                 // Keep drawing local, even for controls clipped on the leading edge.
@@ -285,7 +291,7 @@ export class Form {
                     }});
             }
             const popup=this.focused?.popup(height);
-            if (popup) this.focused!.paintPopup(g,popup);
+            if (popup) this.focused!.paintPopup(g.styled(this.focused!),popup);
             if (this.menu) this.menu.paintMenu(g,event.width,height);
             else if (this.tip && !popup) {
                 const {x,y,text}=this.tip;
@@ -344,6 +350,13 @@ export class Form {
         if (event.type==="pointerUp" || event.type==="pointerCancel") this.capture=undefined;
         if (event.type==="pointerMove" && !this.capture) {
             const c=placement?.control;
+            if (c!==this.hovered) {
+                const old=this.hovered;
+                if (old) old.hovered=false;
+                this.hovered=c;
+                if (c) c.hovered=true;
+                if (old?.styled || c?.styled) NativeWindow.invalidate(this.handle);
+            }
             this.hint(c?.hintAt(event.x-c.bounds.x,event.y-c.bounds.y)??"",event.x,event.y);
         }
         if (!placement) return;
@@ -388,7 +401,7 @@ export class Form {
         this.opened = true;
         this.receiver = host.peer(this);
         try {
-            for (const control of controlsIn(this.controls)) {
+            for (const control of controlsIn(this.controls,this)) {
                 const id = control.id;
                 if (this.bound.has(id)) throw new Error("duplicate control ID");
                 control.attach({

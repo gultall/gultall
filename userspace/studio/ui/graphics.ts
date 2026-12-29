@@ -1,3 +1,4 @@
+import {Appearance} from "./palette.js";
 import type {Form} from "./forms.js";
 export type Bound<T> = T & {form:Form; source:Canvas};
 
@@ -19,7 +20,11 @@ export type SystemIcon=typeof SystemIcons[keyof typeof SystemIcons];
 export class Graphics {
     constructor(private readonly draw:Draw, private readonly left:number,
                 private readonly top:number, private readonly width:number,
-                private readonly height:number) {}
+                private readonly height:number, private readonly style?:Appearance) {}
+
+    styled(style:Appearance):Graphics {
+        return new Graphics(this.draw,this.left,this.top,this.width,this.height,style);
+    }
 
     clip(x:number, y:number, width:number, height:number):Graphics {
         if (![x,y,width,height].every(Number.isSafeInteger) || width < 0 || height < 0)
@@ -27,7 +32,7 @@ export class Graphics {
         const left = Math.max(this.left,x), top = Math.max(this.top,y);
         const right = Math.min(this.left+this.width,x+width);
         const bottom = Math.min(this.top+this.height,y+height);
-        return new Graphics(this.draw,left,top,Math.max(0,right-left),Math.max(0,bottom-top));
+        return new Graphics(this.draw,left,top,Math.max(0,right-left),Math.max(0,bottom-top),this.style);
     }
 
     // A nested painter sees local coordinates but cannot escape the parent
@@ -37,7 +42,7 @@ export class Graphics {
         return new Graphics((op,color,left,top,w,h,cx,cy,cw,ch,data)=>
             this.draw(op,color,x+left,y+top,op===1?w+x:w,op===1?h+y:h,
                       x+cx,y+cy,cw,ch,data),
-            clip.left-x,clip.top-y,clip.width,clip.height);
+            clip.left-x,clip.top-y,clip.width,clip.height,this.style);
     }
 
     private submit(op:number, color:number, x:number, y:number, w:number, h:number,
@@ -69,7 +74,24 @@ export class Graphics {
     }
 
     text(x:number,baseline:number,text:string,color:number,fontSize=15):void {
-        this.submit(5,color,x,baseline,fontSize,0,text);
+        const s=this.style;
+        if (!s || !text) return void this.submit(5,color,x,baseline,fontSize,0,text);
+        const op=s.mono?8:5;
+        const draw=(g:Graphics,left:number)=>{
+            g.submit(op,color,left,baseline,fontSize,0,text);
+            if (s.bold) g.submit(op,color,left+1,baseline,fontSize,0,text);
+        };
+        // Shear horizontal bands of the same native glyphs, keeping the
+        // original advances for caret positions and clipping each band.
+        if (s.italic) {
+            for (let y=-fontSize;y<fontSize/2;y+=5)
+                draw(this.clip(this.left,baseline+y,this.width,5),x+Math.max(0,Math.floor(-y/5)));
+        } else draw(this,x);
+        if (s.underline || s.strikethrough) {
+            const width=this.measureText(text,fontSize);
+            if (s.underline) this.fillRect(x,baseline+1,width,1,color);
+            if (s.strikethrough) this.fillRect(x,baseline-Math.floor(fontSize/3),width,1,color);
+        }
     }
 
     cellText(x:number,baseline:number,text:string,color:number,fontSize=15):void {
@@ -81,6 +103,7 @@ export class Graphics {
     }
 
     measureText(text:string,fontSize=15):number {
+        if (this.style?.mono) return Array.from(text).length*this.cellWidth(fontSize);
         return this.submit(6,0,0,0,fontSize,0,text);
     }
 }
@@ -122,15 +145,21 @@ interface Peer {
 }
 
 export type Edge = "left"|"top"|"right"|"bottom";
-export type Measure = (text:string,size:number)=>number;
+export type Measure = (text:string,size:number,style?:Appearance)=>number;
 export interface Rect {x:number; y:number; width:number; height:number}
 
-export class Canvas {
+export class Canvas extends Appearance {
+    hovered=false;
+    protected override appearanceChanged() { this.refresh(); }
+    paintGraphics(g:Graphics,width:number,height:number) {
+        const fill=this.fill;
+        if (fill!==undefined) g.fillRect(0,0,width,height,fill);
+        return this.styled?g.styled(this):g;
+    }
     anchors:Edge[];
     align:"none"|"client"|Edge = "none";
     minWidth=0; minHeight=0; maxWidth=0; maxHeight=0;
     autoSize=false;
-    fontSize=15;
     margin=0;
     page=0;
     visible=true;
@@ -167,6 +196,7 @@ export class Canvas {
 
     constructor(readonly id:number, readonly x:number, readonly y:number,
                 readonly width:number, readonly height:number, readonly flags=0) {
+        super();
         this.bounds={x,y,width,height};
         this.anchors=[];
         if (!(flags&4)) this.anchors.push("left");
@@ -208,7 +238,7 @@ export class Canvas {
                 return draw(...args);
             };
             const paint:PaintEvent = {type:"paint",width,height,focused,enabled:event.enabled??this.enabled,
-                graphics:new Graphics(scoped,0,0,width,height)};
+                graphics:this.paintGraphics(new Graphics(scoped,0,0,width,height),width,height)};
             try {
                 form.dispatch(this,paint,this.onPaint);
             } finally {

@@ -1,4 +1,4 @@
-import {parseShortcut,resourceName} from "../gultall/palette.js";
+import {appearanceDefaults,validAppearance,parseShortcut,resourceName} from "../gultall/palette.js";
 import {SystemIcons} from "../gultall/graphics.js";
 
 // The compiler sees the same virtual modules as the editor. Never write a
@@ -68,6 +68,10 @@ export function generate(project, palette, inputs) {
         function fail(message) { throw Error(path + ": " + message); }
         if (path.startsWith("controls/")) fail("UserControl hosting is not installed");
         const fields = [], initialize = [], events = [];
+        for (const [key,value] of Object.entries(design.appearance??{})) {
+            if (!validAppearance(key,value)) fail("invalid form appearance "+key);
+            initialize.push(`this[${quote(key)}] = ${quote(value)};`);
+        }
         const controls = new Map([[design.id, "this"]]);
         const components = design.components ?? [];
         const actions = components.filter(c=>c.type==="Action");
@@ -134,6 +138,8 @@ export function generate(project, palette, inputs) {
                 const expected=metadata.properties[key];
                 if (!Object.hasOwn(metadata.properties,key))
                     fail("unknown property " + name + "." + key);
+                if (Object.hasOwn(appearanceDefaults,key) && !validAppearance(key,value))
+                    fail(name+": invalid "+key);
                 if (isCommand && typeof value!==typeof expected) fail(name+": invalid "+key);
             }
             const args = isCommand?command(child):bounds?[controls.size-1,...bounds].join(", "):

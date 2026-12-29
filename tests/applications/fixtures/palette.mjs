@@ -219,3 +219,22 @@ label.fontSize=28;
 label.invalidate();
 ui.Application.updateDisplay();
 check(label.bounds.width>small,"native measurement");
+
+// Exercise real native measurement, clipping and style changes on live peers.
+const previous=label.bounds.width;
+panel.fontFamily="JetBrains Mono NL";
+panel.foreground="focus";
+form.background=0x263346;
+label.bold=label.italic=label.underline=label.strikethrough=true;
+ui.Application.updateDisplay();
+check(label.bounds.width!==previous && label.ink===ui.systemColors.focus &&
+      label.fill===form.background,"inherited fixed cells and colors");
+label.foreground=0;
+panel.foreground="text";
+check(label.ink===0,"explicit black");
+label.foreground=undefined;
+check(label.ink===ui.systemColors.text,"reset foreground");
+panel.foreground=panel.fontFamily=form.background=undefined;
+label.bold=label.italic=label.underline=label.strikethrough=undefined;
+ui.Application.updateDisplay();
+check(label.bounds.width===previous && !done.styled,"native appearance restored");

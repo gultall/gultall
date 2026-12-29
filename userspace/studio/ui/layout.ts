@@ -1,3 +1,4 @@
+import type {Appearance} from "./palette.js";
 import {Canvas,type Measure,type Rect} from "./graphics.js";
 
 export class Panel extends Canvas {
@@ -29,18 +30,19 @@ export function intersect(a:Rect,b:Rect):Rect {
                 height:Math.max(0,Math.min(a.y+a.height,b.y+b.height)-y)};
 }
 
-export function controlsIn(roots:Canvas[]):Canvas[] {
+export function controlsIn(roots:Canvas[],owner?:Appearance):Canvas[] {
     const all:Canvas[]=[], ids=new Set<number>();
-    function visit(children:Canvas[]) {
+    function visit(children:Canvas[],parent?:Appearance) {
         for (const c of children) {
             if (!Number.isInteger(c.id) || c.id<=0 || c.id>0xffffffff || ids.has(c.id))
                 throw new Error("invalid or duplicate control ID "+c.id);
+            c.inherit(parent);
             ids.add(c.id);
             all.push(c);
-            if (c instanceof Panel) visit(c.children);
+            if (c instanceof Panel) visit(c.children,c);
         }
     }
-    visit(roots);
+    visit(roots,owner);
     return all;
 }
 
@@ -60,13 +62,13 @@ function check(c:Canvas) {
 // The saved x/y and width/height are never overwritten. bounds is the
 // arranged rectangle in form coordinates and clip includes all ancestors.
 export function layout(roots:Canvas[],designWidth:number,designHeight:number,
-                       width:number,height:number,measure:Measure):Placement[] {
-    return arrangeControls(roots,designWidth,designHeight,width,height,c=>c.preferredSize(measure));
+                       width:number,height:number,measure:Measure,owner?:Appearance):Placement[] {
+    return arrangeControls(roots,designWidth,designHeight,width,height,c=>c.preferredSize((s,n)=>measure(s,n,c)),owner);
 }
 
 export function arrangeControls(roots:Canvas[],designWidth:number,designHeight:number,
-                                width:number,height:number,preferred:(c:Canvas)=>[number,number]):Placement[] {
-    const all=controlsIn(roots);
+                                width:number,height:number,preferred:(c:Canvas)=>[number,number],owner?:Appearance):Placement[] {
+    const all=controlsIn(roots,owner);
     const sizes=new Map<Canvas,[number,number]>();
     // Use identical row breaks for preferred height and final placement.
     function flow(children:Canvas[],limit:number,place?:(c:Canvas,x:number,y:number,w:number,h:number)=>void) {

@@ -38,6 +38,7 @@ export interface Design {
     id: string;
     name: string;
     title?: string;
+    appearance?: Record<string,unknown>;
     module: string;
     size: [number, number];
     children: Control[];
@@ -153,7 +154,8 @@ function validateDesign(root: Field, modules: Set<string>, symbols: DesignSymbol
                         designNames: Set<string>, owners: Set<string>): Design {
     root.version("format");
     const keys = ["format", "id", "name", "module", "size", "children", "components", "bindings"];
-    if (root.src.path.startsWith("forms/")) keys.push("title");
+    if (root.src.path.startsWith("forms/")) keys.push("title","appearance");
+    if ("appearance" in root.object(keys)) root.at("appearance").object();
     if ("title" in root.object(keys) && !validFormTitle(root.at("title").string()))
         root.at("title").fail("expected a window title of at most 36 UTF-8 bytes");
     const owner = root.at("id").unique(ids);

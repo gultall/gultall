@@ -99,7 +99,7 @@ export class ListView extends ListBox {
             if (this.active(row.index,i)) g.fillRect(left,1,width,row.height-2,edge);
             if (i) g.fillRect(left,0,1,row.height,edge);
             g.viewport(left,0,width,row.height).text(4,center(row.height,this.fontSize),
-                                                      cells[i]??"",ink,this.fontSize);
+                                                      cells[i]??"",this.ink,this.fontSize);
         }
     };
 }
@@ -255,7 +255,7 @@ export class ProgressBar extends Canvas {
     value=0;
     maximum=100;
     override onPaint:Canvas["onPaint"]=({graphics:g,width,height})=>{
-        g.fillRect(0,0,width,height,well);
+        g.fillRect(0,0,width,height,this.fill??well);
         g.fillRect(0,0,Math.round(width*clamp(this.value/Math.max(1,this.maximum),0,1)),height,focus);
     };
 }
@@ -266,9 +266,9 @@ export class SpinBox extends RangeControl {
     };
     override onPaint:Canvas["onPaint"]=({graphics:g,width,height,focused})=>{
         const y=center(height,this.fontSize),text=String(this.value);
-        g.fillRect(0,0,width,height,well);
+        g.fillRect(0,0,width,height,this.fill??well);
         g.text(5,y,"-",focused?focus:ink,this.fontSize);
-        g.text(Math.floor((width-g.measureText(text,this.fontSize))/2),y,text,ink,this.fontSize);
+        g.text(Math.floor((width-g.measureText(text,this.fontSize))/2),y,text,this.ink,this.fontSize);
         g.text(width-16,y,"+",focused?focus:ink,this.fontSize);
     };
 }
@@ -320,11 +320,11 @@ abstract class CalendarField extends Canvas {
     };
     override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
         const y=center(h,this.fontSize),field=Math.floor((w-22)/3);
-        g.fillRect(0,0,w,h,well);
+        g.fillRect(0,0,w,h,this.fill??well);
         for (let i=0;i<3;i++) {
             if (i===this.active && focused) g.fillRect(i*field,0,Math.max(0,field),h,accent);
-            g.text(i*field+3,y,this.label(i),ink,this.fontSize);
-            if (i) g.text(i*field-6,y,this.date?"-":":",ink,this.fontSize);
+            g.text(i*field+3,y,this.label(i),this.ink,this.fontSize);
+            if (i) g.text(i*field-6,y,this.date?"-":":",this.ink,this.fontSize);
         }
         const mid=Math.floor(h/2);
         g.text(w-17,mid-1,"+",focus,12);
@@ -350,7 +350,7 @@ export class ColorPicker extends ComboBox {
     get color():number { return colors[this.items[this.selectedIndex]]; }
     override onDrawRow=({graphics:g,text,height:h}:DrawRow)=>{
         g.fillRect(4,3,20,Math.max(0,h-6),colors[text]);
-        g.text(30,center(h,this.fontSize),text,ink,this.fontSize);
+        g.text(30,center(h,this.fontSize),text,this.ink,this.fontSize);
     };
 }
 
@@ -363,7 +363,7 @@ export class FontPicker extends ComboBox {
     get size():number { return this.sizes[this.selectedIndex]; }
     override onDrawRow=({graphics:g,text,index,height:h}:DrawRow)=>{
         const size=this.sizes[index];
-        g.text(4,center(h,size),text,ink,size);
+        g.text(4,center(h,size),text,this.ink,size);
     };
 }
 

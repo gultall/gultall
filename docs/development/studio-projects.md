@@ -199,6 +199,30 @@ A visual child's optional action field references that ID. Bind execute on
 a1 to a handler on the module's default class. Properties are JSON objects
 whose type-specific checks belong to the component registry.
 
+A form may include an `appearance` object, for example
+`{"fontSize":18,"foreground":"text","background":3163488}`. Child controls
+store each override directly in `properties`. Omit a key to inherit from the
+nearest ancestor that sets it. In TypeScript, assign the same fields on
+the form or control. Assign `undefined` to clear an override.
+
+```ts
+this.fontFamily = "JetBrains Mono NL";
+this.panel1.foreground = "focus";
+this.label1.foreground = 0x63e8c3;
+this.label1.bold = true;
+this.label1.foreground = undefined;
+```
+
+The system face is Source Sans 3. Unknown families fall back to it.
+JetBrains Mono NL uses one fixed cell per Unicode scalar. The default
+`fontSize` is 15 pixels and the range is 8–64. The toolkit synthesizes
+`bold` and `italic` from the shipped regular faces and draws `underline`
+and `strikethrough` using the same text advances. Colors accept integer
+RGB values from 0 to 0xffffff or the system names `window`, `field`,
+`text`, `accent` and `focus`. Without a color override the stock painter
+retains its own background, including transparent labels. Shape uses
+its existing `color` for the drawing.
+
 Use `place(files, symbols, {path, control, parent, index})` within one
 design. Pass IDs and the final zero-based index. Parent may be the design
 ID. Add a copy function returning fresh IDs for paste. It duplicates the
