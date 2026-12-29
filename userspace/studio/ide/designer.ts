@@ -1,54 +1,51 @@
-import {Application, SystemIcons, Button, Canvas, Label, TextBox, type PointerEvent} from "./ui.js";
+import {Application, Button, Canvas, Form, Panel, palette, type Graphics, type PointerEvent} from "./ui.js";
 import type {Workspace, Designer} from "./contract.js";
-import type {Control} from "./project.js";
-import {clickHandler} from "./handler.js";
+import type {Component, Control} from "./project.js";
+import {eventHandler} from "./handler.js";
 import {run} from "./run.js";
+import {arrange,container,contains,create,remove,size,sources,visual,type Item} from "./stock.js";
+import {glyph,toolbox} from "./toolstrip.js";
 
-type Tool="TextBox"|"Button";
 type Bounds=Control["bounds"];
-type Gesture={control:Control; resize:boolean; x:number; y:number; before:Bounds};
+type Gesture={control:Control; resize:boolean; x:number; y:number; before:Bounds; w:number; h:number};
 const clamp=(n:number,lo:number,hi:number)=>Math.max(lo,Math.min(n,hi));
-
-function create(ws:Workspace,type:Tool,bounds:Bounds):Control {
-    const {children,components,bindings}=ws.design;
-    const names=new Set(bindings.map(b=>b.handler));
-    function visit(items:Control[]) {
-        for (const child of items) {
-            names.add(child.name);
-            if (child.children) visit(child.children);
-        }
-    }
-    visit(children);
-    for (const c of components??[]) names.add(c.name);
-    const base=type[0].toLowerCase()+type.slice(1);
-    let n=1;
-    while (names.has(base+n)) n++;
-    return {id:ws.id(),type,name:base+n,bounds,anchors:["left","top"],
-            tabIndex:children.length,properties:{text:type==="Button"?"Button "+n:""}};
-}
 
 export function designer(active:()=>Workspace):Designer {
     const surface=new Canvas(40,0,0,460,320);
-    let selected:Control|undefined, gesture:Gesture|undefined;
-    let preview:Bounds|undefined, drop:Bounds|undefined, armed:Tool|undefined;
+    surface.accessibleName="Form design and component tray";
+    let selected:Component|undefined, gesture:Gesture|undefined;
+    let preview:Bounds|undefined, drop:Bounds|undefined, armed:string|undefined;
     let last:{id:string; x:number; y:number}|undefined;
-    let sx=0,sy=0;
+    let sx=0,sy=0,first=0;
     let sizing:{x:number;y:number;w:number;h:number}|undefined;
     let extent:[number,number]|undefined;
     const width=()=>extent?.[0]??active().design.size[0];
     const height=()=>(extent?.[1]??active().design.size[1])-24;
     const refresh=()=>surface.invalidate();
+    const components=()=>active().design.components??[];
+    const trayHeight=()=>components().length?34:0;
+    const pageHeight=()=>Math.max(0,surface.bounds.height-trayHeight());
+    const slots=()=>Math.max(1,Math.floor((surface.bounds.width-48)/120));
+    const slotWidth=()=>Math.max(1,Math.floor((surface.bounds.width-48)/slots()));
+    function trayScroll(index:number) {
+        first=clamp(index,0,components().length-slots());
+    }
     function restore(x:number,y:number) {
         cancel();
         sx=x;
         sy=y;
+        first=0;
     }
     function constrain() {
         sx=clamp(sx,0,width()+36-surface.bounds.width);
-        sy=clamp(sy,0,height()+60-surface.bounds.height);
+        sy=clamp(sy,0,height()+60-pageHeight());
     }
-    function select(control?:Control) {
+    function select(control?:Component) {
         selected=control;
+        if (selected && !visual(selected)) {
+            const i=components().indexOf(selected);
+            trayScroll(clamp(first,i-slots()+1,i));
+        }
         active().inspect(control);
         refresh();
     }
@@ -56,51 +53,82 @@ export function designer(active:()=>Workspace):Designer {
         sizing=extent=gesture=preview=drop=armed=last=undefined;
         refresh();
     }
-    function place(type:Tool,x:number,y:number,commit:boolean) {
-        const ws=active();
-        x+=sx-12;
-        y+=sy-36;
-        const w=width(), h=height();
-        drop=undefined;
-        if (x>=0 && y>=0 && x<w && y<h && w>=40 && h>=24) {
-            const cw=Math.min(w,type==="TextBox"?200:112),ch=Math.min(h,32);
-            drop=[Math.min(x,w-cw),Math.min(y,h-ch),cw,ch];
-            if (commit) {
-                const bounds=drop;
-                cancel();
-                try {
-                    const child=create(ws,type,bounds);
-                    ws.design.children.push(child);
-                    ws.changed();
-                    select(child);
-                    ws.status(child.name+" added");
-                } catch (e) {
-                    ws.status(String(e));
-                }
-            }
+    const measures=new Map<string,number>();
+    function items(g?:Graphics):Item[] {
+        try {
+            if (g) measures.clear();
+            return arrange(active().design,width(),height(),(s,n)=>{
+                const key=n+":"+s;
+                if (g) measures.set(key,g.measureText(s,n));
+                return measures.get(key)??0;
+            },selected,preview);
+        } catch {
+            // Invalid geometry or property data must not tear down Studio.
+            return [];
         }
-        refresh();
     }
-
-    function symbol(type:Tool|undefined,id:number,y:number) {
-        const item=new Button(id,6,y,96,32,type??"Pointer");
-        const icon=type==="TextBox"?SystemIcons.textBox:type==="Button"?SystemIcons.button:SystemIcons.pointer;
-        item.accessibleName=item.text;
-        item.hint=type?type+" · Drag to form or press Enter to insert":"Pointer · Select and move controls";
+    function added(child:Component) {
+        cancel();
+        const ws=active();
+        ws.changed();
+        select(child);
+        ws.status(child.name+" added");
+        if (ws.form instanceof Form) surface.focus();
+    }
+    function place(type:string,x:number,y:number,commit:boolean) {
+        const ws=active();
+        drop=undefined;
+        const info=palette[type];
+        if (info.nonvisual) {
+            if (commit && x>=0 && y>=0 && x<surface.bounds.width && y<surface.bounds.height) {
+                const c=create(ws,type);
+                (ws.design.components??=[]).push(c);
+                added(c);
+            }
+            return;
+        }
+        if (x<0 || y<0 || x>=surface.bounds.width || y>=pageHeight()) return refresh();
+        x+=sx-12; y+=sy-36;
+        const parent=container(items(),x,y);
+        const area=parent?.inner??{x:0,y:0,width:width(),height:height()};
+        if (!contains(area,x,y) || area.width<40 || area.height<24) return refresh();
+        if (parent?.model.type==="Splitter" && (parent.model.children?.length??0)>=2) {
+            if (commit) ws.status("Splitter already contains two controls");
+            return refresh();
+        }
+        const [w,h]=size(type),cw=Math.min(area.width,w),ch=Math.min(area.height,h);
+        const left=Math.min(x-area.x,area.width-cw),top=Math.min(y-area.y,area.height-ch);
+        drop=[area.x+left,area.y+top,cw,ch];
+        if (!commit) return refresh();
+        const model=create(ws,type);
+        const siblings=parent?(parent.model.children??=[]):ws.design.children;
+        const c:Control={...model,bounds:[left,top,cw,ch],anchors:["left","top"],tabIndex:siblings.length};
+        if (parent?.model.type==="TabControl") c.properties.page=parent.model.properties.selectedIndex??0;
+        siblings.push(c);
+        added(c);
+    }
+    function tool(type:string,id:number) {
+        const pointer=type==="Pointer";
+        const item=new Button(id,0,0,34,34,type);
+        item.accessibleName=type;
+        item.hint=pointer?"Pointer · Select and move controls":type+" · Drag to form or press Enter to insert";
         item.enabled=false;
         item.onPaint=({graphics:g,focused,width,height})=>{
-            const selected=item.enabled && armed===type;
-            g.fillRect(0,0,width,height,focused?0xffffff:selected?0x88ccff:0x41536b);
-            g.fillRect(2,2,width-4,height-4,selected?0x285482:0x25364b);
-            g.icon(Math.floor((width-14)/2),Math.floor((height-14)/2),icon,item.enabled);
+            const chosen=item.enabled && (armed??"Pointer")===type;
+            g.fillRect(0,0,width,height,focused?0xffffff:chosen?0x88ccff:0x41536b);
+            g.fillRect(2,2,width-4,height-4,chosen?0x285482:0x25364b);
+            glyph(g.viewport(8,8,18,18),type,item.enabled);
         };
-        return item;
-    }
-    function tool(type:Tool,id:number,y:number):Canvas {
-        const item=symbol(type,id,y);
+        if (pointer) {
+            item.onClick=cancel;
+            return item;
+        }
         item.onKeyDown=e=>{
-            if (!e.repeat && surface.visible && [28,57,96].includes(e.code))
-                place(type,28,52,true);
+            if (!e.repeat && surface.visible && [28,57,96].includes(e.code)) {
+                const target=items().find(i=>i.model===selected)?.inner;
+                const x=target?target.x-sx+18:28,y=target?target.y-sy+42:52;
+                place(type,x,y,true);
+            }
         };
         let pressed=false;
         item.onPointerDown=e=>{
@@ -122,19 +150,34 @@ export function designer(active:()=>Workspace):Designer {
         item.onPointerCancel=()=>{pressed=false;cancel();};
         item.onClick=()=>{
             if (!surface.visible) return;
+            if (palette[type].nonvisual) return place(type,0,0,true);
             cancel();
             armed=type;
             active().status("Click the form to add "+type);
         };
         return item;
     }
-    const pointer=symbol(undefined,43,82);
-    pointer.onClick=cancel;
-    const tools=[tool("TextBox",41,6),tool("Button",42,44),pointer];
-    surface.onPaint=({graphics:g,form,width:vw,height:vh})=>{
+    const tools=toolbox(tool,refresh);
+    function drawTray(g:Graphics,w:number) {
+        trayScroll(first);
+        g.fillRect(0,0,w,34,0x243549);
+        g.text(6,22,"<",0xffffff);
+        g.text(w-18,22,">",0xffffff);
+        components().slice(first,first+slots()).forEach((c,i)=>{
+            const width=slotWidth()-2;
+            const view=g.viewport(24+i*slotWidth(),3,Math.max(width,0),28);
+            view.fillRect(0,0,width,28,selected===c?0x295e98:0x162131);
+            glyph(view.viewport(4,5,18,18),c.type);
+            view.text(25,19,c.name,0xffffff,13);
+        });
+    }
+    surface.onPaint=({graphics,form,width:vw,height:total})=>{
         const ws=active();
         constrain();
         const w=width(),h=height();
+        const vh=Math.max(0,total-trayHeight());
+        if (trayHeight()) drawTray(graphics.viewport(0,vh,vw,34),vw);
+        const g=graphics.viewport(0,0,vw,vh);
         g.fillRect(0,0,vw,vh,0x101722);
         if (w<=0 || h<=0) return;
         const frame=g.viewport(9-sx,9-sy,w+6,h+30);
@@ -151,17 +194,23 @@ export function designer(active:()=>Workspace):Designer {
         if (w+36>vw) g.fillRect(Math.floor(sx*vw/(w+36)),vh-4,Math.max(6,Math.floor(vw*vw/(w+36))),4,0x779bbb);
         if (h+60>vh) g.fillRect(vw-4,Math.floor(sy*vh/(h+60)),4,Math.max(6,Math.floor(vh*vh/(h+60))),0x779bbb);
 
-        // Invoke only the stock painter with a local, clipped frame. No
-        // project modules, event bindings or arbitrary properties run here.
-        for (const c of ws.design.children) {
-            const [x,y,cw,ch]=c===selected && preview ? preview : c.bounds;
-            if (x>=w || y>=h || x+cw<=0 || y+ch<=0 || cw>0x7fffffff || ch>0x7fffffff) continue;
-            const view=page.viewport(x,y,cw,ch);
-            const control=c.type==="TextBox" ? new TextBox(1,0,0,cw,ch) :
-                c.type==="Button" ? new Button(1,0,0,cw,ch) : new Label(1,0,0,cw,ch);
-            control.text=typeof c.properties.text==="string" && c.properties.text || c.name;
-            control.onPaint?.({type:"paint",graphics:view,form,source:control,
-                               width:cw,height:ch,focused:c===selected});
+        const placements=items(g);
+        if (!placements.length && ws.design.children.some(c=>c.properties.visible!==false))
+            page.text(6,18,"Check control layout and properties",0xffb299);
+        for (const {model:c,control,bounds:b,clip} of placements) {
+            const {x,y,width:cw,height:ch}=b;
+            if (!clip.width || !clip.height || x>=sx+vw || y>=sy+vh || x+cw<=sx || y+ch<=sy) continue;
+            const view=page.clip(clip.x,clip.y,clip.width,clip.height).viewport(x,y,cw,ch);
+            if (control instanceof Panel || !control.onPaint || c.type==="Image") {
+                view.fillRect(0,0,cw,ch,0x54708d);
+                view.fillRect(1,1,Math.max(0,cw-2),Math.max(0,ch-2),0x1b2a3c);
+                glyph(view.viewport(4,4,18,18),c.type);
+                view.text(26,18,c.name,0xb1c7df,13);
+            }
+            try {
+                if (cw<=4096 && ch<=4096) control.onPaint?.({type:"paint",graphics:view,form,source:control,
+                                     width:cw,height:ch,focused:c===selected});
+            } catch {view.text(4,16,"Invalid "+c.type,0xffb299);}
             if (c===selected) view.fillRect(cw-10,ch-10,10,10,0x91d5ff);
         }
         if (drop) {
@@ -170,9 +219,33 @@ export function designer(active:()=>Workspace):Designer {
             page.fillRect(x+2,y+2,cw-4,ch-4,0x245680);
         }
     };
-
+    function editDefault(control:Component) {
+        const ws=active();
+        const event=palette[control.type]?.events?.[0];
+        if (!event) { ws.status(control.name+" has no default event"); return; }
+        try { eventHandler(ws,control,event,true); } catch (error) { ws.status(String(error)); }
+    }
+    function click(control:Component,e:PointerEvent) {
+        if (last?.id===control.id && Math.abs(e.x-last.x)+Math.abs(e.y-last.y)<=6) {
+            last=undefined;
+            editDefault(control);
+        } else {
+            const token=last={id:control.id,x:e.x,y:e.y};
+            Application.timer(active().form.peer,650,()=>{if (last===token) last=undefined;});
+        }
+    }
     surface.onPointerDown=e=>{
         if (e.code!==272) return;
+        if (trayHeight() && e.y>=pageHeight()) {
+            if (e.x<24 || e.x>=surface.bounds.width-24) {
+                trayScroll(first+(e.x<24?-1:1)); refresh();
+            } else {
+                const c=components()[first+Math.floor((e.x-24)/slotWidth())];
+                select(c);
+                if (c) click(c,e);
+            }
+            return;
+        }
         const x=e.x+sx-12,y=e.y+sy-36;
         if (x>=width()-4 && x<width()+6 && y>=height()-4 && y<height()+6) {
             cancel();
@@ -181,18 +254,23 @@ export function designer(active:()=>Workspace):Designer {
             return;
         }
         if (x<0 || y<0 || x>=width() || y>=height()) {select(); return;}
-        if (armed) {
-            place(armed,e.x,e.y,true);
+        if (armed) return place(armed,e.x,e.y,true);
+        const placements=items();
+        const hit=placements.reverse().find(p=>contains(p.clip,x,y));
+        select(hit?.model);
+        if (!hit) { last=undefined; return; }
+        const {model:control,parent,bounds:b}=hit;
+        const area=placements.find(item=>item.control===parent)?.inner;
+        const resize=x>=b.x+b.width-10 && y>=b.y+b.height-10;
+        // Automatic container layouts own position and (except FlowPanel)
+        // extent. Keep selection and double-clicks available in all modes.
+        if ((parent && parent.mode!=="free" && !(parent.mode==="flow" && resize)) ||
+            hit.control.align!=="none") {
+            click(control,e);
             return;
         }
-        const control=[...active().design.children].reverse().find(c=>{
-            const [l,t,w,h]=c.bounds;
-            return x>=l && y>=t && x<l+w && y<t+h;
-        });
-        select(control);
-        if (!control) { last=undefined; return; }
-        const [l,t,w,h]=control.bounds;
-        gesture={control,x:e.x,y:e.y,before:control.bounds,resize:x>=l+w-10 && y>=t+h-10};
+        gesture={control,x:e.x,y:e.y,before:control.bounds,resize,
+                 w:area?.width??width(),h:area?.height??height()};
     };
     function move(e:PointerEvent) {
         if (sizing) {
@@ -206,8 +284,8 @@ export function designer(active:()=>Workspace):Designer {
         if (!preview && Math.abs(dx)+Math.abs(dy)<3) return;
         const [x,y,w,h]=gesture.before;
         preview=gesture.resize ?
-            [x,y,clamp(w+dx,40,width()-x),clamp(h+dy,24,height()-y)] :
-            [clamp(x+dx,0,width()-w),clamp(y+dy,0,height()-h),w,h];
+            [x,y,clamp(w+dx,40,gesture.w-x),clamp(h+dy,24,gesture.h-y)] :
+            [clamp(x+dx,0,gesture.w-w),clamp(y+dy,0,gesture.h-h),w,h];
         refresh();
     }
     surface.onPointerMove=move;
@@ -231,18 +309,8 @@ export function designer(active:()=>Workspace):Designer {
             cancel();
             ws.changed();
             select(control);
-        } else if (control.type==="Button" && !resize) {
-            if (last?.id===control.id &&
-                Math.abs(e.x-last.x)+Math.abs(e.y-last.y)<=6) {
-                last=undefined;
-                try { clickHandler(ws,control); } catch (error) { ws.status(String(error)); }
-            } else {
-                // Gultall wall time has whole-second granularity. Application
-                // timers use the monotonic clock and expire with the form.
-                const click=last={id:control.id,x:e.x,y:e.y};
-                Application.timer(ws.form.peer,650,()=>{ if (last===click) last=undefined; });
-            }
-        } else last=undefined;
+        } else if (!resize) click(control,e);
+        else last=undefined;
     };
     function scrollBy(x:number,y:number) {
         if (gesture || sizing) return;
@@ -250,11 +318,39 @@ export function designer(active:()=>Workspace):Designer {
         constrain();
         refresh();
     }
-    surface.onWheel=e=>scrollBy(e.shift?-32*e.code:0,e.shift?0:-32*e.code);
+    surface.onWheel=e=>{
+        if (trayHeight() && e.y>=pageHeight()) {trayScroll(first-e.code);refresh();}
+        else scrollBy(e.shift?-32*e.code:0,e.shift?0:-32*e.code);
+    };
     surface.onKeyDown=e=>{
         if (e.code===1) cancel();
-        if (e.code===105 || e.code===106) scrollBy(e.code===105?-32:32,0);
-        if (e.code===103 || e.code===108) scrollBy(0,e.code===103?-32:32);
+        if (gesture || sizing) return;
+        const ws=active();
+        if (selected && e.code===111 && !e.repeat) {
+            if (remove(ws.design,selected)) {
+                cancel();
+                select();
+                ws.changed();
+            }
+        } else if (selected && [28,96].includes(e.code) && !e.repeat) {
+            editDefault(selected);
+        } else if (e.code===104 || e.code===109) {
+            const entries=sources(ws.design).slice(1) as Component[];
+            if (!entries.length) return;
+            const n=entries.length,i=selected?entries.indexOf(selected):-1;
+            select(entries[(n+i+(e.code===104?-1:1))%n]);
+        } else if (e.code===105 || e.code===106) {
+            const d=e.code===105?-1:1;
+            if (selected && !visual(selected)) {
+                const list=components(),i=list.indexOf(selected),j=clamp(i+d,0,list.length-1);
+                if (e.ctrl && j!==i) {
+                    list.splice(i,1);
+                    list.splice(j,0,selected);
+                    ws.changed();
+                }
+                select(list[j]);
+            } else scrollBy(d*32,0);
+        } else if (e.code===103 || e.code===108) scrollBy(0,e.code===103?-32:32);
     };
     return {surface,tools,select,run:()=>run(active()),refresh,restore,scroll:()=>[sx,sy]};
 }

@@ -1,5 +1,6 @@
 import type {Workspace} from "./contract.js";
-import type {Control,Design} from "./project.js";
+import type {Control,Component,Design} from "./project.js";
+import {sources} from "./stock.js";
 import {scan} from "./syntax.js";
 
 export function clickHandler(ws:Workspace,button:Control):void {
@@ -9,7 +10,7 @@ export function clickHandler(ws:Workspace,button:Control):void {
 // Navigate bound members by stable source ID. Use a masked, length-preserving
 // source for the fast starter-class path, so comments and quoted examples
 // can never be chosen as the insertion point.
-export function eventHandler(ws:Workspace,source:Control|Design,event:string,create:boolean):void {
+export function eventHandler(ws:Workspace,source:Component|Design,event:string,create:boolean):void {
     const {design,files}=ws;
     const path=ws.path.slice(0,ws.path.lastIndexOf("/")+1)+design.module;
     const text=files.get(path);
@@ -51,9 +52,9 @@ export function eventHandler(ws:Workspace,source:Control|Design,event:string,cre
     const base=source.name+"_"+event;
     let name=base;
     for (let i=2;masked.includes(name) || design.bindings.some(b=>b.handler===name) ||
-         design.children.some(c=>c.name===name);i++) name=base+i;
+         sources(design).some(c=>c.name===name);i++) name=base+i;
     const nl=text.includes("\r\n")?"\r\n":"\n";
-    const kind=event==="closing"?"ClosingEvent":event==="paint"?"Bound<import(\"gultall/ui\").PaintEvent>":
+    const kind=event==="tick"?"TickEvent":event==="closing"?"ClosingEvent":event==="paint"?"Bound<import(\"gultall/ui\").PaintEvent>":
         event.startsWith("pointer")||event==="wheel"?"Bound<import(\"gultall/ui\").PointerEvent>":
         event.startsWith("key")?"Bound<import(\"gultall/ui\").KeyEvent>":'Bound<{type:"'+event+'"}>';
     const before=text.slice(0,index)+nl+"    "+name+'(event: import("gultall/ui").'+kind+

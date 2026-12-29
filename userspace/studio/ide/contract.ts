@@ -1,5 +1,5 @@
 import type {Form, Canvas, KeyEvent, Rect} from "./ui.js";
-import type {Control, Design} from "./project.js";
+import type {Component, Design} from "./project.js";
 
 export interface Diagnostic {
     label:string;
@@ -23,7 +23,7 @@ export interface Workspace {
     changed():void;
     sourceChanged(path:string,text:string):void;
     selectedControl?():string|undefined;
-    inspect(control?:Control):void;
+    inspect(control?:Component):void;
     edit(path:string, position?:number):void;
     status(message:string):void;
     showError(message:string):void;
@@ -40,12 +40,12 @@ export interface CodeEditor {
     shortcuts(event:KeyEvent):boolean;
 }
 
-export type Tool="TextBox"|"Button";
+export type Toolbox=Canvas[] & {layout(area:Rect):void};
 export interface Designer {
     surface:Canvas;
-    tools:Canvas[];
+    tools:Toolbox;
     run():void;
-    select(control?:Control):void;
+    select(control?:Component):void;
     refresh():void;
     restore(x:number,y:number):void;
     scroll():[number,number];
