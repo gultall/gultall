@@ -1,6 +1,6 @@
 import {canonical, freshId, parseProject, projectActions, type Design, type Project} from "./project.js";
 import {palette} from "./palette.js";
-import {apply, changes, History, type Files} from "./history.js";
+import {apply, changes, History, type Carets, type Files} from "./history.js";
 import {Recovery, scan, type Choice} from "./recovery.js";
 
 declare const Rad:{
@@ -102,12 +102,12 @@ export class Session {
 
     // One call per gesture. Handler generation and rename can touch both
     // representations (and other modules) before publishing the transaction.
-    changed(path:string):void {
+    changed(path:string,carets?:Carets):void {
         const edits=changes(this.recorded,this.files);
         if (!edits.length) return;
         const docs=new Set(edits.map(([key])=>this.doc(key)));
         if (path) docs.add(this.doc(path));
-        this.history.push(docs,edits);
+        this.history.push(docs,edits,carets);
         this.advance();
     }
 
@@ -118,13 +118,15 @@ export class Session {
 
     canUndo(path:string):boolean { return this.history.can(this.doc(path),false); }
     canRedo(path:string):boolean { return this.history.can(this.doc(path),true); }
+    historyCaret?:{path:string;position:number};
     undo(path:string):boolean { return this.move(path,false); }
     redo(path:string):boolean { return this.move(path,true); }
 
     private move(path:string,redo:boolean):boolean {
         this.changed("");
-        return this.history.move(this.doc(path),redo,list=>{
+        return this.history.move(this.doc(path),redo,(list,carets)=>{
             this.accept(apply(this.files,list,redo));
+            this.historyCaret=carets && {path:carets.path,position:redo?carets.after:carets.before};
             this.advance();
         });
     }

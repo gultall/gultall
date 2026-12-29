@@ -121,7 +121,8 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
         }
         dismiss();
         if (!automatic || !/[.(,= ]$/.test(before)) return;
-        const code=scan(before).masked;
+        const {masked:code,maskedEnd}=scan(before);
+        if (maskedEnd) return;
         if (code.endsWith(".") && !/(?:^|[^$_\p{ID_Continue}])\d[\d_]*\.$/u.test(code) && !code.endsWith(".."))
             begin("complete");
         else if (/[,(]$/.test(code)) begin("signature");
@@ -135,7 +136,7 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
         const tail=/^[$_\p{ID_Continue}]*/u.exec(active!.after)![0];
         dismiss();
         editor.select(end-Array.from(prefix).length,end+Array.from(tail).length);
-        editor.replaceSelection(next);
+        editor.replaceSelection(next,end);
     }
     function move(to:number) {
         selected=Math.max(0,Math.min(matches.length-1,to));

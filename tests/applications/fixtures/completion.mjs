@@ -74,6 +74,9 @@ check(!paint().includes("form"));
 for(const input of ["// note","/* note","'hello",'"hello',"`hello","let n=12"]) {
     open(input);type(".");check(!requests.length);
 }
+for (const input of ['let s = "hello', 'let n = /* note', 'let s = // note', 'let s = `hello']) {
+    open(input);type(". (");check(!requests.length);
+}
 open("event");
 type(".");requests.shift().reply(entries);
 key(1);key(14);type(".");

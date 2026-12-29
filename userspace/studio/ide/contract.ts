@@ -21,7 +21,7 @@ export interface Workspace {
     id():string;
     save():void;
     changed():void;
-    sourceChanged(path:string,text:string):void;
+    sourceChanged(path:string,text:string,before:number,after:number):void;
     selectedControl?():string|undefined;
     inspect(control?:Component):void;
     edit(path:string, position?:number):void;
@@ -36,6 +36,7 @@ export interface CodeEditor {
     diagnostics(items:Diagnostic[]):void;
     reset():void;
     focus():void;
+    restoreCaret(file:string,position:number):void;
     hide():void;
     shortcuts(event:KeyEvent):boolean;
 }

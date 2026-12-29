@@ -77,9 +77,10 @@ def exercise(worker):
     assert body['text']['detail'] == 'string' and body['onChange']['kind'] == 'event'
     assert body['focus']['kind'] == 'method'
     bools = choices('let active:boolean = ')
+    assert set(list(bools)[:2]) == {"true", "false"}
     assert bools['true']['recommended'] and bools['false']['recommended']
-    assert {'"cat"', '"dog"'} <= choices('let pet:"cat"|"dog" = ').keys()
-    assert {'Day.Mon', 'Day.Tue'} <= choices('enum Day{Mon,Tue}; let day:Day = ').keys()
+    assert set(list(choices('let pet:"cat"|"dog" = '))[:2]) == {'"cat"', '"dog"'}
+    assert set(list(choices('enum Day{Mon,Tue}; let day:Day = '))[:2]) == {'Day.Mon', 'Day.Tue'}
     db[FORM] = SOURCE
     assert request('definition', '= hel')['items'][0]['offset'] == members[1]['offset']
     db[FORM] = SOURCE.replace('helper(5)', '42')

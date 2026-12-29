@@ -168,6 +168,10 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         }
     }
     function focus() { editor.focus(); }
+    function restoreCaret(file:string,position:number) {
+        if (path===file) editor.select(position,position);
+        else states.set(file,[position,position,0,0]);
+    }
     function editEvent(create:boolean) {
         const ws=host(),item=object(),name=eventNames[events.selectedIndex];
         if (ws && item && name) eventHandler(ws,item,name,create);
@@ -188,7 +192,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     editor.onChange=()=>{
         serial++;
         if (mode==="results") shelf("none");
-        host()?.sourceChanged(path,raw());
+        host()?.sourceChanged(path,raw(),editor.beforeEdit,editor.selectionCaret);
         hints.changed();
     };
     function show(items:Result[],choose:(i:number)=>void) {
@@ -347,5 +351,5 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         apply.setBounds(x+usable,top,81,24);
         close.setBounds(x+usable+81,top,28,24);
     }
-    return {controls,layout,open,hide,focus,diagnostics,shortcuts,reset(){hide();hints.clear();states.clear();editor.text="";}};
+    return {controls,layout,open,hide,focus,restoreCaret,diagnostics,shortcuts,reset(){hide();hints.clear();states.clear();editor.text="";}};
 }

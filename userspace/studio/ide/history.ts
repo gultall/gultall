@@ -22,7 +22,10 @@ export function apply(files:Files,list:Change[],forward:boolean):Files {
     return result;
 }
 
+// These are normalized editor scalar positions, independent of disk EOLs.
+export type Carets={path:string;before:number;after:number};
 interface Transaction {
+    carets?:Carets;
     documents:Set<string>;
     list:Change[];
     cost:number;
@@ -37,7 +40,7 @@ export class History {
     private previous:Transaction[]=[];
     private future:Transaction[]=[];
 
-    push(documents:Set<string>,list:Change[]):void {
+    push(documents:Set<string>,list:Change[],carets?:Carets):void {
         if (!list.length) return;
         // Invalidate dependent redo steps too, including multi-document edits.
         const blocked=new Set(documents);
@@ -48,7 +51,7 @@ export class History {
             this.future.splice(i,1);
         }
         const cost=list.reduce((sum,[,a,b])=>sum+(a?.length??0)+(b?.length??0),0);
-        this.previous.push({documents,list,cost});
+        this.previous.push({documents,list,cost,carets});
         // Bound old revisions independently of active/dirty buffers. Retain at
         // least the latest edit even when a large paste exhausts the budget.
         let total=this.previous.reduce((sum,t)=>sum+t.cost,0);
@@ -73,12 +76,12 @@ export class History {
         return this.index(redo?this.future:this.previous,path)>=0;
     }
 
-    move(path:string,redo:boolean,accept:(list:Change[])=>void):boolean {
+    move(path:string,redo:boolean,accept:(list:Change[],carets?:Carets)=>void):boolean {
         const from=redo?this.future:this.previous;
         const to=redo?this.previous:this.future;
         const i=this.index(from,path);
         if (i<0) return false;
-        accept(from[i].list);
+        accept(from[i].list,from[i].carets);
         to.push(...from.splice(i,1));
         return true;
     }
