@@ -201,7 +201,8 @@ after a conflicting replacement. Programs editing files in place coordinate
 those writes externally. Load and save APIs and ownership rules are in the
 [Rust library](../../userspace/libraries/settings.rs) and [C header](../../userspace/libraries/settings.h).
 
-Editor loads its C, JSON, and Lua TextMate grammars from
+Editor loads its C, JSON, Lua, Python, JavaScript and TypeScript TextMate
+grammars from
 `/usr/share/editor/grammars/` on the system volume. Licensing notices live
 at `/usr/share/licenses/editor-grammars/` and
 `/usr/share/licenses/oniguruma/`. [Editor syntax](../development/syntax-highlighting.md)

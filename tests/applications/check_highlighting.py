@@ -53,6 +53,14 @@ local greeting = [==[
 ]==]
 print("Lua syntax verified")
 '''
+TS = b"""interface Box<T> { value: T }
+/*
+type Name = Box<string>;
+*/
+const n: number = 42;
+const msg: string = "hi";
+"""
+DTS = b"export declare function wrap<T>(value: T): Box<T>;\n"
 LARGE = b"int row = 42;\n" * 40_000
 OVERLONG = b"int " + b"x" * 5000 + b"\n"
 CHECK = b"""cd /home/user || exit 1
@@ -77,6 +85,7 @@ def stage(disk, output):
     acl.write_bytes(acl_value(False, 0o644, owner=account_ids(volume)["user"].bytes))
     commands = []
     for name, text in (("syntax.c", C), ("syntax.jsonc", JSON), ("syntax.lua", LUA),
+                       ("syntax.ts", TS), ("generated.d.ts", DTS),
                        ("large.c", LARGE), ("overlong.c", OVERLONG), ("syntax-check.sh", CHECK)):
         fixture = output / name
         fixture.write_bytes(text)
@@ -89,7 +98,7 @@ def stage(disk, output):
     replace_partition(disk, data, volume)
 
 
-def colors(screen, label, expected, absent=(), *, y=28, height=190, bottom=False):
+def colors(screen, label, expected, absent=(), *, y=48, height=190, bottom=False):
     def matches(image):
         origin = editor_origin(image)
         if origin is None:
@@ -107,7 +116,9 @@ def colors(screen, label, expected, absent=(), *, y=28, height=190, bottom=False
 
 def select_syntax(screen, index):
     screen.chord("alt", "v")
-    for _ in range(index):
+    screen.key("down")  # Highlight
+    screen.key("right")
+    for _ in range(index - 1):
         screen.key("down")
     screen.key("ret")
 
@@ -126,15 +137,39 @@ def verify(guest, disk, output):
     launch_terminal(screen)
     terminal = active_application(screen, (512, 288), "syntax-terminal")
 
+    open_editor(screen, "syntax.ts")
+    tokens = (KEYWORD, COMMENT, NAME, NUMBER, STRING)
+    colors(screen, "typescript-highlighting", tokens)
+    select_syntax(screen, 2)
+    colors(screen, "typescript-plain", (INK,), tokens)
+    select_syntax(screen, 1)
+    colors(screen, "typescript-automatic", tokens)
+    screen.chord("ctrl", "end")
+    type_text(guest, "/*")
+    screen.chord("ctrl", "s")
+    wait_file(guest, disk, output, f"{HOME}/syntax.ts", TS + b"/*")
+    screen.chord("alt", "f4")
+    terminal_focus(screen, terminal)
+
+    open_editor(screen, "generated.d.ts")
+    colors(screen, "typescript-declaration", (KEYWORD, NAME))
+    screen.chord("ctrl", "n")
+    type_text(guest, "M")
+    select_syntax(screen, 8)
+    colors(screen, "typescript-untitled", (NAME,))
+    screen.chord("ctrl", "z")
+    screen.chord("alt", "f4")
+    terminal_focus(screen, terminal)
+
     open_editor(screen, "syntax.c")
     colors(screen, "c-highlighting", (KEYWORD, COMMENT, STRING))
     screen.key("down")
     screen.chord("shift", "right")
     screen.chord("shift", "right")
     screen.key("delete")
-    colors(screen, "c-delimiter-removed", (NUMBER,), (COMMENT,), y=70, height=19)
+    colors(screen, "c-delimiter-removed", (NUMBER,), (COMMENT,), y=94, height=19)
     screen.chord("ctrl", "z")
-    colors(screen, "c-delimiter-restored", (COMMENT,), (NUMBER,), y=70, height=19)
+    colors(screen, "c-delimiter-restored", (COMMENT,), (NUMBER,), y=94, height=19)
     select_syntax(screen, 2)
     colors(screen, "c-plain-override", (INK,), (KEYWORD, COMMENT, STRING))
     select_syntax(screen, 1)

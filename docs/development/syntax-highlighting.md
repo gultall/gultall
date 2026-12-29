@@ -1,18 +1,25 @@
 # TextMate highlighting in Editor
 
 Editor detects C source and headers from `.c` and `.h`, JSON from
-`.json` and `.jsonc`, Lua from `.lua`, Python from `.py`, and JavaScript from `.js`. Detection uses the final path
-component and ignores ASCII case. View offers Automatic Syntax, Plain Text,
-C, JSON, Lua, Python and JavaScript.
+`.json` and `.jsonc`, Lua from `.lua`, Python from `.py`, JavaScript from
+`.js` and `.mjs`, and TypeScript from `.ts` (including `.d.ts`). Detection
+uses the final path component and ignores ASCII case. View → Highlight
+offers Automatic, Plain Text and each supported language.
 An override applies to the current document and survives Save As. Opening
 another document or choosing New restores automatic detection. The status
 line shows the active syntax or reports that syntax is unavailable.
 
 The grammar files ship in `/usr/share/editor/grammars/` on the
-read-only system volume. Their provenance and license notices are
+read-only system volume. The third-party grammars and their license notices are
 [recorded with the grammars](../../vendor/textmate-grammars/README.md).
 The image installs those notices and the regex engine notice under
 `/usr/share/licenses/`.
+
+Gultall’s [TypeScript grammar](../../config/editor/grammars/TypeScript.tmLanguage.json)
+adapts its bundled JavaScript grammar under the [Apache 2.0 license](../../LICENSE).
+It recognizes declaration names, primitive types and capitalized identifiers
+such as generic type parameters lexically. It does not resolve symbols or
+invoke the TypeScript compiler.
 
 ## Engine and grammar compatibility
 

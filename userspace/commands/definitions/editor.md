@@ -30,8 +30,9 @@ descriptions appear in the preview. Saving writes the source bytes.
 Save As suggests `.md` for a Markdown document.
 
 Editor highlights C source and headers (`.c`, `.h`), JSON (`.json`,
-`.jsonc`), Lua (`.lua`), Python (`.py`) and JavaScript (`.js`, `.mjs`) by
-filename. The status line shows the current syntax. Choose a language or
+`.jsonc`), Lua (`.lua`), Python (`.py`), JavaScript (`.js`, `.mjs`) and TypeScript
+(`.ts`, including `.d.ts`) by filename. TypeScript highlighting works without
+a project and does not compile or run your code. The status line shows the current syntax. Choose a language or
 **Plain Text** under **View → Highlight** to override it for the open
 document. **Automatic** restores filename detection.
 When highlighting is unavailable, Editor shows Plain Text and you can
