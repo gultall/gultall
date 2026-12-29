@@ -33,8 +33,11 @@ replace a selected match and advance.
 ### Completion and call tips
 
 In a Button click handler, type `event.` and look for `form` and `source` beside
-the caret. Type `f` to filter the list. Press Tab or Enter to accept the
-highlighted name, then type a period again to see form members. Choose an
+the caret. Studio starts preparing TypeScript when you open a project.
+If the list takes longer than 150 ms, **Loading suggestions…** appears
+near the caret. You can keep typing while it loads. Type `f` to filter the list.
+Press Tab or Enter to accept the highlighted name, then type a period again
+to see form members. Choose an
 item by clicking it or moving with the arrows, Page Up and Page Down.
 Escape dismisses the list without changing the text. The list keeps focus
 in the editor. Each icon indicates a symbol kind and the footer spells out
@@ -66,11 +69,15 @@ form source. Source highlighting is lexical and handles unfinished comments
 and strings. It treats template literals as a single string.
 
 Requests run one at a time. A serialized snapshot can occupy at most 24 MiB
-and a reply at most 1 MiB. Check lists up to 256 results. The worker starts
-warming on the first entry into Code. A newer queued request supersedes an
-older queued request. A transport failure restarts the worker on the next
-request. The editor caches six recent lists keyed by the document,
-surrounding source and remaining project files.
+and a reply at most 1 MiB. Check lists up to 256 results. After the project
+trust decision, the worker starts asynchronously with a snapshot of the
+project, even in Design.
+This step analyzes source as data in both trusted and restricted projects.
+A newer queued request supersedes an older queued request. If the worker
+connection fails, the editor retries a completion or signature request once
+while the original context is still active. Moving away or pressing Esc
+discards pending suggestions. The editor caches six recent lists keyed by
+the document, surrounding source and remaining project files.
 
 Run the static worker and handler tests with the bootstrap QuickJS binary
 and the SDK staging directory containing both the compiler and compiled IDE.

@@ -302,6 +302,7 @@ function load(root:string,create:boolean):boolean {
     if (!trust.open(created,()=>promptTrust(owner,trust.location))) return false;
     current=new Studio(session,trust);
     current.open(session.forms[0]??session.modules[0]);
+    editor.warm(session.project.manifest.entry);
     try { remember(root); }
     catch { status("Project opened. Could not update recent projects."); }
     return true;
