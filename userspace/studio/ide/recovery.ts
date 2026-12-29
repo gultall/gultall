@@ -1,3 +1,4 @@
+import {decodeAsset,encodeAsset} from "./assets.js";
 import {canonical} from "./project.js";
 import {apply, changes, type Files, type Change} from "./history.js";
 
@@ -7,14 +8,14 @@ declare const Rad:{
     record(root:string,name:string):string|null;
     directory(path:string,ensure:boolean):boolean;
     scan(root:string,read:(path:string,value:string|ArrayBuffer)=>void):void;
-    save(root:string,path:string,previous:string|null,text:string|null):void;
+    save(root:string,path:string,previous:string|ArrayBuffer|null,text:string|ArrayBuffer|null):void;
 };
 
 export type Choice=(summary:string)=>"restore"|"discard"|"cancel";
 
 export function scan(root:string):Files {
     const result:Files=new Map();
-    Rad.scan(root,(path,value)=>result.set(path,typeof value==="string"?value:""));
+    Rad.scan(root,(path,value)=>result.set(path,typeof value==="string"?value:encodeAsset(value)));
     return result;
 }
 
@@ -30,9 +31,9 @@ interface Generation {
 const marker=".studio-saving";
 
 function writable(path:string):boolean {
-    return canonical(path) && !path.startsWith("assets/") && !path.startsWith("build/") &&
+    return canonical(path) && !path.startsWith("build/") &&
         !path.split("/").some(p=>p.startsWith(".")) &&
-        (path.endsWith(".ts") || /^forms\/.+\.form\.json$/.test(path) ||
+        (path.startsWith("assets/") || path.endsWith(".ts") || /^forms\/.+\.form\.json$/.test(path) ||
          /^controls\/.+\.control\.json$/.test(path));
 }
 
@@ -65,7 +66,10 @@ export function write(root:string,[path,before,after]:Change):void {
     if (!writable(path)) throw Error("Invalid source path: "+path);
     try {
         if (path.startsWith("forms/") && before===null) Rad.directory(root+"/forms",true);
-        Rad.save(root,path,before,after);
+        if (path.startsWith("assets/")) {
+            if (before===null) Rad.directory(root+"/assets",true);
+            Rad.save(root,path,before===null?null:decodeAsset(before),after===null?null:decodeAsset(after));
+        } else Rad.save(root,path,before,after);
     } catch (e) {
         throw Error(path+": "+String(e));
     }

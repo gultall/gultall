@@ -9,6 +9,13 @@ const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(n,max));
 
 export interface Bitmap { width:number; height:number; pixels:ArrayBuffer }
 
+declare const NativeWindow:{decodeImage(bytes:ArrayBuffer):Bitmap};
+export function decodeImage(bytes:Uint8Array):Bitmap {
+    const data=bytes.byteOffset===0 && bytes.byteLength===bytes.buffer.byteLength &&
+        bytes.buffer instanceof ArrayBuffer?bytes.buffer:bytes.slice().buffer;
+    return NativeWindow.decodeImage(data);
+}
+
 // Take a copy at ingress: the caller may mutate or transfer their buffer
 // between assignment and the next paint.
 function snapshot({width,height,pixels}:Bitmap):Bitmap {

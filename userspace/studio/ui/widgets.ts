@@ -23,6 +23,7 @@ export class Label extends Canvas {
 export class Button extends Label {
     override tabStop=true;
     primary=false;
+    redraw() {this.refresh();}
     private pressed=false;
     onClick?:(event:Bound<{type:"click"}>)=>void;
     constructor(id:number,x:number,y:number,width:number,height:number,text="",flags=0) {

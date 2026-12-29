@@ -103,6 +103,11 @@ done:;
     return rc;
 }
 
+static const char *save_bytes(JSContext *ctx, size_t *size, JSValueConst value) {
+    return JS_IsString(value) ? JS_ToCStringLen(ctx, size, value)
+        : (const char *)JS_GetArrayBuffer(ctx, size, value);
+}
+
 static JSValue save(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
     size_t n, m, before = 0, after = 0;
     const char *root = JS_ToCStringLen(ctx, &n, args[0]);
@@ -114,8 +119,8 @@ static JSValue save(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
         result = JS_ThrowTypeError(ctx, "invalid source path");
         goto done;
     }
-    if (!JS_IsNull(args[2]) && !(previous = JS_ToCStringLen(ctx, &before, args[2]))) goto done;
-    if (!JS_IsNull(args[3]) && !(text = JS_ToCStringLen(ctx, &after, args[3]))) goto done;
+    if (!JS_IsNull(args[2]) && !(previous = save_bytes(ctx, &before, args[2]))) goto done;
+    if (!JS_IsNull(args[3]) && !(text = save_bytes(ctx, &after, args[3]))) goto done;
     /* Refuse generations or source files too large to read back. */
     if (after > 64 * 1024 * 1024) {
         result = JS_ThrowRangeError(ctx, "%s exceeds 64 MiB", relative);
@@ -130,8 +135,8 @@ static JSValue save(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
         ? failure(ctx, relative) : JS_UNDEFINED;
     free(path);
 done:
-    JS_FreeCString(ctx, text);
-    JS_FreeCString(ctx, previous);
+    if (JS_IsString(args[3])) JS_FreeCString(ctx, text);
+    if (JS_IsString(args[2])) JS_FreeCString(ctx, previous);
     JS_FreeCString(ctx, relative);
     JS_FreeCString(ctx, root);
     return result;
@@ -139,7 +144,7 @@ done:
 
 /* Private IDE recovery records use the same no-follow and checked UTF-8
  * semantics as source files. Missing is distinct from unreadable. */
-static JSValue record(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+static JSValue record(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args, int binary) {
     const char *root = JS_ToCString(ctx, args[0]);
     const char *leaf = root ? JS_ToCString(ctx, args[1]) : NULL;
     JSValue result = JS_EXCEPTION;
@@ -165,6 +170,7 @@ static JSValue record(JSContext *ctx, JSValueConst self, int argc, JSValueConst 
         result = JS_ThrowRangeError(ctx, "recovery record exceeds 64 MiB");
     else if (!(bytes = malloc(info.bytes + 1))) result = JS_ThrowOutOfMemory(ctx);
     else if (transfer(file, bytes, info.bytes, false)) result = failure(ctx, path);
+    else if (binary) result = JS_NewArrayBufferCopy(ctx, (uint8_t *)bytes, info.bytes);
     else result = utf8(ctx, bytes, info.bytes, path);
 done:
     if (file >= 0) gultall_handle_close(file);
@@ -188,7 +194,8 @@ static JSValue location(JSContext *ctx, JSValueConst self, int argc, JSValueCons
 static int run(JSContext *ctx, int argc, char **argv) {
     static const JSCFunctionListEntry methods[] = {
         JS_CGETSET_DEF("home", home, NULL),
-        JS_CFUNC_DEF("record", 2, record),
+        JS_CFUNC_MAGIC_DEF("record", 2, record, 0),
+        JS_CFUNC_MAGIC_DEF("asset", 2, record, 1),
         JS_CFUNC_DEF("location", 1, location),
         JS_CFUNC_DEF("save", 4, save),
     };

@@ -10,6 +10,7 @@ from toolchain.native_toolchain import command
 SHELL = Path(__file__).resolve().parents[2] / "userspace/commands/hosted/qjs.c"
 DEBUG = SHELL.with_name("qjs_debug.c")
 APP = SHELL.parents[2] / "libraries/qjs_app.c"
+DECODER = APP.with_name("image_decode.c")
 WINDOW = APP.with_name("qjs_window.c")
 CANVAS = APP.with_name("qjs_canvas.c")
 RAD = SHELL.with_name("rad.c")
@@ -17,6 +18,7 @@ STUDIO = SHELL.with_name("app-studio.c")
 RUNNER = SHELL.with_name("rad-runner.c")
 VALIDATOR = SHELL.parents[2] / "studio/package.js"
 INPUTS = (Path(__file__), SHELL, DEBUG, DEBUG.with_suffix(".h"), APP, APP.with_suffix(".h"), APP.with_name("ui.h"),
+          DECODER, DECODER.with_suffix(".h"), *APP.parents[2].glob("vendor/wuffs/*.c.gz"),
           WINDOW, WINDOW.with_suffix(".h"), CANVAS, CANVAS.with_suffix(".h"),
           RAD, STUDIO, RAD.with_name("rad_project.h"), STUDIO.with_name("studio_run.h"),
           *(RAD.with_name(h + ".h") for h in ("launch", "input", "diagnostic", "native_file")),
@@ -45,10 +47,13 @@ def build(source, work, cc, root, console, lines, install_binary):
     window, canvas = work / "qjs_window.o", work / "qjs_canvas.o"
     for unit, obj in ((WINDOW, window), (CANVAS, canvas)):
         command([*flags, "-DGULTALL_CONSOLE_APP", "-c", unit, "-o", obj])
-    command(["llvm-ar", "rcs", root / "usr/lib/libqjs_window.a", window, canvas])
+    decoder = work / "image_decode.o"
+    command([*flags, "-DGULTALL_IMAGE_HOST", "-I", work.parent.parent / "wuffs",
+             "-include", "stdlib.h", "-c", DECODER, "-o", decoder])
+    command(["llvm-ar", "rcs", root / "usr/lib/libqjs_window.a", window, canvas, decoder])
     shutil.copyfile(WINDOW.with_suffix(".h"), root / "usr/include/qjs_window.h")
     ui = work.parent.parent / "libgultall_ui.so.1.elf"
-    native = [window, canvas, host, library, ui]
+    native = [window, canvas, decoder, host, library, ui]
     target = work / "qjs"
     # Keep the upstream shell's 1 MiB recursion budget and reserve equal
     # space for native callbacks and startup on a demand-paged stack.

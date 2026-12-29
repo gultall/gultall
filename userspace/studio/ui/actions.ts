@@ -1,7 +1,7 @@
 import type {Form,CommandPopup} from "./forms.js";
 import {Canvas,SystemIcons as icons,type SystemIcon,type Graphics,type KeyEvent,
         type PointerEvent,type Rect} from "./graphics.js";
-import {TextBox} from "./widgets.js";
+import {TextBox,type Button} from "./widgets.js";
 import {Clipboard} from "./clipboard.js";
 
 export interface Shortcut {
@@ -23,11 +23,14 @@ export interface ActionOptions {
     available?:()=>boolean;
 }
 
+export interface ExecuteEvent {source:Action;form:Form;type:"execute"}
+
 export class Action {
+    onExecute?:(event:ExecuteEvent)=>void;
     private state:ActionOptions;
     private readonly views=new Set<()=>void>();
     private running=false;
-    constructor(options:ActionOptions) { this.state={...options}; }
+    constructor(options:ActionOptions,private readonly owner?:Form) { this.state={...options}; }
 
     get text() {return this.state.text;}
     set text(value:string) {this.update({text:value});}
@@ -59,9 +62,31 @@ export class Action {
     execute():boolean {
         if (this.running || !this.visible || !this.enabled) return false;
         this.running=true;
-        try {this.state.execute();} finally {this.running=false;}
+        let suspended=false;
+        try {
+            const result:unknown=this.owner && this.onExecute?
+                this.onExecute.call(this.owner,{source:this,form:this.owner,type:"execute"}):
+                this.state.execute();
+            if (result instanceof Promise) {
+                suspended=true;
+                result.finally(()=>{this.running=false;});
+            }
+        } finally {if (!suspended) this.running=false;}
         return true;
     }
+}
+
+export function bindAction(button:Button,action:Action) {
+    const update=()=>{
+        button.text=action.text;
+        button.hint=action.hint;
+        button.visible=action.visible;
+        button.enabled=action.enabled;
+        button.redraw();
+    };
+    action.subscribe(update);
+    update();
+    button.onClick=()=>{action.execute();};
 }
 
 // Route a shared command once, regardless of how many views are bound.

@@ -61,7 +61,7 @@ export function designer(active:()=>Workspace):Designer {
                 const key=n+":"+s;
                 if (g) measures.set(key,g.measureText(s,n));
                 return measures.get(key)??0;
-            },selected,preview);
+            },selected,preview,active().files);
         } catch {
             // Invalid geometry or property data must not tear down Studio.
             return [];
