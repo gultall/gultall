@@ -38,3 +38,51 @@ const partial='const value: number = 5; /*🐻\nunclosed';
 const result=scan(partial);
 check(result.masked.length===partial.length && result.spans.length===4);
 check(!result.masked.includes("unclosed") && scan(partial+"*/ helper").masked.endsWith("helper"));
+
+// The host returns integer cells. Exercise the same geometry at two sizes
+// with a tab, a non-BMP scalar, a scrolled tail and an off-screen error.
+const {SourceEditor,scalar}=await import(scriptArgs[1]+"/gultall/syntax.js");
+const {Graphics}=await import(scriptArgs[1]+"/gultall/ui.js");
+const {Output}=await import(scriptArgs[1]+"/gultall/output.js");
+const editor=new SourceEditor(1,0,0,150,80);
+const input="\n".repeat(12)+"\t🐝iw"+"w".repeat(30);
+editor.text=input;
+check(scalar("A\r\n🐝iw",5)===3);
+for (const cell of [8,10]) {
+    const draws=[];
+    const graphics=new Graphics((...args)=>{draws.push(args);return args[0]===9?cell:0;},0,0,150,80);
+    const paint=()=>editor.onPaint({graphics,width:150,height:80,focused:true});
+    editor.select(14,16);
+    editor.marks=[{start:14,end:16,label:"TS2322"}];
+    paint();
+    const {x,y,height}=editor.caretRect();
+    check(x===16+2*cell+7*cell && y>=0 && y+height<80);
+    check(editor.hintAt(x-cell,y)==="TS2322");
+    check(draws.some(d=>d[0]===8 && d[10]==="13"));
+    check(draws.some(d=>d[0]===0 && d[1]===0x22549b && d[4]===2*cell));
+    check(draws.some(d=>d[0]===1 && d[1]===0xff6675 && d[2]===x-2*cell));
+    editor.onPointerDown({code:272,x:x-cell,y});
+    check(editor.selectionCaret===15);
+    editor.select(46,46);
+    paint();
+    const tail=editor.caretRect();
+    check(editor.leftOffset>0 && tail.x<150);
+    editor.onPointerDown({code:272,x:tail.x-2*cell,y:tail.y});
+    check(editor.selectionCaret===44);
+    editor.select(0,0);
+    paint();
+}
+const output=new Output(2,0,0,180,80);
+output.invalidate=()=>{};
+let jumped;
+output.jump=item=>jumped=item.path;
+output.record("file.ts:22:4: log only");
+output.report([{path:"one.ts",label:"Error"},{path:"two.ts",label:"Warning",warning:true}],3);
+output.onKeyDown({code:108});
+output.onKeyDown({code:28});
+check(jumped==="two.ts" && output.accessibleName==="Warning");
+output.onPointerDown({code:272,y:2});
+check(jumped==="one.ts" && !output.stale(3) && output.stale(4));
+jumped=undefined;
+output.onPointerDown({code:272,y:48});
+check(!jumped && !output.items.some(i=>i.path==="file.ts"));

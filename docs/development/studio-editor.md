@@ -66,3 +66,35 @@ return to the click handler twice. Inspect the second button's events.
 Verify that only one handler exists. Toggle F12 and visit main.ts before
 returning to check unsaved text and caret retention. Try both choices in
 the rename prompt with Undo between trials.
+
+## Compiler diagnostics
+
+Ctrl+F7 checks the current buffers in Code view. F5 saves all files before
+building. Both commands use structured source spans and show up to 256
+diagnostics in Output, with the first row selected. Use arrows and Enter
+or click a row to jump to the highlighted span. F8 and Shift+F8 move to the
+next and previous diagnostics. Ctrl+F8 reads the selected message in a dialog.
+Hover over a marked line to read the message. Errors use a red gutter marker
+and squiggle. Warnings use amber. Plain log entries do not open files.
+Editing invalidates the results. Run Check again after making corrections.
+
+The line-number gutter, source text, selection, pointer hit tests and popup
+anchor share the same fixed-cell geometry. The system JetBrains Mono NL face
+uses one cell per scalar, even for a missing glyph. Tabs advance to the next
+multiple of four cells. The public Graphics helpers `cellWidth(size)` and
+`cellText(x, baseline, text, color, size)` use the same integer advance.
+Native clients use `PUI_CELL_WIDTH` and `PUI_CELL_TEXT` during canvas paint.
+The size is 8–64 pixels. Expand tabs before drawing.
+
+The IDE requests structured failures from the installed rad CLI with the
+private `--studio-build` invocation. Normal command output is unchanged.
+Both the compiler worker and the build pipe bound replies to 1 MiB.
+
+Run the guest test with a stock image. It places a TypeScript fixture in
+the user's home on a disposable image, creates a project with rad and checks
+two files with a tab and a non-BMP character before each error. It repairs
+both spans by typing in the IDE, verifies the saved bytes and launches the app.
+
+```sh
+PYTHONPATH=.:tools python3 tests/applications/check_studio_diagnostics.py build/gultall-system.img build/diagnostics --accel tcg
+```
