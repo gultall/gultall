@@ -1,19 +1,20 @@
 {
   "scopeName": "source.ts",
   "patterns": [
+    { "match": "\\b(function|class|interface|type|enum|namespace|module)\\s+([\\w$]+)|(\\b(?:abstract|accessor|as|asserts|async|await|break|case|catch|class|const|continue|debugger|declare|default|delete|do|else|export|extends|finally|get|implements|infer|interface|is|keyof|for|from|function|if|import|in|instanceof|let|module|namespace|new|of|out|override|private|protected|public|readonly|return|satisfies|set|static|super|switch|this|throw|try|type|typeof|unique|using|var|while|with|yield)\\b|=>)|(\\b(?:any|bigint|boolean|intrinsic|never|number|object|string|symbol|unknown|void)\\b)|(\\b(?:true|false|null|undefined|NaN|Infinity)\\b)|((?i:\\b(?:0x[\\da-f_]+|0b[01_]+|0o[0-7_]+)n?|(?<!\\w)(?:\\d[\\d_]*(?:\\.[\\d_]*)?|\\.\\d[\\d_]*)(?:e[+-]?[\\d_]+)?n?))|(\\b[A-Z][\\w$]*\\b)|(\\b[\\w$]+(?=\\s*\\())", "captures": {
+        "1": { "name": "keyword" },
+        "2": { "name": "entity.name" },
+        "3": { "name": "keyword" },
+        "4": { "name": "support.type" },
+        "5": { "name": "constant.language" },
+        "6": { "name": "constant.numeric" },
+        "7": { "name": "entity.name.type" },
+        "8": { "name": "support.function" } } },
     { "name": "comment.line", "match": "^#!.*|//.*" },
     { "name": "comment.block", "begin": "/\\*", "end": "\\*/" },
     { "name": "string.quoted", "begin": "(['\"])", "end": "\\1|$",
       "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] },
     { "name": "string.template", "begin": "\u0060", "end": "\u0060",
-      "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] },
-    { "match": "\\b(function|class|interface|type|enum|namespace|module)\\s+([\\w$]+)", "captures": {
-        "1": { "name": "keyword" }, "2": { "name": "entity.name" } } },
-    { "name": "keyword", "match": "\\b(abstract|accessor|as|asserts|async|await|break|case|catch|class|const|continue|debugger|declare|default|delete|do|else|export|extends|finally|get|implements|infer|interface|is|keyof|for|from|function|if|import|in|instanceof|let|module|namespace|new|of|out|override|private|protected|public|readonly|return|satisfies|set|static|super|switch|this|throw|try|type|typeof|unique|using|var|while|with|yield)\\b|=>" },
-    { "name": "support.type", "match": "\\b(any|bigint|boolean|intrinsic|never|number|object|string|symbol|unknown|void)\\b" },
-    { "name": "constant.language", "match": "\\b(true|false|null|undefined|NaN|Infinity)\\b" },
-    { "name": "constant.numeric", "match": "(?i:\\b(?:0x[\\da-f_]+|0b[01_]+|0o[0-7_]+)n?|(?<!\\w)(?:\\d[\\d_]*(?:\\.[\\d_]*)?|\\.\\d[\\d_]*)(?:e[+-]?[\\d_]+)?n?)" },
-    { "name": "entity.name.type", "match": "\\b[A-Z][\\w$]*\\b" },
-    { "name": "support.function", "match": "\\b[\\w$]+(?=\\s*\\()" }
+      "patterns": [{ "name": "constant.character.escape", "match": "\\\\." }] }
   ]
 }

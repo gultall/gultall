@@ -154,7 +154,7 @@ def verify(guest, disk, output):
     open_editor(screen, "generated.d.ts")
     colors(screen, "typescript-declaration", (KEYWORD, NAME))
     screen.chord("ctrl", "n")
-    type_text(guest, "M")
+    type_text(guest, "B")  # Solid strokes survive the exact color check.
     select_syntax(screen, 8)
     colors(screen, "typescript-untitled", (NAME,))
     screen.chord("ctrl", "z")
