@@ -14,8 +14,24 @@ globalThis.Intl ??= {Collator:class {
     compare=(a,b)=>a===b?0:a<b?-1:1;
 }};
 
-let compiler, previous = new Map(), revision;
+let compiler, previous = new Map(), revision, structure;
+function update(inputs) {
+    for (const [path,text] of inputs) {
+        if (previous.get(path) === text) continue;
+        revision = compiler.request({op:"edit",path,text,revision}).revision;
+        previous.set(path,text);
+    }
+}
+
 function load(files) {
+    // A TypeScript edit cannot change generated declarations. Rebuild
+    // structure whenever a path, design, asset or manifest changes.
+    if (compiler && structure && files.size===structure.files.size &&
+        [...files].every(([path,text])=>structure.files.has(path) &&
+            (structure.project.modules.has(path) || structure.files.get(path)===text))) {
+        update([...structure.project.modules].map(path=>[path,files.get(path)]));
+        return structure.project;
+    }
     const result = parseProject(files, registry(palette));
     if (!result.ok) throw Error(result.error.path + ": " + result.error.message);
     const project = result.value;
@@ -27,12 +43,10 @@ function load(files) {
         compiler = openSnapshot(inputs, false, {appPackage:true});
         revision = 0;
     } else {
-        for (const [path,text] of inputs) {
-            if (previous.get(path) === text) continue;
-            revision = compiler.request({op:"edit",path,text,revision}).revision;
-        }
+        update(inputs);
     }
     previous = inputs;
+    structure = {project,files};
     return project;
 }
 
