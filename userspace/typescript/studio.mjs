@@ -64,15 +64,18 @@ function rename(ts, service, project, files, query) {
             throw Error("Cannot identify " + before);
         if (type.getProperty(after) || [...renamed.values()].includes(after))
             throw Error("Name already used: " + after);
-        const locations = service.findRenameLocations(expected,decl.name.getStart(),false,false,false);
+        // Expand shorthand bindings such as {send} to {submit: send} so
+        // the local and its references retain their original names.
+        const locations = service.findRenameLocations(expected,decl.name.getStart(),false,false,
+            {providePrefixAndSuffixTextForRename:true});
         if (!locations?.length) throw Error("Could not rename " + before);
         renamed.set(before,after);
-        for (const {fileName,textSpan:{start,length}} of locations) {
+        for (const {fileName,textSpan:{start,length},prefixText="",suffixText=""} of locations) {
             const path = fileName.replace(/^\/project\//,"");
             if (!project.modules.has(path)) continue; // regenerated on the next request
             if (files.get(path).slice(start,start+length)!==before)
                 throw Error("Unsupported name spelling in " + path);
-            replacements.push({path,start,length,text:after});
+            replacements.push({path,start,length,text:prefixText+after+suffixText});
         }
     }
     symbol(target.name,name,false);
