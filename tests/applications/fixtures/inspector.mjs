@@ -146,6 +146,8 @@ check(!field("parent").choices.includes(container.name),"no circular nesting");
 const timer=create(ws,"Timer");
 ws.design.components=[timer];
 design.select(timer);
+check(field("enabled").value==="true","tray timer starts enabled");
+setValue("enabled","false");
 setValue("interval","250");
 check(timer.properties.interval===250,"nonvisual inspector");
 const unknown={...timer,type:"FutureComponent",properties:{extra:true}};
@@ -190,6 +192,7 @@ check(!ws.design.bindings.length && ws.files.get(module)===code,"unbind preserve
 check(session.undo(path),"undo unbind");
 session.save();
 session=new Session(root);
+check(ws.design.components[0].properties.enabled===false,"reopen disabled timer");
 check(ws.design.bindings[0].handler==="other" && ws.design.children[0].properties.text==="Clear" &&
     ws.design.children[1].children[0].bounds[2]===240,"reopen binding and geometry");
 await compile({encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer},ws.files,new Map());

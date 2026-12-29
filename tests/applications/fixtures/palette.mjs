@@ -12,7 +12,7 @@ for (const [name,meta] of Object.entries(ui.palette)) {
         check(c instanceof ui[name] && meta.nonvisual, name+" in command tray");
         continue;
     }
-    const c = new ui[name](1,0,0,20,20);
+    const c = meta.nonvisual ? new ui[name]() : new ui[name](1,0,0,20,20);
     for (const [key,value] of Object.entries(meta.properties))
         check(JSON.stringify(c[key]) === JSON.stringify(value), name+"."+key);
 }
