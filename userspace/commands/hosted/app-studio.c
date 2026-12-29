@@ -115,6 +115,11 @@ static JSValue save(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     }
     if (!JS_IsNull(args[2]) && !(previous = JS_ToCStringLen(ctx, &before, args[2]))) goto done;
     if (!JS_IsNull(args[3]) && !(text = JS_ToCStringLen(ctx, &after, args[3]))) goto done;
+    /* Refuse generations or source files too large to read back. */
+    if (after > 64 * 1024 * 1024) {
+        result = JS_ThrowRangeError(ctx, "%s exceeds 64 MiB", relative);
+        goto done;
+    }
     char *path;
     if (asprintf(&path, "%s/%s", root, relative) < 0) {
         result = JS_ThrowOutOfMemory(ctx);
@@ -131,9 +136,59 @@ done:
     return result;
 }
 
+/* Private IDE recovery records use the same no-follow and checked UTF-8
+ * semantics as source files. Missing is distinct from unreadable. */
+static JSValue record(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    const char *root = JS_ToCString(ctx, args[0]);
+    const char *leaf = root ? JS_ToCString(ctx, args[1]) : NULL;
+    JSValue result = JS_EXCEPTION;
+    char *path = NULL;
+    int64_t file = -1;
+    char *bytes = NULL;
+    if (!leaf) goto done;
+    if (!*leaf || strchr(leaf, '/') || !strcmp(leaf, ".") || !strcmp(leaf, "..")) {
+        result = JS_ThrowTypeError(ctx, "expected a recovery filename");
+        goto done;
+    }
+    if (asprintf(&path, "%s/%s", root, leaf) < 0) {
+        path = NULL;
+        result = JS_ThrowOutOfMemory(ctx);
+        goto done;
+    }
+    file = native_open(path, GULTALL_FS_REGULAR | GULTALL_FS_NOFOLLOW,
+                       GULTALL_FS_READ | GULTALL_FS_METADATA);
+    gultall_fs_metadata info;
+    if (file < 0) result = errno == ENOENT ? JS_NULL : failure(ctx, path);
+    else if (native_stat(file, &info)) result = failure(ctx, path);
+    else if (info.bytes > 64 * 1024 * 1024)
+        result = JS_ThrowRangeError(ctx, "recovery record exceeds 64 MiB");
+    else if (!(bytes = malloc(info.bytes + 1))) result = JS_ThrowOutOfMemory(ctx);
+    else if (transfer(file, bytes, info.bytes, false)) result = failure(ctx, path);
+    else result = utf8(ctx, bytes, info.bytes, path);
+done:
+    if (file >= 0) gultall_handle_close(file);
+    free(bytes);
+    free(path);
+    JS_FreeCString(ctx, leaf);
+    JS_FreeCString(ctx, root);
+    return result;
+}
+
+static JSValue location(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    const char *path = JS_ToCString(ctx, args[0]);
+    if (!path) return JS_EXCEPTION;
+    char *absolute = realpath(path, NULL);
+    JSValue result = absolute ? JS_NewString(ctx, absolute) : failure(ctx, path);
+    free(absolute);
+    JS_FreeCString(ctx, path);
+    return result;
+}
+
 static int run(JSContext *ctx, int argc, char **argv) {
     static const JSCFunctionListEntry methods[] = {
         JS_CGETSET_DEF("home", home, NULL),
+        JS_CFUNC_DEF("record", 2, record),
+        JS_CFUNC_DEF("location", 1, location),
         JS_CFUNC_DEF("save", 4, save),
     };
     if (install_rad(ctx, methods, sizeof(methods)/sizeof(*methods)) < 0 ||
