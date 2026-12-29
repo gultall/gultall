@@ -9,7 +9,7 @@ function fails(run,reason) {
 }
 
 const root="/home/user/Hello",design="forms/Form1.form.json",source="forms/Form1.ts";
-let disk,privateFiles=new Map(),next=0,afterWrite,failPath;
+let disk,privateFiles=new Map(),next=0,afterWrite,failPath,failRollback;
 const target=dir=>dir===root?disk:privateFiles;
 globalThis.Rad={
     home:"/home/user",
@@ -23,7 +23,7 @@ globalThis.Rad={
     record:(dir,leaf)=>target(dir).get(leaf)??null,
     save(dir,path,before,after) {
         const files=target(dir);
-        if (path===failPath) throw Error("disk full");
+        if (path===failPath || (path===failRollback && after===null)) throw Error("disk full");
         if ((files.get(path)??null)!==before) throw Error("external change");
         if (after===null) files.delete(path);
         else files.set(path,after);
@@ -75,8 +75,14 @@ afterWrite=path=>{
 };
 failPath="forms/Form2.ts";
 fails(()=>s.save(),"disk full");
-check(!disk.has(second) && s.dirty && !disk.has(".studio-saving"),"rollback");
-failPath=afterWrite=undefined;
+check(!s.mustReopen && !disk.has(second) && s.dirty && !disk.has(".studio-saving"),"rollback");
+afterWrite=undefined;
+failRollback=second;
+fails(()=>s.save(),"Incomplete save");
+check(s.mustReopen && disk.has(".studio-saving") && privateFiles.size,"close after rollback failure");
+failPath=failRollback=undefined;
+s=recover();
+check(!s.mustReopen && s.files.has(second) && !disk.has(second) && s.dirty,"retry failed rollback on open");
 s.save();
 check(disk.has(second) && !privateFiles.size && !s.dirty,"retry");
 [disk,privateFiles]=interrupted;
