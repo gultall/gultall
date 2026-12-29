@@ -1,4 +1,5 @@
-import {DatePicker,TimePicker,palette} from "./ui.js";
+import {appearanceFields} from "./appearance.js";
+import {DatePicker,TimePicker,palette,appearanceDefaults} from "./ui.js";
 import {validFormTitle,type Component,type Control} from "./project.js";
 import type {Workspace,Designer,CodeEditor} from "./contract.js";
 import {visual} from "./stock.js";
@@ -14,6 +15,8 @@ export type Field={
     apply?:(value:string)=>void;
     open?:()=>void;
     warning?:boolean;
+    origin?:string;
+    swatch?:number;
 };
 
 const edges=["left","top","right","bottom"];
@@ -36,7 +39,7 @@ const help:Record<string,string>={
     fontSize:"Font size in pixels (8 to 64)",
     color:"RGB number, for example 0x22549b",
     interval:"Milliseconds between ticks",
-    items:'JSON list of labels, e.g. ["One","Two"]',
+    items:"Edit captions and order",
     nodes:'JSON tree, e.g. [{"text":"Root"}]',
     imageIndices:"JSON list of image numbers",
     visible:"Show at runtime. Hidden items remain in the object list",
@@ -71,9 +74,9 @@ function parse(item:Component,key:string,value:string) {
     if (typeof expected==="boolean") return value==="true";
     if (typeof expected==="number") {
         const range=["minimum","maximum","value","step"].includes(key);
-        const min=["interval","step","columns"].includes(key)?1:key==="fontSize"?8:
+        const min=["interval","step","columns"].includes(key)?1:
             range?-0x7fffffff:key==="selectedIndex"?-1:0;
-        const max=key==="fontSize"?64:key==="color"?0xffffff:range || key==="interval"?0x7fffffff:4096;
+        const max=key==="color"?0xffffff:range || key==="interval"?0x7fffffff:4096;
         const n=integer(value,min,max);
         const p={...defaults,...item.properties,[key]:n} as Record<string,number>;
         if ((p.maxWidth && p.minWidth>p.maxWidth) || (p.maxHeight && p.minHeight>p.maxHeight)
@@ -108,6 +111,7 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
         },undefined,"Identity").help="Window title. Clear to use the project name";
         add("width",[d.size[0]],v=>setFormSize(d,integer(v),d.size[1]));
         add("height",[d.size[1]],v=>setFormSize(d,d.size[0],integer(v)));
+        rows.push(...appearanceFields(ws,designer,[]));
     } else if (items.some(c=>!Object.hasOwn(palette,c.type))) {
         add("type",[item.type]).help="Unknown control. Its properties are preserved.";
         return rows;
@@ -117,6 +121,7 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
         const controls=items.filter(visual);
         if (controls.length===items.length) {
             const c=controls[0];
+            rows.push(...appearanceFields(ws,designer,controls));
             if (!single) add("arrange",[""],v=>alignControls(d,controls,v),arrangements.slice(0,controls.length===2?6:8),"Layout");
             (["left","top","width","height"] as const).forEach((key,index)=>{
                 add(key,controls.map(c=>c.bounds[index]),v=>{
@@ -141,9 +146,32 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
         }
         const props=palette[item.type].properties;
         for (const [key,expected] of Object.entries(props)) {
-            if (key==="action") continue;
+            if (key==="action" || Object.hasOwn(appearanceDefaults,key)) continue;
             if (!items.every(c=>Object.hasOwn(palette[c.type].properties,key) &&
                 typeof palette[c.type].properties[key]===typeof expected)) continue;
+            if (key==="items" && visual(item)) {
+                if (single) {
+                    const list=item.properties.items;
+                    const count=Array.isArray(list)?list.length:0;
+                    add(key,[count+(count===1?" item":" items")]).open=()=>designer.collection(item);
+                }
+                continue;
+            }
+            if (key==="page" || (key==="selectedIndex" && items.some(c=>c.type==="TabControl"))) {
+                if (!single || !visual(item)) continue;
+                const host=key==="page"?parent(d,item):item;
+                if (host?.type!=="TabControl") continue;
+                const labels=host.properties.items;
+                if (!Array.isArray(labels) || !labels.length) continue;
+                const choices=labels.map((s,i)=>(i+1)+" · "+s);
+                add(key,[choices[Number(item.properties[key]??0)]],v=>{
+                    const index=choices.indexOf(v);
+                    if (index<0) throw Error("Choose a page");
+                    item.properties[key]=index;
+                    designer.select(item);
+                },choices).help=key==="page"?"Containing page":"Startup page";
+                continue;
+            }
             if (ws.commands && (key==="resource" || key==="icon" || (key==="items" && palette[item.type].group==="Commands"))) {
                 if (single) {
                     const value=item.properties[key];

@@ -63,6 +63,44 @@ to open a binding or create a typed handler. To reuse a method, select a
 compatible choice below and click **Set**. Choosing **(Unbound)** removes
 the binding and leaves your method intact.
 
+## Appearance
+
+Select the form background, a container or one or more controls. In
+**Appearance**, a dot marks a local setting and an up arrow marks an
+inherited one. Hover for the origin. An unmarked value uses the system
+default. Open **…** or press Enter on the property grid to preview a
+font or color. Choose a system color or enter an RGB value such as
+`#304560`. The font dialog shows a sample at the chosen pixel size.
+
+**OK** applies the fields you changed in one undo step. **Cancel** or
+Escape discards them. **Reset** clears only the property you opened.
+You can also clear the inline value and press Enter. Other overrides stay
+in place. For example, set a form font, set a panel foreground, then give
+one label a local foreground. Clearing that foreground reveals the panel
+color while the label continues to follow the form font.
+
+## List items and tab pages
+
+Select **items** in Properties on a ListBox, ComboBox, ListView, DataGrid
+or TabControl. Click **…** or press Enter. Select a row, edit its text
+and use the column picker for tables. Use **Add** or Insert to append,
+**Up** and **Down** or Ctrl+Up and Ctrl+Down to move a row, and **Remove**
+or Delete with the list focused to delete it. The dot identifies the
+original selection. Duplicate captions and empty entries are allowed.
+**OK** commits the whole list. Escape cancels the edit.
+
+Click a tab header to browse pages. Drag the header to move the control.
+Ctrl+Left and Ctrl+Right switch pages with the tab control selected.
+Double-click the header or press F2 to rename. Right-click or press
+Shift+F10 for page commands. Confirm removal of a populated page before
+committing. Duplicating a page gives its controls new names and IDs and
+keeps their bindings to the existing methods.
+
+The visible page determines where new controls land. Choose a child in
+the object list to reveal its containing pages. Use **selectedIndex** to
+choose the page that opens at runtime and **page** to move a child between
+pages. Browsing leaves the saved startup choice intact.
+
 ## Placement and selection
 
 Click a tool and draw a rectangle for custom bounds. Double-click a visual

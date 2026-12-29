@@ -114,6 +114,11 @@ and terminal dialogs.
 
 ### App Studio workspace
 
+Run `PYTHONPATH=.:tools python3 tests/applications/check_studio_workflow.py build/gultall-system.img build/studio-appearance --appearance --accel tcg`
+on a freshly built standard image. It edits a form font and background,
+renames a tab, puts a button on the second page and checks both F5 and a
+standalone build. Use a fresh output directory for each run.
+
 Run `qjs tests/applications/fixtures/workspace.mjs /usr/share/gultall` in
 the guest after copying the fixture there. A host quickjs build can run the
 same command with the absolute path to the bootstrapped toolkit in place of

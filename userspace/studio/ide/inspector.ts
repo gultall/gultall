@@ -181,7 +181,9 @@ export function inspector(shell:Shell,designer:Designer,editor:CodeEditor) {
             if (index===i) g.fillRect(0,y,w,row-1,focused?0x235da1:0x204571);
             g.clip(0,y,split,row).text(4,y+15,name,0xf3f7ff,13);
             const label=mixed?"(mixed)":showEvents && !value?"(unbound)":(warning?"! ":"")+value;
-            g.text(split+4,y+15,label,mixed || (showEvents && !value)?0xaac4de:warning?0xff9786:0xffeaab,13);
+            if (field.swatch!==undefined) g.fillRect(split+3,y+4,12,12,field.swatch);
+            const prefix=field.origin && !mixed?field.origin==="Local"?"• ":field.origin==="Inherited"?"↑ ":"":"";
+            g.text(split+(field.swatch===undefined?4:18),y+15,prefix+label,mixed || (showEvents && !value)?0xaac4de:warning?0xff9786:0xffeaab,13);
             g.line(split,y,split,y+row-1,0x3a4b62);
         }
         if (rows.length>page()) {

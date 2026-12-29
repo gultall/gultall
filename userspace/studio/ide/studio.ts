@@ -410,7 +410,7 @@ output.jump=item=>attempt(()=>{
     update();
 });
 
-owner.controls=[...panels.controls,strip,...views,...inspector.controls,output,design.surface,
+owner.controls=[...panels.controls,strip,...views,...inspector.controls,output,design.surface,design.pageMenu,
                 ...editor.controls,...commands.controls,...nav.controls,...bar.controls];
 owner.onLayout=(w,h)=>{
     const {center,project,toolbox,properties,output:area}=panels.layout(w,h,bar.height);

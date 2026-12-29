@@ -1,5 +1,5 @@
 import type {Form, Canvas, KeyEvent, Rect} from "./ui.js";
-import type {Component, Design} from "./project.js";
+import type {Component, Control, Design} from "./project.js";
 
 export interface Diagnostic {
     label:string;
@@ -55,10 +55,12 @@ export interface CodeEditor {
 export type Toolbox=Canvas[] & {layout(area:Rect):void};
 export interface Designer {
     surface:Canvas;
+    pageMenu:Canvas;
     tools:Toolbox;
     run():void;
-    select(control?:Component):void;
+    select(control?:Component,keep?:boolean):void;
     selection():Component[];
+    collection(control:Control):void;
     grid:number;
     refresh():void;
     restore(x:number,y:number):void;

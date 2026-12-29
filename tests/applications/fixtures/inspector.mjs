@@ -240,4 +240,140 @@ check(!ws.design.bindings.length && ws.files.get(module)===generated,"unbind sha
 bind.onClick();
 check(ws.design.bindings.length===1 && ws.design.bindings[0].source===action.id,"editor creates shared event");
 await compile({encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer},ws.files,new Map());
+// Drive the actual property dialogs with a synchronous window stand-in.
+const ui=await import(sdk+"/gultall/ui.js");
+const {applyRows}=await import(sdk+"/gultall/collection.js");
+const modal=ui.Form.prototype.showModal;
+let interact;
+ui.Form.prototype.showModal=function() {
+    for (const c of this.controls) c.attach({invalidate(){},focus(){}});
+    return interact(this);
+};
+design.select();
+setValue("fontSize","19");
+setValue("background","#001234");
+for (const [name,value] of [["background","#FFFFFG"],["foreground","constructor"],["fontSize","65"]]) {
+    let rejected=false;
+    const before=json(ws.design);
+    try {field(name).apply(value);} catch {rejected=true;}
+    check(rejected && before===json(ws.design),"reject "+name);
+}
+const sourceBefore=ws.files.get(module);
+const make=(type,bounds)=>({...create(ws,type),bounds,tabIndex:0,anchors:[]});
+const pages=make("TabControl",[0,0,300,190]);
+pages.properties.items=["General","Advanced","About"];
+pages.properties.selectedIndex=0;
+const nestedPanel=make("Panel",[0,0,252,130]);
+nestedPanel.properties.page=1;
+nestedPanel.properties.foreground="focus";
+const nestedButton=make("Button",[0,0,100,30]);
+nestedPanel.children=[nestedButton];
+pages.children=[nestedPanel];
+ws.design.children.push(pages);
+ws.changed();
+design.select(nestedButton);
+check(field("foreground").origin==="Inherited" && field("fontSize").value==="19","inherited settings");
+setValue("foreground","#000000");
+check(field("foreground").origin==="Local","explicit black");
+setValue("foreground","");
+check(!Object.hasOwn(nestedButton.properties,"foreground"),"sparse reset");
+const unchanged=json(ws.design);
+interact=dialog=>{
+    const [,size]=dialog.controls;
+    size.text="24";size.onChange();
+    return "cancel";
+};
+field("fontSize").open();
+check(unchanged===json(ws.design),"cancel font");
+interact=dialog=>{
+    const [family,size,bold]=dialog.controls;
+    family.selectedIndex=1;family.onChange();
+    size.text="23";size.onChange();
+    bold.checked=true;bold.onChange();
+    return "ok";
+};
+field("fontFamily").open();
+check(nestedButton.properties.bold && nestedButton.properties.fontSize===23,"font transaction");
+check(!Object.hasOwn(nestedButton.properties,"italic"),"unchanged style stays sparse");
+const points=[];
+surface.onPaint({form:ws.form,width:444,height:300,graphics:new Graphics((op,...args)=>{
+    if (op===8) points.push(args.at(-1));
+    return 10;
+},0,0,444,300)});
+check(points.includes(nestedButton.properties.text),"inspector reveals nested button on Advanced");
+const snapshot=json(ws.design);
+surface.onPointerDown(point(40,11));surface.onPointerUp(point(40,11));
+check(json(ws.design)===snapshot,"browse without editing");
+design.select(pages);
+const oldBinding={id:id(),source:nestedButton.id,event:"click",handler:"newClick"};
+ws.design.bindings.push(oldBinding);
+interact=dialog=>{
+    const [list]=dialog.controls;
+    list.selectedIndex=1;list.onChange();
+    dialog.onKeyDown({code:103,ctrl:true});
+    dialog.controls.find(b=>b.text==="Duplicate").onClick();
+    return "ok";
+};
+field("items").open();
+check(pages.properties.selectedIndex===2 && nestedPanel.properties.page===0,"startup and children follow pages");
+const clone=pages.children[1].children[0];
+check(clone.id!==nestedButton.id && clone.name!==nestedButton.name &&
+    ws.design.bindings.some(b=>b.source===clone.id && b.id!==oldBinding.id && b.handler==="newClick"),"duplicate binding");
+applyRows(ws,pages,[{original:2,text:"General"},{original:3,text:"About"}]);
+check(!pages.children.length && !ws.design.bindings.some(b=>b.handler==="newClick"),"remove subtrees and bindings");
+const lv=make("ListView",[2,196,200,80]);
+lv.properties={columns:2,items:["same","same",""],imageIndices:[4,5,6],selectedIndex:1};
+ws.design.children.push(lv);
+ws.changed();
+design.select(lv);
+interact=dialog=>{
+    const [list,text,column]=dialog.controls;
+    column.selectedIndex=1;column.onChange();
+    text.text='α, "β"';text.onChange();
+    dialog.controls.find(b=>b.text==="Up").onClick();
+    return "ok";
+};
+field("items").open();
+check(lv.properties.items[0]==='same\tα, "β"' && lv.properties.selectedIndex===0 &&
+      String(lv.properties.imageIndices)==="5,4,6","move associated data and edit cells");
+const beforeCancel=json(ws.design);
+interact=dialog=>{
+    dialog.controls.find(b=>b.text==="Remove").onClick();
+    return "cancel";
+};
+field("items").open();
+check(json(ws.design)===beforeCancel,"cancel collection");
+const edited=json(ws.design);
+check(session.undo(path) && session.redo(path) && json(ws.design)===edited,"one collection transaction");
+session.save(path);
+session=new Session(root);
+check(json(ws.design)===edited && ws.files.get(module)===sourceBefore,"save and reopen without source edits");
+for (const type of ["ListBox","ComboBox"]) {
+    const control=make(type,[0,0,120,36]);
+    ws.design.children.push(control);
+    design.select(control);
+    interact=dialog=>{
+        const [list,text]=dialog.controls;
+        dialog.onKeyDown({code:110});
+        text.text='a,"b"';text.onChange();
+        dialog.onKeyDown({code:103,ctrl:true});
+        check(list.selectedIndex===1,"reorder via keyboard");
+        return "ok";
+    };
+    field("items").open();
+    check(control.properties.items[1]==='a,"b"' && control.properties.selectedIndex===0,type+" edit");
+}
+ui.Form.prototype.showModal=modal;
+const typed=new Map(ws.files);
+typed.set(module,typed.get(module).replace("Form1Form {",`Form1Form {
+    changeAppearance() {
+        this.fontFamily = "JetBrains Mono NL";
+        this.${linked.name}.bold = false;
+        this.${linked.name}.foreground = "focus";
+        this.${linked.name}.fontSize = undefined;
+        this.background = 0;
+    }
+`));
+check(typed.get(module)!==ws.files.get(module),"type-check runtime edits");
+await compile({encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer},typed,new Map());
 print("Inspector PASS");

@@ -1,14 +1,16 @@
-import {Application, Button, Canvas, Form, Panel, palette, type Graphics, type PointerEvent} from "./ui.js";
+import {Action,Application,Button,Canvas,Form,Panel,PopupMenu,TabControl,palette,
+        type Graphics,type PointerEvent} from "./ui.js";
 import type {Workspace, Designer} from "./contract.js";
 import type {Component, Control} from "./project.js";
 import {eventHandler} from "./handler.js";
+import {editRows} from "./collection.js";
 import {run} from "./run.js";
-import {arrange,container,contains,create,remove,size,sources,visual,type Item} from "./stock.js";
-import {setBounds,setFormSize,siblings} from "./geometry.js";
+import {formStyle,arrange,container,contains,create,remove,size,sources,visual,type Item} from "./stock.js";
+import {parent as ownerOf,setBounds,setFormSize,siblings} from "./geometry.js";
 import {glyph,toolbox} from "./toolstrip.js";
 
 type Bounds=Control["bounds"];
-type Gesture={control:Control; resize:boolean; x:number; y:number; before:Bounds; w:number; h:number};
+type Gesture={page?:number;control:Control; resize:boolean; x:number; y:number; before:Bounds; w:number; h:number};
 const clamp=(n:number,lo:number,hi:number)=>Math.max(lo,Math.min(n,hi));
 
 export function designer(active:()=>Workspace):Designer {
@@ -45,7 +47,32 @@ export function designer(active:()=>Workspace):Designer {
         sx=clamp(sx,0,width()+36-surface.bounds.width);
         sy=clamp(sy,0,height()+60-pageHeight());
     }
+    const pages=new WeakMap<Control,number>();
+    function collection(c:Control,command?:string) {
+        const ws=active();
+        try {
+            const index=editRows(ws,c,pages.get(c)??Number(c.properties.selectedIndex??0),command);
+            if (index===undefined) return;
+            if (c.type==="TabControl") pages.set(c,index);
+            select(c);
+        } catch (error) {ws.showError(String(error));}
+    }
+    const pageMenu=new PopupMenu(705,["Rename","Add","Duplicate","Remove","Up","Down"].map(text=>
+        new Action({text,execute(){
+            if (selected?.type==="TabControl" && visual(selected)) collection(selected,text);
+        }})));
+    function menu(x=0,y=0) {
+        const b=surface.bounds;
+        pageMenu.open(active().form,b.x+x,b.y+y);
+    }
     function select(control?:Component,keep=false) {
+        if (control && visual(control)) {
+            let child=control;
+            for (let p=ownerOf(active().design,child);p; p=ownerOf(active().design,child)) {
+                if (p.type==="TabControl") pages.set(p,Number(child.properties.page??0));
+                child=p;
+            }
+        }
         if (!keep) group=control?[control]:[];
         selected=control;
         if (selected && !visual(selected)) {
@@ -63,11 +90,11 @@ export function designer(active:()=>Workspace):Designer {
     function items(g?:Graphics):Item[] {
         try {
             if (g) measures.clear();
-            return arrange(active().design,width(),height(),(s,n)=>{
-                const key=n+":"+s;
-                if (g) measures.set(key,g.measureText(s,n));
+            return arrange(active().design,width(),height(),(s,n,style)=>{
+                const key=(style?.mono?"m":"s")+n+":"+s;
+                if (g) measures.set(key,(style?g.styled(style):g).measureText(s,n));
                 return measures.get(key)??0;
-            },selected,preview,active().files);
+            },selected,preview,active().files,pages);
         } catch {
             // Invalid geometry or property data must not tear down Studio.
             return [];
@@ -118,7 +145,7 @@ export function designer(active:()=>Workspace):Designer {
         const model=create(ws,type);
         const siblings=parent?(parent.model.children??=[]):ws.design.children;
         const c:Control={...model,bounds:[left,top,cw,ch],anchors:["left","top"],tabIndex:siblings.length};
-        if (parent?.model.type==="TabControl") c.properties.page=parent.model.properties.selectedIndex??0;
+        if (parent?.model.type==="TabControl") c.properties.page=(parent.control as TabControl).selectedIndex;
         siblings.push(c);
         added(c);
     }
@@ -207,7 +234,7 @@ export function designer(active:()=>Workspace):Designer {
         frame.clip(1,1,Math.max(0,w-27),25).text(9,18,ws.design.title??ws.projectName,0xffffff);
         frame.text(Math.max(0,w-24),18,"×",0xffffff);
         const page=g.viewport(12-sx,36-sy,w,h);
-        page.fillRect(0,0,w,h,0x192332);
+        page.fillRect(0,0,w,h,formStyle(ws.design).fill??0x192332);
         const step=grid||16;
         for (let y=step*Math.floor(sy/step);y<Math.min(h,sy+vh);y+=step)
             for (let x=step*Math.floor(sx/step);x<Math.min(w,sx+vw);x+=step)
@@ -230,8 +257,11 @@ export function designer(active:()=>Workspace):Designer {
                 view.text(26,18,c.name,0xb1c7df,13);
             }
             try {
-                if (cw<=4096 && ch<=4096) control.onPaint?.({type:"paint",graphics:view,form,source:control,
-                                     width:cw,height:ch,enabled,focused:c===selected});
+                if (cw<=4096 && ch<=4096) {
+                    const graphics=control.paintGraphics(view,cw,ch);
+                    control.onPaint?.({type:"paint",graphics,form,source:control,
+                                       width:cw,height:ch,enabled,focused:c===selected});
+                }
             } catch {view.text(4,16,"Invalid "+c.type,0xffb299);}
             ws.preview?.paint(view,c,ws.revision);
             if (group.includes(c)) {
@@ -253,16 +283,33 @@ export function designer(active:()=>Workspace):Designer {
         if (!event) { ws.status(control.name+" has no default event"); return; }
         try { eventHandler(ws,control,event,true); } catch (error) { ws.status(String(error)); }
     }
-    function click(control:Component,e:PointerEvent) {
-        if (last?.id===control.id && Math.abs(e.x-last.x)+Math.abs(e.y-last.y)<=6) {
+    function click(control:Component,e:PointerEvent,page?:number) {
+        if (page!==undefined && visual(control)) {
+            pages.set(control,page);
+            refresh();
+        }
+        const id=page===undefined?control.id:control.id+":"+page;
+        if (last?.id===id && Math.abs(e.x-last.x)+Math.abs(e.y-last.y)<=6) {
             last=undefined;
-            editDefault(control);
+            if (page!==undefined && visual(control)) collection(control,"Rename");
+            else editDefault(control);
         } else {
-            const token=last={id:control.id,x:e.x,y:e.y};
+            const token=last={id,x:e.x,y:e.y};
             Application.timer(active().form.peer,650,()=>{if (last===token) last=undefined;});
         }
     }
     surface.onPointerDown=e=>{
+        if (e.code===273) {
+            const x=e.x+sx-12,y=e.y+sy-36;
+            const hit=items().reverse().find(p=>contains(p.clip,x,y));
+            if (hit?.control instanceof TabControl) {
+                select(hit.model);
+                if (y-hit.bounds.y<hit.control.header)
+                    pages.set(hit.model,Math.floor((x-hit.bounds.x)*hit.control.items.length/hit.bounds.width));
+                menu(e.x,e.y);
+            }
+            return;
+        }
         if (e.code!==272) return;
         if (trayHeight() && e.y>=pageHeight()) {
             if (e.x<24 || e.x>=surface.bounds.width-24) {
@@ -302,16 +349,18 @@ export function designer(active:()=>Workspace):Designer {
         select(hit?.model,!!hit && group.includes(hit.model));
         if (!hit) { last=undefined; return; }
         const {model:control,parent,bounds:b}=hit;
+        const page=hit.control instanceof TabControl && y-b.y<hit.control.header && hit.control.items.length?
+            Math.floor((x-b.x)*hit.control.items.length/b.width):undefined;
         const area=placements.find(item=>item.control===parent)?.inner;
         const resize=x>=b.x+b.width-10 && y>=b.y+b.height-10;
         // Automatic container layouts own position and (except FlowPanel)
         // extent. Keep selection and double-clicks available in all modes.
         if ((parent && parent.mode!=="free" && !(parent.mode==="flow" && resize)) ||
             hit.control.align!=="none") {
-            click(control,e);
+            click(control,e,page);
             return;
         }
-        gesture={control,x:e.x,y:e.y,before:control.bounds,resize,
+        gesture={control,page,x:e.x,y:e.y,before:control.bounds,resize,
                  w:area?.width??width(),h:area?.height??height()};
     };
     function move(e:PointerEvent) {
@@ -350,7 +399,7 @@ export function designer(active:()=>Workspace):Designer {
         }
         if (!gesture) return;
         move(e);
-        const {control,resize}=gesture;
+        const {control,resize,page}=gesture;
         gesture=undefined;
         if (preview) {
             for (const c of group.filter(visual)) if (c!==control) {
@@ -362,7 +411,7 @@ export function designer(active:()=>Workspace):Designer {
             cancel();
             ws.changed();
             select(control,true);
-        } else if (!resize) click(control,e);
+        } else if (!resize) click(control,e,page);
         else last=undefined;
     };
     function scrollBy(x:number,y:number) {
@@ -379,6 +428,19 @@ export function designer(active:()=>Workspace):Designer {
         if (e.code===1) cancel();
         if (gesture || sizing) return;
         const ws=active();
+        if (selected?.type==="TabControl" && visual(selected) && !e.repeat) {
+            if (e.shift && e.code===68) return menu();
+            if (e.code===60) return collection(selected,"Rename");
+            if (e.ctrl && [105,106].includes(e.code)) {
+                const labels=selected.properties.items;
+                if (Array.isArray(labels) && labels.length) {
+                    const i=pages.get(selected)??Number(selected.properties.selectedIndex??0);
+                    pages.set(selected,clamp(i+(e.code===105?-1:1),0,labels.length-1));
+                    refresh();
+                }
+                return;
+            }
+        }
         if (selected && e.code===111 && !e.repeat) {
             if (group.map(item=>remove(ws.design,item)).some(Boolean)) {
                 cancel();
@@ -416,6 +478,6 @@ export function designer(active:()=>Workspace):Designer {
             } else scrollBy(d*32,0);
         } else if (e.code===103 || e.code===108) scrollBy(0,e.code===103?-32:32);
     };
-    return {surface,tools,select,selection:()=>group.slice(),
+    return {surface,pageMenu,tools,select,collection,selection:()=>group.slice(),
         get grid(){return grid;},set grid(n:number){grid=n;refresh();},run:()=>run(active()),refresh,restore,scroll:()=>[sx,sy]};
 }

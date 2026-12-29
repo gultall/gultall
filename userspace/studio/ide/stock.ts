@@ -105,7 +105,7 @@ export function assetPreview(files:Map<string,string>,path:string):stock.Bitmap|
 // Only a visual constructor named in the installed metadata is eligible.
 // Never pass unknown keys, handlers or project modules through to the painter.
 export function arrange(design:Design,width:number,height:number,measure:Measure,
-                        selected?:Component,preview?:Control["bounds"],files?:Map<string,string>):Item[] {
+                        selected?:Component,preview?:Control["bounds"],files?:Map<string,string>,pages?:WeakMap<Control,number>):Item[] {
     const entries=new Map<Canvas,{model:Control;parent?:Panel}>();
     function wrap(c:Control,parent?:Panel):Canvas {
         const info=Object.hasOwn(palette,c.type)?palette[c.type]:undefined;
@@ -120,6 +120,10 @@ export function arrange(design:Design,width:number,height:number,measure:Measure
                 if (c.type==="Image" && key==="resource") continue; // Never read Studio's package.
                 if (!Object.hasOwn(info.properties,key)) continue;
                 const expected=info.properties[key];
+                if (Object.hasOwn(stock.appearanceDefaults,key)) {
+                    if (stock.validAppearance(key,value)) Object.assign(control,{[key]:value});
+                    continue;
+                }
                 if (Array.isArray(expected)?Array.isArray(value):typeof value===typeof expected)
                     Object.assign(control,{[key]:value});
             }
@@ -131,17 +135,27 @@ export function arrange(design:Design,width:number,height:number,measure:Measure
             }
             // Empty editable fields retain their design-time placeholder.
             if (control instanceof stock.TextBox && !control.text) control.text=c.name;
+            if (control instanceof stock.TabControl && Array.isArray(control.items)) {
+                const page=pages?.get(c)??control.selectedIndex;
+                control.selectedIndex=page>=0 && page<control.items.length?page:0;
+            }
             if (control instanceof Panel) control.children=(c.children??[]).map(child=>wrap(child,control));
         }
         return control;
     }
     const roots=design.children.map(c=>wrap(c));
-    return layout(roots,width,height,width,height,measure).map(p=>{
+    return layout(roots,width,height,width,height,measure,formStyle(design)).map(p=>{
         const c=p.control,b=p.bounds;
         const inner=c instanceof Panel?{x:b.x+c.padding,y:b.y+c.padding+c.header,
             width:Math.max(0,b.width-2*c.padding),height:Math.max(0,b.height-2*c.padding-c.header)}:undefined;
         return {...p,...entries.get(c)!,inner};
     });
+}
+export function formStyle(design:Design) {
+    const style=new stock.Appearance();
+    for (const [key,value] of Object.entries(design.appearance??{}))
+        if (stock.validAppearance(key,value)) Object.assign(style,{[key]:value});
+    return style;
 }
 export function container(items:Item[],x:number,y:number) {
     for (let i=items.length-1;i>=0;i--) {
