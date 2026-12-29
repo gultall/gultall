@@ -202,7 +202,7 @@ type Slot<T> = T extends (e: infer E)=>void ? (e: E & {form:Controller})=>void :
 export abstract class ${design.name}Form extends ui.Form {
 ${fields.join("\n")}
     constructor() {
-        super(${quote(project.manifest.name)}, ${design.size[0]}, ${design.size[1]+extraHeight-(bars.length?24:0)});
+        super(${quote(design.title??project.manifest.name)}, ${design.size[0]}, ${design.size[1]+extraHeight-(bars.length?24:0)});
         ${initialize.join("\n        ")}
         this.controls = [${roots.join(", ")}];
         ${events.join("\n        ")}

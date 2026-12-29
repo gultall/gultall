@@ -204,7 +204,7 @@ export function designer(active:()=>Workspace):Designer {
         const frame=g.viewport(9-sx,9-sy,w+6,h+30);
         frame.fillRect(0,0,w+6,h+30,0x607994);
         frame.fillRect(1,1,w+4,25,0x274c79);
-        frame.text(9,18,ws.design.name,0xffffff);
+        frame.clip(1,1,Math.max(0,w-27),25).text(9,18,ws.design.title??ws.projectName,0xffffff);
         frame.text(Math.max(0,w-24),18,"×",0xffffff);
         const page=g.viewport(12-sx,36-sy,w,h);
         page.fillRect(0,0,w,h,0x192332);

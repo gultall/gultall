@@ -24,11 +24,15 @@ const {inspector}=await import(sdk+"/gultall/inspector.js");
 const {properties}=await import(sdk+"/gultall/properties.js");
 const {create}=await import(sdk+"/gultall/stock.js");
 const {compile}=await import(sdk+"/rad/pipeline.mjs");
+const {generate}=await import(sdk+"/rad/generate.mjs");
+const {parseProject}=await import(sdk+"/rad/project.js");
+const {Graphics,palette}=await import(sdk+"/gultall/ui.js");
 newProject(root);
 let session=new Session(root),selected,jump,methods=[];
 const path=session.forms[0],module="forms/Form1.ts";
 const ws={
     id,path,root,owner:{peer:1},form:{},
+    get projectName(){return session.project.manifest.name;},
     get design(){return session.project.designs.get(path);},
     get files(){return session.files;},
     changed(){this.files.set(path,json(this.design));session.changed(path);},
@@ -54,7 +58,46 @@ function setValue(name,value) {
 }
 design.select();
 align();
-click(5); // form Grid
+function checkTitle(title) {
+    const output=new Map(),text=[];
+    generate(session.project,palette,output);
+    check(output.get("forms/Form1.generated.ts").includes("super("+JSON.stringify(title)+","),"generated caption");
+    surface.onPaint({form:ws.form,width:444,height:300,graphics:new Graphics((op,...args)=>{
+        if (op===5) text.push(args.at(-1));
+        return 12;
+    },0,0,444,300)});
+    check(field("title").value===title && text.includes(title),"preview and inspector title");
+}
+checkTitle("Controls");
+grid.onWheel({code:1});
+click(2);
+check(entry.selectedText==="Controls","title defaults to project name");
+const caption='Notes "α"',before=ws.files.get(module);
+entry.text=caption;
+entry.onKeyDown({code:28});
+checkTitle(caption);
+check(session.undo(path) && !Object.hasOwn(ws.design,"title"),"undo title");
+check(session.redo(path),"redo title");
+session.save(path);
+session=new Session(root);
+design.select();
+checkTitle(caption);
+check(ws.design.name==="Form1" && ws.files.get(module)===before,"title leaves class and source alone");
+for (const invalid of ["α".repeat(18)+"x","one\ntwo","\u202e"]) {
+    const files=new Map(ws.files).set(path,json({...ws.design,title:invalid}));
+    const parsed=parseProject(files,()=>[]);
+    check(!parsed.ok && parsed.error.path===path && parsed.error.message.includes("title"),"invalid saved title");
+    let rejected=false;
+    try { field("title").apply(invalid); } catch { rejected=true; }
+    check(rejected && !session.dirty && ws.design.title===caption,"invalid title changes nothing");
+}
+setValue("title","α".repeat(18));
+setValue("title","");
+check(!Object.hasOwn(ws.design,"title"),"clear restores default");
+checkTitle("Controls");
+session.save(path);
+grid.onKeyDown({code:107}); // form Grid
+align();
 check(picker.visible && picker.items.includes("8"),"Grid options");
 picker.selectedIndex=picker.items.indexOf("8");
 set.onClick();

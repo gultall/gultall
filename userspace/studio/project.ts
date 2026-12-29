@@ -37,6 +37,7 @@ export interface Design {
     format: 1;
     id: string;
     name: string;
+    title?: string;
     module: string;
     size: [number, number];
     children: Control[];
@@ -139,12 +140,22 @@ function manifest(root: Field, modules: Set<string>): Manifest {
     return root.raw as Manifest;
 }
 
+// Match desktop::WINDOW_TITLE_MAX and is_title_char before native window creation.
+export function validFormTitle(title: string): boolean {
+    if (title.length > 36 || !title.trim() ||
+        /[\p{Cc}\p{Cs}\u061c\u200e-\u200f\u2028-\u202e\u2066-\u2069]/u.test(title)) return false;
+    return encodeURIComponent(title).replace(/%../g, "x").length <= 36;
+}
+
 type DesignSymbols = Pick<Symbols, "events"> & Partial<Pick<Symbols, "handlers">> & {preserveUnknown?:boolean};
 
 function validateDesign(root: Field, modules: Set<string>, symbols: DesignSymbols, ids: Set<string>,
                         designNames: Set<string>, owners: Set<string>): Design {
     root.version("format");
-    root.object(["format", "id", "name", "module", "size", "children", "components", "bindings"]);
+    const keys = ["format", "id", "name", "module", "size", "children", "components", "bindings"];
+    if (root.src.path.startsWith("forms/")) keys.push("title");
+    if ("title" in root.object(keys) && !validFormTitle(root.at("title").string()))
+        root.at("title").fail("expected a window title of at most 36 UTF-8 bytes");
     const owner = root.at("id").unique(ids);
     root.at("name").unique(designNames, identifier);
     const base = root.src.path.slice(0, root.src.path.lastIndexOf("/") + 1);

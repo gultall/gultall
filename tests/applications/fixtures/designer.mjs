@@ -26,7 +26,7 @@ const session=new Session(root);
 const path=session.forms[0],design=session.project.designs.get(path);
 const {files}=session;
 const ws={
-    root,path,design,files,id,revision:0,
+    root,path,design,files,id,revision:0,projectName:session.project.manifest.name,
     owner:{peer:1},form:{visible:false,width:400,height:240,placement:()=>[200,120]},
     toolbox:{placement:()=>[10,100]},
     changed(){this.revision++; files.set(path,JSON.stringify(design));},

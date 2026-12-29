@@ -112,6 +112,7 @@ class Studio implements Workspace {
     }
     get revision() { return this.disposed?-1:this.session.revision; }
     get root() { return this.session.root; }
+    get projectName() { return this.session.project.manifest.name; }
     get files() { return this.session.files; }
     get path() { return this.tab?.path??""; }
     get design():Design {

@@ -26,7 +26,7 @@ newProject(root);
 let session=new Session(root),selected,source,caret;
 const file=session.forms[0];
 const ws={
-    id,path:file,form:{peer:1},
+    id,path:file,form:{peer:1},projectName:session.project.manifest.name,
     get design(){return session.project.designs.get(file);},
     get files(){return session.files;},
     changed(){this.files.set(file,json(this.design));session.changed(file);},
