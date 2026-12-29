@@ -84,8 +84,16 @@ export class History {
     }
 
     forget(path?:string):void {
-        const keep=(t:Transaction)=>path!==undefined && !t.documents.has(path);
-        this.previous=this.previous.filter(keep);
-        this.future=this.future.filter(keep);
+        // Removing a shared step breaks the chain of prior versions on
+        // every affected tab. Never apply an older before-image across a gap.
+        for (const stack of [this.previous,this.future]) {
+            const blocked=new Set(path?[path]:[]);
+            for (let i=stack.length-1;i>=0;i--) {
+                const step=stack[i];
+                if (path && !overlap(blocked,step.documents)) continue;
+                for (const key of step.documents) blocked.add(key);
+                stack.splice(i,1);
+            }
+        }
     }
 }
