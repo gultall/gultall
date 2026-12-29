@@ -12,6 +12,20 @@ export function childPointer(pointer: string, key: string): string {
     return pointer + "/" + key.replaceAll("~", "~0").replaceAll("/", "~1");
 }
 
+// Compare decimal values before and after a JSON round trip. Ignore
+// harmless spelling changes such as 1.20e2 becoming 120.
+function decimal(token: string): string {
+    const [mantissa, exponent = "0"] = token.split(/[eE]/);
+    const point = mantissa.indexOf(".");
+    const fraction = point < 0 ? 0 : mantissa.length - point - 1;
+    const digits = mantissa.replace(".", "").replace(/^-?0*/, "");
+    if (!digits) return "0";
+    let end = digits.length;
+    while (digits[end - 1] === "0") end--;
+    const scale = Number(exponent) - fraction + (digits.length - end);
+    return (token.startsWith("-") ? "-" : "") + digits.slice(0, end) + "e" + scale;
+}
+
 export class Source {
     private offsets = new Map<string, number>();
     constructor(readonly path: string, private text: string) {}
@@ -45,7 +59,11 @@ export class Source {
             const match = token.exec(this.text) ?? syntax();
             pos = token.lastIndex;
             const value: unknown = JSON.parse(match[0]);
-            if (typeof value === "number" && !Number.isFinite(value)) syntax();
+            if (typeof value === "number") {
+                const raw = match[0], saved = String(value);
+                if (!Number.isFinite(value) || (raw !== saved && decimal(raw) !== decimal(saved)))
+                    this.fail("", "JSON number loses precision on save. Use a string for large IDs.", match.index);
+            }
             return value;
         };
         const value = (pointer: string, depth: number): unknown => {

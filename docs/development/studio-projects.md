@@ -30,6 +30,12 @@ names are checked against the snapshot. Use static imports with explicit .js
 extensions. Import each form from the entry or another reachable module.
 Only statically reachable modules enter the executable.
 
+Studio and rad check that numbers in the manifest, forms and control
+definitions keep their decimal value when saved. The reader reports the
+location of any value that would round, even in unrecognized metadata.
+Store long vendor IDs as strings, for example `"9007199254740993"`.
+Equivalent spellings such as `1.20e2` and `120` are accepted.
+
 The graphical starter's forms/Document.ts exports a default class derived
 from DocumentForm. The compiler supplies its sibling Document.generated.ts
 in memory. Each instance gets fresh controls with typed fields and event
