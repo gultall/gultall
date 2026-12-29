@@ -1,8 +1,8 @@
 import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
-import type {Workspace,CodeEditor} from "./contract.js";
+import type {Workspace,CodeEditor,Diagnostic} from "./contract.js";
 import type {Control,Design} from "./project.js";
 import {eventHandler} from "./handler.js";
-import {SourceEditor} from "./syntax.js";
+import {SourceEditor,scalar} from "./syntax.js";
 
 interface Result {label:string;path?:string;offset?:number;start?:number;end?:number}
 interface Reply {
@@ -19,10 +19,6 @@ function sources(design:Design):(Design|Control)[] {
     }
     visit(design.children);
     return all;
-}
-
-function scalar(text:string,index:number):number {
-    return Array.from(text.slice(0,index).replace(/\r\n?/g,"\n")).length;
 }
 
 function combo(id:number,name:string) {
@@ -89,16 +85,27 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         bind.enabled=events.enabled=eventNames.length>0;
         events.invalidate();
     }
-    function open(file:string,position?:number) {
+    let problems:Diagnostic[]=[];
+    function diagnostics(items:Diagnostic[]) {
+        problems=items;
+        const source=host()?.files.get(path);
+        editor.marks=source===undefined?[]:items.flatMap(m=>{
+            if (m.path!==path || m.offset===undefined || m.offset>source.length) return [];
+            return [{label:m.label,warning:m.warning,start:scalar(source,m.offset),
+                     end:scalar(source,m.offset+(m.length??0))}];
+        });
+    }
+    function open(file:string,position?:number,length=0) {
         hide();
         const ws=host()!,text=ws.files.get(file);
         if (text===undefined) throw Error("Missing source "+file);
         path=file;
         lineBreak=text.match(/\r\n?|\n/)?.[0]??"\n";
         editor.text=text;
+        diagnostics(problems);
         editor.visible=command.visible=true;
         const pos=position===undefined?undefined:scalar(text,position);
-        if (pos!==undefined) editor.select(pos,pos);
+        if (pos!==undefined) editor.select(scalar(text,position!+length),pos);
         else editor.restoreSelection(...(states.get(path)??[0,0,0,0]));
         listed=ws.path.endsWith(".form.json")?sources(ws.design):[];
         objects.visible=events.visible=bind.visible=!!listed.length;
@@ -159,7 +166,13 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
                     if (r.error) throw Error(r.error);
                     if (done) return done(r);
                     const items=r.items??[];
-                    if (!items.length) return ws.status(op==="check"?"No errors":"No results");
+                    if (op==="check") {
+                        shelf("none");
+                        ws.report(items);
+                        if (!items.length) ws.status("No errors");
+                        return;
+                    }
+                    if (!items.length) return ws.status("No results");
                     const go=(i:number)=>{
                         if (id!==serial || ws.revision!==version) return;
                         const item=items[i];
@@ -285,5 +298,5 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         apply.setBounds(x+usable,top,81,24);
         close.setBounds(x+usable+81,top,28,24);
     }
-    return {controls,layout,open,hide,focus,shortcuts,reset(){hide();states.clear();editor.text="";}};
+    return {controls,layout,open,hide,focus,diagnostics,shortcuts,reset(){hide();states.clear();editor.text="";}};
 }

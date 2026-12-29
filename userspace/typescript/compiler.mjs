@@ -36,6 +36,7 @@ function projectPath(name) {
 
 function location(d) {
     const result = {code: d.code, message: ts.flattenDiagnosticMessageText(d.messageText, "\n")};
+    if (d.category === ts.DiagnosticCategory.Warning) result.warning = true;
     if (d.file) {
         result.path = d.file.fileName.replace(/^\/project\//, "");
         if (d.start != null) {

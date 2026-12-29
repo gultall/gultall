@@ -1,7 +1,15 @@
 import type {Form, Canvas, KeyEvent, Rect} from "./ui.js";
 import type {Control, Design} from "./project.js";
 
+export interface Diagnostic {
+    label:string;
+    path?:string;
+    offset?:number;
+    length?:number;
+    warning?:boolean;
+}
 export interface Workspace {
+    report(items:Diagnostic[]):void;
     readonly revision:number;
     root:string;
     path:string;
@@ -24,7 +32,8 @@ export interface Workspace {
 export interface CodeEditor {
     controls:Canvas[];
     layout(x:number,y:number,w:number,h:number):void;
-    open(path:string,position?:number):void;
+    open(path:string,position?:number,length?:number):void;
+    diagnostics(items:Diagnostic[]):void;
     reset():void;
     focus():void;
     hide():void;

@@ -28,7 +28,7 @@ static int studio_build(void *opaque, const char *root, const atomic_bool *cance
         close(fd[1]);
         return error;
     }
-    char *command[] = {"/bin/rad", "build", (char *)root, NULL};
+    char *command[] = {"/bin/rad", "--studio-build", (char *)root, NULL};
     pid_t pid;
     if (!error) error = posix_spawn(&pid, command[0], &actions, NULL, command, environ);
     posix_spawn_file_actions_destroy(&actions);
@@ -38,8 +38,9 @@ static int studio_build(void *opaque, const char *root, const atomic_bool *cance
         return error;
     }
 
-    /* One status byte plus room for a full path and diagnostic context. */
-    const size_t capacity = 8193;
+    /* Same 1 MiB ceiling as the editor analysis worker, plus status.
+     * Continue draining oversized replies so rad cannot block on its pipe. */
+    const size_t capacity = 1 + 1024 * 1024;
     *data = malloc(capacity);
     size_t used = 1;
     if (!*data) error = ENOMEM;
@@ -51,6 +52,7 @@ static int studio_build(void *opaque, const char *root, const atomic_bool *cance
         if (n <= 0) break;
         if (!error) {
             size_t count = (size_t)n < capacity-used ? (size_t)n : capacity-used;
+            if (count < (size_t)n) error = EFBIG;
             memcpy(*data + used, buffer, count);
             used += count;
         }
