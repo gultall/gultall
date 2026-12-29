@@ -9,7 +9,7 @@ export function studioDiagnostics(diagnostics) {
         const where=!generated && d.line!=null ? ":"+(d.line+1)+":"+(d.column+1) : "";
         const severity=d.warning?"Warning ":"";
         const code=d.code?"TS"+d.code+" ":"";
-        return {path,offset:generated?0:d.offset,length:generated?0:d.length,warning:d.warning,
+        return {path,component:d.component,offset:generated?0:d.offset,length:generated?0:d.length,warning:d.warning,
                 label:(path??"Project")+where+" "+severity+code+d.message.split("\n")[0].slice(0,300)};
     });
 }

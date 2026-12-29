@@ -103,6 +103,7 @@ export function arrange(design:Design,width:number,height:number,measure:Measure
         control.anchors=c.anchors;
         if (info) {
             for (const [key,value] of Object.entries(c.properties)) {
+                if (c.type==="Image" && key==="resource") continue; // Never read Studio's package.
                 if (!Object.hasOwn(info.properties,key)) continue;
                 const expected=info.properties[key];
                 if (Array.isArray(expected)?Array.isArray(value):typeof value===typeof expected)

@@ -5,7 +5,7 @@ import {studioDiagnostics} from "./diagnostics.mjs";
 import {openSnapshot} from "./compiler.mjs";
 import {parseProject} from "../rad/project.js";
 import {generate, registry} from "../rad/generate.mjs";
-import {palette} from "../gultall/palette.js";
+import {palette,resourceName} from "../gultall/palette.js";
 
 // The QuickJS build has no ICU. The language service sorts completion names
 // with Intl.Collator. Supply deterministic ordinal ordering only in this
@@ -179,9 +179,56 @@ function complete(ts,service,file,offset) {
     return {items:items.sort((a,b)=>rank(b)-rank(a))};
 }
 
+// Ask TypeScript for references to this particular generated getter. Local
+// objects with the same spelling, comments and string examples stay intact.
+function renameAsset(ts,service,project,files,{before,after}) {
+    const {group,key}=resourceName(before), next=resourceName(after);
+    const module="/project/Resources.generated.ts", program=service.getProgram();
+    const replacements=[], checker=program.getTypeChecker();
+    const generated=program.getSourceFile(module);
+    const symbol=checker.getSymbolAtLocation(generated);
+    const resources=checker.getExportsOfModule(symbol).find(s=>s.name==="Resources");
+    const section=checker.getTypeOfSymbol(resources).getProperty(group);
+    const getter=section && checker.getTypeOfSymbol(section).getProperty(key)?.valueDeclaration;
+    if (!getter || !ts.isGetAccessor(getter)) throw Error("Ambiguous resource name "+key);
+    if (key!==next.key) {
+        const locations=service.findRenameLocations(module,getter.name.getStart(),false,false,
+            {providePrefixAndSuffixTextForRename:true});
+        if (!locations?.length) throw Error("Could not rename resource "+key);
+        for (const {fileName,textSpan:{start,length},prefixText="",suffixText=""} of locations) {
+            const path=fileName.replace(/^\/project\//,"");
+            if (!project.modules.has(path)) continue;
+            if (files.get(path).slice(start,start+length)!==key)
+                throw Error("Unsupported name spelling in "+path);
+            replacements.push({path,start,length,text:prefixText+next.key+suffixText});
+        }
+    }
+    for (const path of project.modules) {
+        const source=program.getSourceFile("/project/"+path);
+        function walk(node) {
+            if (ts.isCallExpression(node) && node.arguments.length===1 &&
+                ts.isStringLiteralLike(node.arguments[0]) && node.arguments[0].text===before &&
+                checker.getResolvedSignature(node)?.declaration?.getSourceFile().fileName===
+                    "/project/rad.generated.d.ts") {
+                const arg=node.arguments[0];
+                replacements.push({path,start:arg.getStart(),length:arg.getWidth(),text:JSON.stringify(after)});
+            }
+            ts.forEachChild(node,walk);
+        }
+        walk(source);
+    }
+    return {replacements:replacements.sort((a,b)=>b.start-a.start)};
+}
+
 function query(q) {
     const files = new Map(q.files);
-    const project = load(files);
+    let project;
+    try {project=load(files);}
+    catch (e) {
+        if (q.op==="check" && e.diagnostics) return {items:studioDiagnostics(e.diagnostics)};
+        throw e;
+    }
+    if (q.op==="renameAsset") return compiler.inspect((ts,service)=>renameAsset(ts,service,project,files,q));
     const {path,offset,op} = q;
     const source = files.get(path);
     if (!project.modules.has(path) || !Number.isInteger(offset) || offset<0 || offset>source.length)

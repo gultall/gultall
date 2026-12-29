@@ -1,3 +1,5 @@
+import {menuEditor} from "./commands.js";
+import {manageResources,chooseProperty} from "./resources.js";
 import type {Carets} from "./history.js";
 import {Trust,promptTrust} from "./trust.js";
 import {Preview} from "./preview.js";
@@ -137,6 +139,17 @@ class Studio implements Workspace {
         const paired=new Set(forms.map(f=>modulePath(f.path,this.session.project.designs.get(f.path)!)));
         return [...forms,...this.session.modules.filter(path=>!paired.has(path)).map(path=>({path,name:path,form:false}))];
     }
+    resources() {
+        manageResources(this,this.session,editor,()=>this.reconcile());
+    }
+    commands(item:Component) {
+        attempt(()=>{
+            if (["MenuBar","ToolBar","PopupMenu"].includes(item.type)) return commands.open(this,item);
+            chooseProperty(this,item);
+            design.select(item);
+            design.refresh();
+        });
+    }
     selectedControl() { return this.tab?.selected; }
     inspect(control?:Component) {
         if (this.tab) this.tab.selected=control?.id;
@@ -183,6 +196,7 @@ class Studio implements Workspace {
         this.preview.reset();
         this.tab=doc;
         if (doc && view) doc.view=doc.form?view:"code";
+        commands.hide();
         design.surface.visible=doc?.view==="design";
         for (const tool of design.tools) tool.enabled=design.surface.visible;
         if (doc?.view==="code") {
@@ -264,6 +278,7 @@ class Studio implements Workspace {
         this.disposed=true;
         editor.reset();
         editor.hide();
+        commands.hide();
         design.surface.visible=false;
         for (const tool of design.tools) tool.enabled=false;
         current=undefined;
@@ -316,6 +331,7 @@ function execute(action:Command) {
         case "closeTab": active().closeTab(); break;
         case "undo": case "redo": active().history(action==="redo"); break;
         case "addForm": case "addUnit": active().add(action==="addForm"); break;
+        case "resources": active().resources(); break;
         case "remove": active().remove(); break;
         case "code": case "design": active().open(active().path,action); break;
         default: panels.toggle(action); update();
@@ -334,6 +350,7 @@ const shell:Shell={owner,execute,enabled,load,attempt,status,
     open:(path,view)=>attempt(()=>active().open(path,view)),
     entries:()=>current?.entries()??[],selected:()=>current?.path??"",workspace:()=>current};
 const design=designer(active);
+const commands=menuEditor(design);
 design.surface.visible=false;
 const editor=codeEditor(()=>current);
 editor.hide();
@@ -383,13 +400,16 @@ output.jump=item=>attempt(()=>{
     if (!ws || output.stale(ws.revision)) return;
     if (path && ws.session.modules.includes(path)) {
         ws.open(path,"code",item.offset,item.length);
+    } else if (path && ws.session.forms.includes(path)) {
+        ws.open(path,"design");
+        design.select(lookup(ws.design,item.component));
     }
     message=item.label;
     update();
 });
 
 owner.controls=[...panels.controls,strip,...views,...inspector.controls,output,design.surface,
-                ...editor.controls,...nav.controls,...bar.controls];
+                ...editor.controls,...commands.controls,...nav.controls,...bar.controls];
 owner.onLayout=(w,h)=>{
     const {center,project,toolbox,properties,output:area}=panels.layout(w,h,bar.height);
     const {x,y,width,height}=center;
@@ -398,6 +418,7 @@ owner.onLayout=(w,h)=>{
     strip.setBounds(x,y,width,28);
     const content=Math.max(0,height-54);
     design.surface.setBounds(x,y+28,width,content);
+    commands.layout(x,y+28,width,content);
     if (current?.tab?.view==="code") editor.layout(x,y+28,width,content);
     const viewWidth=Math.min(80,Math.floor(width/2));
     views.forEach((b,i)=>{
@@ -408,6 +429,7 @@ owner.onLayout=(w,h)=>{
     output.setBounds(area.x,area.y,area.width,area.height);
 };
 owner.onKeyDown=(e:KeyEvent)=>{
+    if (commands.key(e)) return true;
     const code=e.code;
     let action:Command|undefined;
     if (code===66 && output.items.length) {

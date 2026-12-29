@@ -147,7 +147,7 @@ export function generate(project, palette, inputs) {
                             throw Object.assign(Error(path+": "+message),
                                 {diagnostics:[{path,line:0,column:0,message,component:id}]});
                         }
-                        initialize.push(`${target}.picture = ui.decodeImage(Package.resource(${quote(value)}));`);
+                        initialize.push(`${target}.resource = ${quote(value)};`);
                     }
                 } else initialize.push(`${target}[${quote(key)}] = ${quote(value)};`);
             }
@@ -170,7 +170,7 @@ export function generate(project, palette, inputs) {
         components.filter(c=>c.type!=="Action").forEach(construct);
         let roots = design.children.map(construct);
         if (bars.length) {
-            initialize.push(`const body = new ui.Panel(${controls.size+1},0,0,${design.size.join(", ")});`,
+            initialize.push(`const body = new ui.Panel(${controls.size+1},0,0,${design.size[0]},${design.size[1]-24});`,
                 'body.align = "client";',`body.children = [${roots.join(", ")}];`,
                 "this.nativeMenu = false;");
             if (popup) initialize.push(`body.contextMenu = ${popup};`);
@@ -200,7 +200,7 @@ type Slot<T> = T extends (e: infer E)=>void ? (e: E & {form:Controller})=>void :
 export abstract class ${design.name}Form extends ui.Form {
 ${fields.join("\n")}
     constructor() {
-        super(${quote(project.manifest.name)}, ${design.size[0]}, ${design.size[1]+extraHeight});
+        super(${quote(project.manifest.name)}, ${design.size[0]}, ${design.size[1]+extraHeight-(bars.length?24:0)});
         ${initialize.join("\n        ")}
         this.controls = [${roots.join(", ")}];
         ${events.join("\n        ")}

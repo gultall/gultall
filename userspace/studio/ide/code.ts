@@ -1,3 +1,4 @@
+import {compilerFiles} from "./assets.js";
 import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
 import type {Workspace,CodeEditor,Diagnostic,EventChoice} from "./contract.js";
 import type {Component,Design} from "./project.js";
@@ -69,7 +70,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     }
     function suggest(op:string,point:number,receive:(items:Suggestion[])=>void) {
         const ws=host()!,version=ws.revision,id=++serial;
-        send(JSON.stringify({op,path,id,version,offset:point,files:[...ws.files]}),(error,data)=>{
+        send(JSON.stringify({op,path,id,version,offset:point,files:compilerFiles(ws.files)}),(error,data)=>{
             if (!path || ws!==host()) return;
             try {
                 if (error) throw Error("Language service unavailable ("+error+")");
@@ -211,7 +212,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         if (!ws || !file) return;
         hints.dismiss();
         const id=++serial,version=ws.revision,point=file===path?offset():0;
-        const request=JSON.stringify({op,path:file,id,version,offset:point,files:[...ws.files],...extra});
+        const request=JSON.stringify({op,path:file,id,version,offset:point,files:compilerFiles(ws.files),...extra});
         ws.status("TypeScript • "+op+"…");
         try {
             send(request,(error,data)=>{
@@ -366,5 +367,26 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         apply.setBounds(x+usable,top,81,24);
         close.setBounds(x+usable+81,top,28,24);
     }
-    return {controls,layout,open,hide,focus,inspectHandlers,renameControl,restoreCaret,diagnostics,shortcuts,reset(){hide();hints.clear();states.clear();editor.text="";}};
+    function renameAsset(before:string,after:string,done:(files:Map<string,string>)=>void) {
+        const ws=host()!,id=++serial,version=ws.revision;
+        ws.status("Finding resource references…");
+        send(JSON.stringify({op:"renameAsset",before,after,id,version,files:compilerFiles(ws.files)}),
+            (error,data)=>{
+                if (ws!==host()) return;
+                try {
+                    if (error) throw Error("Language service unavailable. Retry rename.");
+                    const reply:Reply=JSON.parse(data);
+                    if (reply.id!==id || reply.version!==version || version!==ws.revision)
+                        throw Error("Project changed. Retry rename.");
+                    if (reply.error) throw Error(reply.error);
+                    const files=new Map(ws.files);
+                    for (const {path,start,length,text} of reply.replacements!) {
+                        const source=files.get(path)!;
+                        files.set(path,source.slice(0,start)+text+source.slice(start+length));
+                    }
+                    done(files);
+                } catch (e) {ws.showError(String(e));}
+            });
+    }
+    return {controls,layout,open,hide,focus,inspectHandlers,renameControl,restoreCaret,diagnostics,shortcuts,renameAsset,reset(){hide();hints.clear();states.clear();editor.text="";}};
 }

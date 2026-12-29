@@ -30,6 +30,13 @@ const path="forms/Document.form.json",design=JSON.parse(files.get(path));
 design.components=[];
 const {freshId}=await import(sdk+"/rad/project.js");
 for (const [type,meta] of Object.entries(ui.palette)) {
+    if (meta.group==="Commands") {
+        // Command descriptors are resolved by the form generator (IDs,
+        // key labels, icon names), not assigned to windowless controls.
+        design.components.push({id:freshId(new Uint8Array(random())),type,name:"test"+type,
+                                properties:meta.properties});
+        continue;
+    }
     const control=new ui[type](1,0,0,100,50);
     for (const [key,value] of Object.entries(meta.properties))
         check(JSON.stringify(control[key])===JSON.stringify(value),type+"."+key);
