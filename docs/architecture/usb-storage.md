@@ -28,10 +28,26 @@ short poll the requester releases it while sleeping, retaining its device
 lock. Other requesters and the hotplug worker route completions for parked
 slots to their owners. A UAS tag can produce one command, one status and
 one data completion. The inbox holds this maximum across both tags.
-A successful Disable Slot clears queued events and changes the generation
-before slot reuse. A returning waiter checks that generation before DMA
-access. Removal never waits for the device lock under the controller lock.
-Enumeration and controller management remain synchronous.
+Runtime management takes a separate per-controller lock before the
+controller lock. It serializes commands, slot ownership changes, control
+requests and use of the shared input context and control data page.
+A request that needs all three locks takes its device lock first. A failed
+transfer masks late events and drops the controller lock before joining
+the management queue. It checks the slot generation again before recovery.
+Removal never waits for a device lock.
+
+The management owner drops the controller lock to sleep during command,
+control and link waits. Every event consumer forwards command completions
+by command-ring address and default endpoint completions by slot. The
+waiter checks the returned TRB and status. A missing command completion
+prevents reuse of the command ring. Boot scanning runs exclusively before
+the controller is published.
+
+Retirement invalidates pending waiters before issuing Disable Slot.
+A returning waiter checks its generation before DMA access. Only successful
+hardware retirement permits slot reuse. An unrelated disk can continue
+transferring data during this interval. A boot disk behind a hub still
+requires a serialized hub status check before I/O.
 
 One monotonic deadline covers the whole command, including the BOT command,
 data and status phases. Reads and writes have 30 seconds and cache flushes

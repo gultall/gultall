@@ -82,6 +82,17 @@ just test usb-progress --cold --image build/gultall-system.img --output build/us
 just test usb-progress --read-reset --image build/gultall-system.img --output build/usb-reset --accel tcg
 ```
 
+To test controller lock release during a hub control request, use the
+disposable recovery image created by the UAS test. The delayed hub case
+requires the console shell. It verifies a cold read from another disk
+finishes before the hub times out and verifies both disks again after
+the late reply window.
+
+```sh
+just test usb-uas --image build/gultall-system.img --output build/usb-uas --accel tcg
+just test usb-hubs --case delayed-hub --image build/usb-uas/recovery.img --output build/usb-delay --accel tcg
+```
+
 The recovery test requires a split image with the power request probe.
 The harness substitutes invalid ext4 content while retaining the intended
 disk and partition identities. It checks command authorization, reboot,

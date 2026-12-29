@@ -28,11 +28,16 @@ low- and full-speed child slots carry the parent hub slot and downstream
 port. The driver uses the default single transaction translator on
 hubs that offer either a shared or per-port translator.
 
-The controller gate serializes configuration, DMA submission, and slot
-retirement with storage I/O. A hub owns a subtree of connection records.
-Disable Slot settles each child's DMA before the corresponding ring can
-be reused. The worker then disables the parent slot and drops input
-registrations outside the gate. Storage opens retain their attachment
+The [management lock](usb-storage.md#requests-and-timeouts) serializes
+configuration and slot retirement. The worker releases the controller
+lock while waiting for a hub control response. The worker itself handles
+both hub discovery and input delivery, so a slow response can delay
+input processing. Root and downstream reset delays span worker polls.
+
+When retiring a hub the worker detaches all storage identities in the
+subtree and invalidates their sleeping requests under the controller lock
+before issuing the first Disable Slot. It settles each child's DMA before
+disabling the parent slot and drops input registrations outside the locks. Storage opens retain their attachment
 identity and fail after retirement even if the same port is reused.
 Devfs cleanup runs outside the gate. Allocation and slot exhaustion
 leave discovery retryable.
