@@ -140,7 +140,12 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
             if (!items.every(c=>Object.hasOwn(palette[c.type].properties,key) &&
                 typeof palette[c.type].properties[key]===typeof expected)) continue;
             if (ws.commands && (key==="resource" || key==="icon" || (key==="items" && palette[item.type].group==="Commands"))) {
-                if (single) add(key,[item.properties[key]??"…"]).open=()=>ws.commands!(item);
+                if (single) {
+                    const value=item.properties[key];
+                    // Menu groups are structured records without a toString after reload.
+                    const summary=Array.isArray(value)?value.length+(value.length===1?" item":" items"):value;
+                    add(key,[summary??"…"]).open=()=>ws.commands!(item);
+                }
                 continue;
             }
             const memo=key==="text" && items.some(c=>c.type==="Memo");

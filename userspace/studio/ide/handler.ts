@@ -1,7 +1,15 @@
 import type {Workspace} from "./contract.js";
 import type {Control,Component,Design} from "./project.js";
-import {sources} from "./stock.js";
+import {sources,visual} from "./stock.js";
 import {scan} from "./syntax.js";
+
+// A linked button delegates its only event to the shared Action. A missing
+// Action must never fall back to creating a second, conflicting click binding.
+export function eventSource(design:Design,item:Component|Design) {
+    if ("type" in item && item.type==="Button" && visual(item) && item.action)
+        return design.components?.find(c=>c.type==="Action" && c.id===item.action);
+    return item;
+}
 
 export function clickHandler(ws:Workspace,button:Control):void {
     eventHandler(ws,button,"click",true);
@@ -12,6 +20,12 @@ export function clickHandler(ws:Workspace,button:Control):void {
 // can never be chosen as the insertion point.
 export function eventHandler(ws:Workspace,source:Component|Design,event:string,create:boolean):void {
     const {design,files}=ws;
+    const target=eventSource(design,source);
+    if (!target) return ws.status("Select an existing Action in Properties");
+    if (target!==source) {
+        source=target;
+        event="execute";
+    }
     const path=ws.path.slice(0,ws.path.lastIndexOf("/")+1)+design.module;
     const text=files.get(path);
     if (text===undefined) throw Error("Cannot find "+path);
