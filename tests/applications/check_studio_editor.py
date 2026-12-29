@@ -13,6 +13,9 @@ export default class Example extends ExampleForm {
   send_click(event: import("gultall/ui").Bound<{type:"click"}> & {form:Example}): void {
     const unrelated={send:1}; const value="send_click";
     event.form.body.text = "🐻"; this.send.text = helper(5);
+    const go = 2, go_click = 3;
+    const {send, send_click} = this;
+    send.text = helper(go);
   }
 }
 function helper(n:number):string{return String(n);}
@@ -70,9 +73,12 @@ def exercise(worker):
             start, length = edit['start']*2, edit['length']*2
             encoded = encoded[:start] + edit['text'].encode('utf-16-le') + encoded[start+length:]
         db[FORM] = encoded.decode('utf-16-le')
-        expected = SOURCE.replace('this.send', 'this.go')
+        # A renamed property must preserve the local binding, even if the
+        # requested property name is already a local variable.
+        expected = SOURCE.replace('this.send', 'this.go').replace('{send,', '{go: send,')
         if handlers:
-            expected = expected.replace('send_click(', 'go_click(')
+            expected = expected.replace('send_click(', 'go_click(').replace(
+                ', send_click}', ', go_click: send_click}')
         assert db[FORM] == expected
         design['children'][1]['name'] = 'go'
         design['bindings'][0]['handler'] = 'go_click' if handlers else 'send_click'
