@@ -14,7 +14,7 @@ type WindowEvent = CanvasEvent | {type:"close"; choice:number};
 // A null event means the native pump has already retired this window.
 type Listener = (id:number, event:WindowEvent|null)=>void;
 declare const NativeWindow:{
-    open(title:string,width:number,height:number,owner:number,controls:Canvas[],callback:Listener,tool?:boolean):number;
+    open(title:string,width:number,height:number,owner:number,controls:Canvas[],callback:Listener,tool?:boolean,noMenu?:boolean):number;
     message(title:string,icon:number,buttons:number,owner:number,lines:string[],callback:Listener,choice:number):number;
     placement(handle:number):Geometry;
     placement(handle:number,...bounds:Geometry):void;
@@ -84,6 +84,11 @@ export interface MessageOptions {
 }
 
 export class Form {
+    // Set before show() when the application supplies its own menu.
+    nativeMenu=true;
+    private menuHeight=24;
+    // Geometry only. Runs before input hit testing and painting.
+    onLayout?:(width:number,height:number)=>void;
     geometryKey?:string;
     initialBounds?:Geometry;
     onKeyDown?:(event:KeyEvent)=>boolean;
@@ -176,7 +181,8 @@ export class Form {
         }
         // Input can arrive before an invalidated frame is painted. Reevaluate
         // the tree and clips with the last native measurements in that gap.
-        const placements=arrangeControls(this.controls,this.width,this.height-24,
+        this.onLayout?.(this.clientWidth,this.clientHeight);
+        const placements=arrangeControls(this.controls,this.width,this.height-this.menuHeight,
             this.clientWidth,this.clientHeight,c=>{
                 if (g) this.measured.set(c,c.preferredSize((s,n)=>g.measureText(s,n)));
                 return this.measured.get(c)??[c.width,c.height];
@@ -269,8 +275,11 @@ export class Form {
     }
 
     protected create(owner:number):number {
-        // Native forms reserve the first 24 pixels for the application menu.
-        const surface=new Canvas(1,0,0,this.width,this.height-24,1|2|16);
+        this.menuHeight=this.nativeMenu?24:0;
+        const surface=new Canvas(1,0,0,this.width,this.height-this.menuHeight,1|2|16);
+        if (!this.nativeMenu)
+            return NativeWindow.open(this.title,this.width,this.height,this.group?.handle??owner,
+                                     this.bound.size?[surface]:[],this.receive,this.group?.tool,true);
         if (this.group)
             return NativeWindow.open(this.title,this.width,this.height,this.group.handle,
                                      this.bound.size?[surface]:[],this.receive,this.group.tool);

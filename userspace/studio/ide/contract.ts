@@ -1,4 +1,4 @@
-import type {Form, Canvas} from "./ui.js";
+import type {Form, Canvas, KeyEvent, Rect} from "./ui.js";
 import type {Control, Design} from "./project.js";
 
 export interface Workspace {
@@ -13,16 +13,59 @@ export interface Workspace {
     id():string;
     save():void;
     changed():void;
+    sourceChanged(path:string,text:string):void;
     inspect(control?:Control):void;
     edit(path:string, position?:number):void;
     status(message:string):void;
     showError(message:string):void;
 }
 
+export interface CodeEditor {
+    controls:Canvas[];
+    layout(x:number,y:number,w:number,h:number):void;
+    open(path:string,position?:number):void;
+    reset():void;
+    focus():void;
+    hide():void;
+    shortcuts(event:KeyEvent):boolean;
+}
+
+export type Tool="TextBox"|"Button";
 export interface Designer {
     surface:Canvas;
     tools:Canvas[];
     run():void;
     select(control?:Control):void;
     refresh():void;
+    restore(x:number,y:number):void;
+    scroll():[number,number];
+}
+
+export type Command="new"|"open"|"save"|"saveAll"|"close"|"closeTab"|"run"|"addForm"|"addUnit"|
+    "remove"|"code"|"design"|"undo"|"redo"|"output"|"toolbox"|"project"|"properties";
+export interface Shell {
+    owner:Form;
+    execute(command:Command):void;
+    enabled(command:Command):boolean;
+    load(root:string,create:boolean):boolean;
+    open(path:string,view?:"code"|"design"):void;
+    entries():{path:string;name:string;form:boolean}[];
+    selected():string;
+    workspace():Workspace|undefined;
+    attempt(action:()=>void):void;
+    status(message:string):void;
+}
+export interface Navigation {
+    controls:Canvas[];
+    layout(toolbox:Rect,project:Rect):void;
+    update():void;
+    choose(create:boolean):void;
+    startup():void;
+}
+export interface Chrome {
+    controls:Canvas[];
+    height:number;
+    layout(width:number,height:number):void;
+    update(status:string):void;
+    shortcuts(event:KeyEvent):boolean;
 }

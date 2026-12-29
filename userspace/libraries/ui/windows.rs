@@ -5,6 +5,7 @@ use crate::{Choice, Message, wire::MessageConfig};
 const TOOL: u32 = 1;
 const MODAL: u32 = 2;
 const DEFER_CLOSE: u32 = 4;
+const NO_MENU: u32 = 8;
 use core::cell::UnsafeCell;
 
 type Event = extern "C" fn(Context, u64, u64, u32, Span<u8>) -> i64;
@@ -90,7 +91,7 @@ impl Session {
         message: Option<Message<'static>>,
     ) -> Result<()> {
         if d.reserved != 0
-            || d.flags & !(TOOL | MODAL | DEFER_CLOSE) != 0
+            || d.flags & !(TOOL | MODAL | DEFER_CLOSE | NO_MENU) != 0
             || d.flags & (TOOL | MODAL) == TOOL | MODAL
             || (d.group == 0 && d.flags & (TOOL | MODAL) != 0)
             || (d.flags & DEFER_CLOSE != 0 && d.event.is_none())
@@ -113,7 +114,10 @@ impl Session {
                 return Err(-22);
             }
         }
-        let menus = Menus::standard(title)?;
+        let mut menus = Menus::standard(title)?;
+        if d.flags & NO_MENU != 0 {
+            menus.views = Buffer::new();
+        }
         // SAFETY: descriptors and their captions remain live through disposal.
         let mut form = unsafe {
             build(

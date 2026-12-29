@@ -143,6 +143,15 @@ export class Canvas {
         if (flags&10) this.anchors.push("bottom");
     }
 
+    // Change the design rectangle explicitly. Arrangement still writes only
+    // to bounds, so ordinary anchored layouts do not accumulate resize drift.
+    setBounds(x:number,y:number,width:number,height:number):void {
+        if (![x,y,width,height].every(Number.isInteger) || width<0 || height<0 ||
+            Math.max(Math.abs(x),Math.abs(y),width,height)>0x7fffffff)
+            throw new RangeError("invalid geometry");
+        Object.assign(this,{x,y,width,height});
+    }
+
     attach(peer:Peer|null):void {
         if (peer && this.binding) throw new Error("control already attached");
         this.binding = peer;
