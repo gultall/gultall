@@ -173,7 +173,7 @@ export class Form {
 
     private menu?:CommandPopup;
     private tip?:{text:string;x:number;y:number};
-    private hover="";
+    private hover?:{text:string;x:number;y:number};
     private hoverPending=false;
 
     showMenu(menu:CommandPopup):void {
@@ -182,7 +182,7 @@ export class Form {
             throw Error("menu must belong to the active form");
         this.focused?.dismissPopup();
         this.menu=menu;
-        this.hover="";
+        this.hover=undefined;
         this.tip=undefined;
         NativeWindow.invalidate(this.handle);
     }
@@ -194,8 +194,8 @@ export class Form {
     }
 
     private hint(text:string,x:number,y:number):void {
-        if (this.hover===text) return;
-        this.hover=text;
+        if ((this.hover?.text??"")===text) return;
+        this.hover=text?{text,x,y}:undefined;
         if (this.tip) {
             this.tip=undefined;
             NativeWindow.invalidate(this.handle);
@@ -206,7 +206,7 @@ export class Form {
         host.timer(this.receiver,500,()=>{
             this.hoverPending=false;
             if (!this.hover || !this.handle || this.menu || this.child) return;
-            this.tip={text:this.hover,x,y};
+            this.tip=this.hover;
             NativeWindow.invalidate(this.handle);
         });
     }

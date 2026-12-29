@@ -309,8 +309,12 @@ export class ToolBar extends ActionView {
 }
 
 export class StatusBar extends Canvas {
+    get text() {return this.value;}
+    set text(text:string) {
+        if (text!==this.value) {this.value=text;this.refresh();}
+    }
     override tabStop=false;
-    constructor(id:number,x:number,y:number,width:number,height:number,public text="",flags=0) {
+    constructor(id:number,x:number,y:number,width:number,height:number,private value="",flags=0) {
         super(id,x,y,width,height,flags);
         this.accessibleName="Status";
         this.onPaint=({graphics:g,width:w,height:h})=>{
