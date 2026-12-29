@@ -155,7 +155,7 @@ pub(crate) enum HubStepResult<T> {
     Stopped(Error),
 }
 
-/// Run one hub operation while holding the controller gate `gate` by value.
+/// Run one hub operation while holding the management gate `gate` by value.
 /// Any hub transfer error settles the hub subtree (or fences a boot hub or
 /// failed retirement) before `gate` is dropped; any controller ownership error
 /// fences the controller immediately before `gate` is dropped. Callers must
@@ -246,6 +246,13 @@ impl<T, const N: usize> Completions<T, N> {
         let event = self.events.first_mut()?.take()?;
         self.events.rotate_left(1);
         Some(event)
+    }
+
+    /// Bar a sleeping request from resuming during Disable Slot. Keep
+    /// absorbing events until hardware retirement permits DMA reuse.
+    pub(crate) fn invalidate(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.parked = true;
     }
 
     /// Requires successful hardware retirement or endpoint quiescence.

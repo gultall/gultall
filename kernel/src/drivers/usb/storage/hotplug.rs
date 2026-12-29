@@ -351,32 +351,49 @@ impl Connection {
         Ok(())
     }
 
-    // Caller holds the controller gate. Retain registrations until after
-    // the gate is dropped. Children must settle before their parent slot.
-    fn disable(&mut self, online: &mut Management<'_>) -> Result<(), Error> {
+    // Remove every affected identity and invalidate sleeping I/O before
+    // the first Disable Slot can drop the controller gate. An attachment
+    // with no transport already gave up its slot, which may be reused.
+    fn unpublish(&mut self, admin: &mut Management<'_>) {
         self.reset = None;
         self.probe = None;
         if let Some(hub) = &mut self.hub {
             for child in &mut hub.children {
-                child.disable(online)?;
+                child.unpublish(admin);
+            }
+        }
+        if let Some(port) = self.port
+            && matches!(port.binding(), Binding::BulkStorage(_) | Binding::Uas(_))
+        {
+            if admin
+                .live_mut()
+                .as_mut()
+                .unwrap()
+                .detach(port.path)
+                .is_some_and(|entry| entry.transport.is_none())
+            {
+                self.port = None;
+            } else {
+                admin.invalidate(port);
+            }
+        }
+    }
+
+    fn release_slots(&mut self, admin: &mut Management<'_>) -> Result<(), Error> {
+        if let Some(hub) = &mut self.hub {
+            for child in &mut hub.children {
+                child.release_slots(admin)?;
             }
         }
         if let Some(port) = self.port.take() {
-            let release = if matches!(port.binding(), Binding::BulkStorage(_) | Binding::Uas(_)) {
-                online
-                    .live_mut()
-                    .as_mut()
-                    .unwrap()
-                    .detach(port.path)
-                    .is_none_or(|entry| entry.transport.is_some())
-            } else {
-                true
-            };
-            if release {
-                online.release_port(port)?;
-            }
+            admin.release_port(port)?;
         }
         Ok(())
+    }
+
+    fn disable(&mut self, admin: &mut Management<'_>) -> Result<(), Error> {
+        self.unpublish(admin);
+        self.release_slots(admin)
     }
 }
 

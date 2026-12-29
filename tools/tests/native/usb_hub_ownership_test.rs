@@ -659,3 +659,17 @@ fn missing_or_wrong_command_completion_prevents_ring_reuse() {
         assert!(inbox.begin(Command(0x100)).is_err());
     }
 }
+
+#[test]
+fn pending_disable_blocks_resume_before_hardware_releases_dma() {
+    let mut inbox = ownership::Completions::<u8, 2>::new();
+    let old = inbox.park();
+    inbox.invalidate();
+    assert!(inbox.capture(5));
+    assert_eq!(inbox.resume(old), Err(Error::Invalid));
+    assert!(inbox.capture(6));
+    inbox.retire();
+    let new = inbox.park();
+    assert!(inbox.resume(new).is_ok());
+    assert_eq!(inbox.pop(), None);
+}

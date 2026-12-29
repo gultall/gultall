@@ -250,7 +250,7 @@ def qualify_delayed_hub(image, output, accel):
                 expect(guest, f"disk mount --read-only {part} /mnt/direct", "Mounted /mnt/direct")
 
                 # Pre-type the command so a single Enter queues the BOT read
-                # immediately while hub GET_STATUS is still holding the gate.
+                # while the hub GET_STATUS is still outstanding.
                 type_text(guest, "cat /mnt/direct/note")
                 add(guest, "usb-redir", "delayed-hub", "3", chardev="fixture", **{"msos-desc": False})
                 hub.plug()
@@ -260,7 +260,7 @@ def qualify_delayed_hub(image, output, accel):
                 guest.wait("stopped (Timeout)", count=before.count("stopped (Timeout)") + 1, timeout=15)
                 wait_new(guest, PROMPT, before)
                 result = guest.text()[len(before):]
-                assert "direct-disk" in result, result
+                assert result.index("direct-disk") < result.index("stopped (Timeout)"), result
                 assert "error -5" not in result, result
                 assert "USB storage transport failed" not in result, result
                 # Wait past the delayed reply window and verify storage and root stay healthy.
@@ -366,7 +366,7 @@ def main():
         print("Composite keyboard and mouse, held-input release and reconnect passed")
     if args.case in ("all", "delayed-hub"):
         qualify_delayed_hub(args.image, output / "delayed-hub", args.accel)
-        print("Delayed hub GET_STATUS retirement with queued unrelated disk read passed")
+        print("Independent disk read before delayed hub GET_STATUS timeout passed")
     if args.case in ("all", "report-mouse"):
         qualify_report_mouse(args.image, output / "report-mouse", args.accel)
         print("Report-mode mouse SET_PROTOCOL(1) and bounded diagnostics passed")

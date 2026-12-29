@@ -305,8 +305,17 @@ enum WaitTarget {
     },
 }
 
-fn until(ready: impl FnMut() -> bool) -> Result<(), Error> {
-    wait_until(None, ready)
+fn until(mut ready: impl FnMut() -> bool) -> Result<(), Error> {
+    let deadline = clock::monotonic_ns()?
+        .checked_add(1_000_000_000)
+        .ok_or(Error::Invalid)?;
+    while !ready() {
+        if clock::monotonic_ns()? >= deadline {
+            return Err(Error::Timeout);
+        }
+        core::hint::spin_loop();
+    }
+    Ok(())
 }
 
 fn boot_delay(ns: u64) -> Result<(), Error> {
@@ -333,30 +342,6 @@ fn park_for(timer: &crate::process::TaskDeadline, ns: u64) -> Result<(), Error> 
 fn port_present(status: u32) -> bool {
     const REQUIRED: u32 = PORT_CONNECTED | PORT_ENABLED | PORT_POWER;
     status & (REQUIRED | PORT_RESET) == REQUIRED
-}
-
-fn wait_until(
-    timer: Option<&crate::process::TaskDeadline>,
-    mut ready: impl FnMut() -> bool,
-) -> Result<(), Error> {
-    let deadline = clock::monotonic_ns()?
-        .checked_add(1_000_000_000)
-        .ok_or(Error::Invalid)?;
-    let spin_until = deadline - 1_000_000_000 + 50_000;
-    while !ready() {
-        let now = clock::monotonic_ns()?;
-        if now >= deadline {
-            return Err(Error::Timeout);
-        }
-        if let Some(timer) = timer
-            && now >= spin_until
-        {
-            timer.park_storage_until(deadline.min(now.saturating_add(100_000)));
-        } else {
-            core::hint::spin_loop();
-        }
-    }
-    Ok(())
 }
 
 fn extended_capabilities(
@@ -573,6 +558,7 @@ impl Prepared {
             data: domain.page(Access::Write)?,
             slots,
             management: ManagementInbox::new(),
+            stopping: None,
             submit: 0,
             dequeue: 0,
             producer: true,
@@ -668,6 +654,7 @@ pub(crate) struct Controller {
     data: Page,
     slots: Slots,
     management: ManagementInbox<Trb>,
+    stopping: Option<u32>,
     submit: usize,
     dequeue: usize,
     producer: bool,
@@ -728,6 +715,20 @@ impl Controller {
                     .route(Destination::Command(event.parameter), event);
                 continue;
             }
+            // Stop Endpoint may emit a stopped Transfer Event before its
+            // command completion, even at a Link TRB with no live BOT TD.
+            let stopped_transfer = kind == TRANSFER_COMPLETE
+                && self.stopping == Some(event.control & 0xff1f0000)
+                && matches!(event.status >> 24, 26..=28);
+            if stopped_transfer && !REPORTED_STOP_EVENT.swap(true, Ordering::Relaxed) {
+                crate::klog::public!(
+                    "xHCI Stop Endpoint: observed stopped transfer event before command completion (code {})",
+                    event.status >> 24
+                );
+            }
+            if stopped_transfer {
+                continue;
+            }
             if kind == TRANSFER_COMPLETE && (event.control >> 16) & 31 == 1 {
                 self.management.route(Destination::Control(slot), event);
                 continue;
@@ -775,6 +776,41 @@ impl Controller {
 }
 
 impl Management<'_> {
+    // The outer management guard pins controller and DMA lifetime.
+    // Reacquire even on cancellation before inspecting online state or
+    // returning errors to the retirement path.
+    fn unlocked<T>(&mut self, wait: impl FnOnce() -> T) -> T {
+        let Host::Runtime(gate, live) = &mut self.host else {
+            unreachable!()
+        };
+        drop(live.take());
+        let result = wait();
+        *live = Some(gate.cleanup());
+        result
+    }
+
+    fn wait_until(
+        &mut self,
+        timer: Option<&crate::process::TaskDeadline>,
+        mut ready: impl FnMut(&mut Self) -> bool,
+    ) -> Result<(), Error> {
+        let Some(timer) = self.timer.or(timer) else {
+            return until(|| ready(self));
+        };
+        let deadline = clock::monotonic_ns()?
+            .checked_add(1_000_000_000)
+            .ok_or(Error::Invalid)?;
+        while !ready(self) {
+            let now = clock::monotonic_ns()?;
+            if now >= deadline {
+                return Err(Error::Timeout);
+            }
+            let wake = deadline.min(now.saturating_add(100_000));
+            self.unlocked(|| timer.park_storage_until(wake));
+        }
+        Ok(())
+    }
+
     fn command(&mut self, trb: Trb) -> Result<Trb, Error> {
         self.command_timed(trb, None)
     }
@@ -813,14 +849,16 @@ impl Management<'_> {
         fence(Ordering::Release);
         self.layout.regs.w32(self.layout.doorbell, 0);
         let retiring = ((trb.control >> 10) & 63 == 10).then_some((trb.control >> 24) as u8);
-        let stopping =
+        self.stopping =
             ((trb.control >> 10) & 63 == STOP_ENDPOINT).then_some(trb.control & 0xff1f0000);
         let target = WaitTarget::Command {
             opcode: ((trb.control >> 10) & 63) as u8,
             slot: (trb.control >> 24) as u8,
             trb: expected,
         };
-        let event = self.wait_completion(timer, retiring, stopping, None, target)?;
+        let event = self.wait_completion(timer, retiring, None, target);
+        self.stopping = None;
+        let event = event?;
         if (event.control >> 10) & 63 != COMMAND_COMPLETE || event.parameter != expected {
             crate::klog::public!(
                 "xHCI command completion mismatch: command={:#x} expected={expected:#x} event={:#x}/{:#x}/{:#x}",
@@ -838,45 +876,33 @@ impl Management<'_> {
         &mut self,
         timer: Option<&crate::process::TaskDeadline>,
         retiring: Option<u8>,
-        stopping: Option<u32>,
         watch: Option<u8>,
         target: WaitTarget,
     ) -> Result<Trb, Error> {
         let mut disconnected = false;
-        let waiting = wait_until(timer.or(self.timer), || {
-            if !self.port_unchanged(watch) {
+        let waiting = self.wait_until(timer, |host| {
+            if !host.port_unchanged(watch) {
                 disconnected = true;
                 return true;
             }
             for _ in 0..ENTRIES {
-                let Some(event) = self.next_event() else {
+                let Some(event) = host.next_event() else {
                     break;
                 };
                 #[cfg(not(feature = "qualification"))]
-                if self.capture_hid(event) {
+                if host.capture_hid(event) {
                     continue;
                 }
                 let kind = (event.control >> 10) & 63;
                 // A failed synchronous TD can complete during teardown,
                 // including a hub's EP0 while disabling its children.
                 let retired_transfer = retiring.is_some() && kind == TRANSFER_COMPLETE;
-                // Stop Endpoint may emit a stopped Transfer Event before its
-                // command completion, even at a Link TRB with no live BOT TD.
-                let stopped_transfer = kind == TRANSFER_COMPLETE
-                    && stopping == Some(event.control & 0xff1f0000)
-                    && matches!(event.status >> 24, 26..=28);
-                if stopped_transfer && !REPORTED_STOP_EVENT.swap(true, Ordering::Relaxed) {
-                    crate::klog::public!(
-                        "xHCI Stop Endpoint: observed stopped transfer event before command completion (code {})",
-                        event.status >> 24
-                    );
-                }
-                if kind != PORT_CHANGE && !retired_transfer && !stopped_transfer {
+                if kind != PORT_CHANGE && !retired_transfer {
                     return true;
                 }
             }
-            self.management.ready()
-                || self.layout.regs.r32(self.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
+            host.management.ready()
+                || host.layout.regs.r32(host.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
         });
         let completion = self.management.finish();
         if disconnected {
@@ -1049,13 +1075,13 @@ impl Controller {
 impl Management<'_> {
     #[cfg(not(feature = "qualification"))]
     fn wait_link(
-        &self,
+        &mut self,
         reg: u64,
         link: u32,
         timer: &crate::process::TaskDeadline,
     ) -> Result<(), Error> {
-        wait_until(Some(timer), || {
-            let status = self.layout.regs.r32(reg);
+        self.wait_until(Some(timer), |host| {
+            let status = host.layout.regs.r32(reg);
             !Controller::same_port(status) || status & PORT_LINK == link
         })?;
         let status = self.layout.regs.r32(reg);
@@ -1179,7 +1205,7 @@ impl Management<'_> {
             }
             // USB 2 host resume signaling lasts at least 20 ms. Use the
             // same 40 ms guard as Linux before requesting U0.
-            park_for(timer, 40_000_000)?;
+            self.unlocked(|| park_for(timer, 40_000_000))?;
             status = self.layout.regs.r32(reg);
             if !Controller::same_port(status) {
                 return Err(Error::Invalid);
@@ -1189,7 +1215,7 @@ impl Management<'_> {
             self.set_link(reg, status, U0);
         }
         self.wait_link(reg, U0, timer)?;
-        park_for(timer, 10_000_000)?;
+        self.unlocked(|| park_for(timer, 10_000_000))?;
         if !Controller::same_port(self.layout.regs.r32(reg)) {
             return Err(Error::Invalid);
         }
@@ -1542,7 +1568,7 @@ impl Management<'_> {
             trb: last,
             setup,
         };
-        let event = self.wait_completion(timer, None, None, watch, target)?;
+        let event = self.wait_completion(timer, None, watch, target)?;
         self.validate_transfer(slot, endpoint, last, allow_short, event)
     }
 }
@@ -2644,7 +2670,13 @@ impl Management<'_> {
         self.disable_slot(port.slot)
     }
 
+    #[cfg(not(feature = "qualification"))]
+    pub(super) fn invalidate(&mut self, port: Port) {
+        self.slot_mut(port.slot).inbox.invalidate();
+    }
+
     fn disable_slot(&mut self, slot: u8) -> Result<(), Error> {
+        self.slot_mut(slot).inbox.invalidate();
         let event = self.command(Trb {
             parameter: 0,
             status: 0,
