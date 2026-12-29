@@ -154,7 +154,9 @@ export class Recovery {
             if (all || writes.some(([p])=>p===path))
                 throw Error(path+": external change conflict. Reopen before replacing this file.");
         }
-        if (!writes.length) return;
+        // Even a clean active document can have dirty siblings. The caller
+        // marks this revision captured on every successful save.
+        if (!writes.length) return this.snapshot(saved,files);
         this.publish(changes(saved,files),writes.map(([p])=>p));
         const token=this.token();
         Rad.save(this.root,marker,null,token);
