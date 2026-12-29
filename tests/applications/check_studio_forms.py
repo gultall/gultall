@@ -96,21 +96,51 @@ def verify_palette(guest, disk, out):
     terminal_focus(screen, terminal)
 
 
+def verify_gallery(guest, disk, out):
+    guest.wait("BOOT 1: kernel entry", timeout=90)
+    guest.wait("init: automatic login admitted account=1000", timeout=120)
+    screen = launcher(guest)
+    close_welcome(guest, screen, "welcome")
+    launch_terminal(screen)
+    terminal = active_application(screen, (512, 312), "terminal")
+    command(guest, "cd ~ && qjs --app gallery.mjs --test > result 2> errors && write gallery-ok yes")
+    size = (600, 392)
+    position = active_application(screen, size, "gallery")
+    for key in ("f9", "spc", "end", "esc", "f10", "spc", "end", "esc"):
+        screen.key(key)
+    for key in ("f5", "f6", "f7"):
+        screen.key(key)
+        wait_dialog(screen, position, size, (520, 352), "choose-" + key)
+        screen.key("esc")
+        screen.see("cancel-" + key, lambda im: dialog_active(im, position, size))
+    screen.key("f8")
+    snapshot = wait_file(guest, disk, out, "/home/user/gallery-ok", b"yes")
+    assert read(snapshot, "/home/user/result") == b"gallery passed\n"
+    terminal_focus(screen, terminal)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
-    parser.add_argument("--palette", action="store_true")
+    examples = parser.add_mutually_exclusive_group()
+    examples.add_argument("--palette", action="store_true")
+    examples.add_argument("--gallery", action="store_true")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     disk = out / "live.img"
     shutil.copyfile(args.image, disk)
-    stage(disk, out, "palette.mjs" if args.palette else "forms.mjs")
+    name, test = ("forms.mjs", verify)
+    if args.palette:
+        name, test = ("palette.mjs", verify_palette)
+    if args.gallery:
+        name, test = ("gallery.mjs", verify_gallery)
+    stage(disk, out, name)
     with Guest(4, "forms", root=out, system_image=disk, graphics=True, ram=4096,
                accel=args.accel, graphics_size=(800, 600), debug_exit=False) as guest:
-        (verify_palette if args.palette else verify)(guest, disk, out)
+        test(guest, disk, out)
     print(f"{args.accel} Studio forms passed.")
 
 

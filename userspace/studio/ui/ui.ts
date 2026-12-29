@@ -1,3 +1,4 @@
+export * from "./extras.js";
 export * from "./clipboard.js";
 export * from "./dialogs.js";
 export * from "./forms.js";
