@@ -69,16 +69,18 @@ impl MenuIcon<'_> {
     }
 }
 
-pub fn draw(
-    icon: MenuIcon<'_>,
-    enabled: bool,
-    mut fill: impl FnMut(usize, usize, usize, usize, u32),
-) {
-    let mut r = |x, y, w, h, color| fill(x, y, w, h, if enabled { color } else { 0x8493a5 });
-    let paper = 0xe3edf7;
-    let blue = 0x70baff;
-    let dark = 0x224061;
-    let gold = 0xf1bf66;
+pub fn draw(icon: MenuIcon<'_>, enabled: bool, mut r: impl FnMut(usize, usize, usize, usize, u32)) {
+    // Custom art keeps its binary mask. Standard glyphs need interior
+    // contrast to distinguish e.g. a text field from a push button.
+    let (paper, blue, dark, gold, shadow, plus, run) = if enabled {
+        (
+            0xe3edf7, 0x70baff, 0x224061, 0xf1bf66, 0xcb9233, 0x46c387, 0x52d494,
+        )
+    } else {
+        (
+            0xa5b1c0, 0x8493a5, 0x38485c, 0x94a1b1, 0x617286, 0x617286, 0x8493a5,
+        )
+    };
     match icon {
         MenuIcon::Custom(pixels) => {
             for (i, &[red, green, blue, alpha]) in pixels.as_chunks::<4>().0.iter().enumerate() {
@@ -88,7 +90,11 @@ pub fn draw(
                         i / 14,
                         1,
                         1,
-                        u32::from_be_bytes([0, red, green, blue]),
+                        if enabled {
+                            u32::from_be_bytes([0, red, green, blue])
+                        } else {
+                            0x8493a5
+                        },
                     );
                 }
             }
@@ -123,13 +129,13 @@ pub fn draw(
         }
         MenuIcon::Folder => {
             r(0, 1, 6, 4, gold);
-            r(0, 3, 13, 9, 0xcb9233);
+            r(0, 3, 13, 9, shadow);
             r(1, 5, 13, 7, gold);
         }
         MenuIcon::New => {
             r(1, 0, 9, 13, paper);
-            r(5, 8, 9, 3, 0x46c387);
-            r(8, 5, 3, 9, 0x46c387);
+            r(5, 8, 9, 3, plus);
+            r(8, 5, 3, 9, plus);
         }
         MenuIcon::Save => {
             r(1, 1, 12, 12, blue);
@@ -234,8 +240,8 @@ pub fn draw(
         }
         MenuIcon::Run => {
             for n in 0..6 {
-                r(2, n + 1, n * 2 + 1, 1, 0x52d494);
-                r(2, 12 - n, n * 2 + 1, 1, 0x52d494);
+                r(2, n + 1, n * 2 + 1, 1, run);
+                r(2, 12 - n, n * 2 + 1, 1, run);
             }
         }
         MenuIcon::Redo => {
@@ -286,14 +292,30 @@ fn custom_art_is_bounded_masked_and_dimmed() {
 fn standard_icons_preserve_ids_clip_and_dim() {
     assert_eq!(MenuIcon::Undo.standard_id(), Some(11));
     assert_eq!(MenuIcon::Pointer.standard_id(), Some(12));
+    fn raster(icon: MenuIcon<'_>, enabled: bool) -> [[u32; 14]; 14] {
+        let mut pixels = [[0; 14]; 14];
+        draw(icon, enabled, |x, y, w, h, color| {
+            assert!(x + w <= 14 && y + h <= 14);
+            for row in &mut pixels[y..y + h] {
+                row[x..x + w].fill(color);
+            }
+        });
+        pixels
+    }
+
     for (id, &icon) in MenuIcon::STANDARD.iter().enumerate() {
         assert_eq!(icon.standard_id(), Some(id as u8));
-        let mut pixels = 0;
-        draw(icon, false, |x, y, w, h, color| {
-            assert!(x + w <= 14 && y + h <= 14);
-            assert_eq!(color, 0x8493a5);
-            pixels += w * h;
-        });
-        assert!(pixels > 0);
+        let dim = raster(icon, false);
+        for &other in &MenuIcon::STANDARD[..id] {
+            assert!(dim != raster(other, false), "indistinct disabled icon {id}");
+        }
+        let enabled = raster(icon, true);
+        for (a, b) in enabled.iter().flatten().zip(dim.iter().flatten()) {
+            assert_eq!(*a == 0, *b == 0);
+            if *a != 0 {
+                assert_ne!(a, b);
+            }
+        }
+        assert!(dim.iter().flatten().any(|&c| c != 0));
     }
 }
