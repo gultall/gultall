@@ -65,7 +65,9 @@ Choose **Existing** to browse to a folder containing project.json. **Recent**
 lists the last ten project folders opened by this user. If one has moved,
 use **Existing** to open its new location. Ctrl+Tab cycles chooser pages.
 Escape leaves the workspace open. Ctrl+N and Ctrl+O bring the chooser back.
-Running `app-studio PROJECT` opens the project directly.
+Running `app-studio PROJECT` skips the chooser. Review the
+[project trust prompt](studio-trust.md) before running an external project.
+Choose **Open Restricted** to inspect or edit it without running code.
 See the [designer walkthrough](studio-designer.md) for editing and running.
 
 Each project occupies one window. Double-click a form in Project to open
