@@ -92,6 +92,63 @@ function rename(ts, service, project, files, query) {
     return {replacements,bindings};
 }
 
+// The handoff contains scalar data only. The language service owns symbols,
+// ASTs and type display formatting for this project generation.
+function complete(ts,service,file,offset) {
+    const program=service.getProgram(), checker=program.getTypeChecker();
+    const source=program.getSourceFile(file);
+    const entries=service.getCompletionsAtPosition(file,offset,{includeSymbol:true})?.entries??[];
+    const left=ts.findPrecedingToken(offset,source);
+    const parent=left?.parent;
+    const access=parent && ts.isPropertyAccessExpression(parent)?parent:undefined;
+    const receiver=access && checker.getNonNullableType(checker.getTypeAtLocation(access.expression));
+    const items=[];
+    const recommended=new Set(["form","source","type","text","name","checked","enabled","visible",
+        "focus","show","close","length","value","selectedIndex"]);
+    function kind(entry,decl) {
+        if (entry.kind==="method" || entry.kind.includes("function")) return "method";
+        if (entry.kind==="property" || entry.kind==="getter" || entry.kind==="setter") {
+            if (/^on[A-Z]/.test(entry.name)) return "event";
+            return decl && ts.isPropertyDeclaration(decl) && !decl.type?.getText().includes("=>") ? "field":"property";
+        }
+        if (["interface","type","class","enum","module","type parameter"].includes(entry.kind)) return "type";
+        if (["const","enum member","string"].includes(entry.kind)) return "constant";
+        return entry.kind==="keyword"?"keyword":"field";
+    }
+    for (const entry of entries) {
+        const symbol=entry.symbol??receiver?.getProperty(entry.name);
+        const decl=symbol?.valueDeclaration;
+        const category=kind(entry,decl);
+        const common=entry.isRecommended || entry.kind==="string" || entry.kind==="enum member" ||
+            recommended.has(entry.name) || decl?.getSourceFile().fileName.startsWith("/project/");
+        let detail=entry.kind;
+        if (receiver && symbol) {
+            // Avoid running a second completion query per row.
+            detail=checker.typeToString(checker.getTypeOfSymbolAtLocation(symbol,access)).slice(0,160);
+        }
+        items.push({label:entry.name,kind:category,detail,recommended:!!common});
+    }
+    // At a missing RHS, TypeScript may list the containing enum only. Offer
+    // expressions that can actually be inserted, including literal unions.
+    if (left?.kind===ts.SyntaxKind.EqualsToken && parent) {
+        const target=ts.isVariableDeclaration(parent)?parent.name:
+            ts.isBinaryExpression(parent)?parent.left:undefined;
+        const type=target && checker.getTypeAtLocation(target);
+        const literals=new Set();
+        for (const value of type?.types??(type?[type]:[])) {
+            if (value.flags & (ts.TypeFlags.BooleanLiteral|ts.TypeFlags.StringLiteral|
+                ts.TypeFlags.NumberLiteral|ts.TypeFlags.EnumLiteral))
+                literals.add(checker.typeToString(value, parent));
+        }
+        for (const label of literals) {
+            const existing=items.find(item=>item.label===label);
+            if (existing) existing.recommended=true;
+            else items.unshift({label,kind:"constant",detail:"literal",recommended:true});
+        }
+    }
+    return {items:items.sort((a,b)=>Number(b.recommended)-Number(a.recommended))};
+}
+
 function query(q) {
     const files = new Map(q.files);
     const project = load(files);
@@ -106,18 +163,17 @@ function query(q) {
     return compiler.inspect((ts, service)=>{
         const file = "/project/"+path;
         if (op==="rename") return rename(ts,service,project,files,q);
-        if (op==="complete") {
-            const prefix = /[$\p{ID_Continue}]*$/u.exec(source.slice(0,offset))[0];
-            const entries = service.getCompletionsAtPosition(file,offset,{})?.entries??[];
-            return {items:entries.filter(e=>e.name.toLowerCase().startsWith(prefix.toLowerCase()))
-                .slice(0,256).map(e=>({label:e.name,start:offset-prefix.length,end:offset}))};
-        }
+        if (op==="warm") {service.getProgram();return {};}
+        if (op==="complete") return complete(ts,service,file,offset);
         if (op==="signature") {
             const info=service.getSignatureHelpItems(file,offset,{});
             const display=ts.displayPartsToString;
             if (!info) return {items:[]};
             const s=info.items[info.selectedItemIndex];
-            return {items:[{label:display(s.prefixDisplayParts)+s.parameters.map(p=>display(p.displayParts))
+            const index=s.isVariadic?Math.min(info.argumentIndex,s.parameters.length-1):info.argumentIndex;
+            const parameter=s.parameters[index];
+            const detail=parameter?"Argument "+(index+1)+"  "+display(parameter.displayParts):"";
+            return {items:[{kind:"method",detail,label:display(s.prefixDisplayParts)+s.parameters.map(p=>display(p.displayParts))
                 .join(display(s.separatorDisplayParts))+display(s.suffixDisplayParts)}]};
         }
         if (op==="definition") {
