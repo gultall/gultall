@@ -348,3 +348,16 @@ impl<T> ManagementInbox<T> {
         self.event.take().filter(|_| !self.failed)
     }
 }
+
+pub(crate) const STOP_ENDPOINT: u32 = 15;
+
+/// Only a halted endpoint accepts Reset Endpoint. In all three cases
+/// configure fresh endpoint contexts before resuming the transport.
+pub(crate) fn quiesce_opcode(state: u32) -> Result<Option<u32>, Error> {
+    match state {
+        1 => Ok(Some(STOP_ENDPOINT)),
+        2 => Ok(Some(14)), // Reset Endpoint
+        3 => Ok(None),     // Stopped
+        _ => Err(Error::Invalid),
+    }
+}

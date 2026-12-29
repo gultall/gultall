@@ -61,8 +61,9 @@ have 60 seconds. Probe and management transfers retain their short limits.
 Look in `dmesg` for slow admission and command timings in microseconds.
 
 A failed direct BOT read can leave a live transfer. Quiesce both endpoints,
-advance their dequeue pointers past cancelled work, reset the interface and
-clear the IN and OUT halts. Report the original failure even if the next
+reset the interface and clear the IN and OUT halts. Drop and re-add both
+endpoint contexts with the dequeue pointers advanced past cancelled work
+so the host and device restart with matching packet sequences. Report the original failure even if the next
 command can proceed. An uncertain write or flush, failed reset, or loss
 of identity retires the affected storage slot. A retired boot disk remains
 unavailable to its original filesystem.

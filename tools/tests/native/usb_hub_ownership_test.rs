@@ -673,3 +673,14 @@ fn pending_disable_blocks_resume_before_hardware_releases_dma() {
     assert!(inbox.resume(new).is_ok());
     assert_eq!(inbox.pop(), None);
 }
+
+#[test]
+fn recovery_quiesces_running_and_halted_endpoints_and_rejects_unknown_states() {
+    use ownership::quiesce_opcode;
+    assert_eq!(quiesce_opcode(1), Ok(Some(15)));
+    assert_eq!(quiesce_opcode(2), Ok(Some(14)));
+    assert_eq!(quiesce_opcode(3), Ok(None));
+    for state in [0, 4, 5, 6, 7] {
+        assert_eq!(quiesce_opcode(state), Err(Error::Invalid));
+    }
+}

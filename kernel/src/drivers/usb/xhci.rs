@@ -26,7 +26,7 @@ const NOT_READY: u32 = 1 << 11;
 const TRANSFER_COMPLETE: u32 = 32;
 const COMMAND_COMPLETE: u32 = 33;
 const PORT_CHANGE: u32 = 34;
-const STOP_ENDPOINT: u32 = 15;
+use super::ownership::STOP_ENDPOINT;
 #[cfg(not(feature = "qualification"))]
 const CONTEXT_STATE_ERROR: u32 = 19;
 const PORT_CONNECTED: u32 = 1;
@@ -1616,18 +1616,32 @@ impl Management<'_> {
         link: Link,
         interface: Interface,
     ) -> Result<(), Error> {
+        self.program_bulk(slot, link, interface, false)?;
+        self.control_no_data(slot, [0, 9, interface.configuration, 0, 0, 0, 0, 0])
+    }
+
+    fn program_bulk(
+        &mut self,
+        slot: u8,
+        link: Link,
+        interface: Interface,
+        reset: bool,
+    ) -> Result<(), Error> {
         let words = self.layout.context_words;
         let input = self.input.cpu_ptr::<u32>();
         let out = interface.out;
         let read = interface.read;
         let entries = out.dci.max(read.dci);
-        // SAFETY: all fields belong to the private input page, and the
-        // earlier Address Device completion released that input context.
+        let mask = (1 << out.dci) | (1 << read.dci);
+        // SAFETY: management exclusively owns this page. Address Device
+        // or the previous endpoint command released the input context.
+        // Both rings are either new or quiescent.
         unsafe {
             input.write_bytes(0, PAGE as usize / 4);
-            input
-                .add(1)
-                .write_volatile(1 | (1 << out.dci) | (1 << read.dci));
+            if reset {
+                input.write_volatile(mask);
+            }
+            input.add(1).write_volatile(1 | mask);
             link.write_context(input.add(words), entries, None);
             let resources = self.slot(slot);
             for (endpoint, ring, kind) in
@@ -1651,7 +1665,7 @@ impl Management<'_> {
             status: 0,
             control: (u32::from(slot) << 24) | (12 << 10),
         })?;
-        self.control_no_data(slot, [0, 9, interface.configuration, 0, 0, 0, 0, 0])
+        Ok(())
     }
 
     #[cfg(not(feature = "qualification"))]
@@ -2430,6 +2444,7 @@ impl Management<'_> {
                     #[cfg(any(not(feature = "qualification"), feature = "idle-io-trace"))]
                     number: link.path.root,
                     path: link.path,
+                    speed: link.speed,
                     #[cfg(not(feature = "qualification"))]
                     superspeed: protocol.superspeed,
                     #[cfg(not(feature = "qualification"))]
@@ -2628,11 +2643,10 @@ impl Management<'_> {
         self.slot_mut(slot).inbox.park();
         for ep in [interface.read, interface.out] {
             let target = (u32::from(slot) << 24) | (u32::from(ep.dci) << 16);
-            let opcode = match self.slot_endpoint_state(slot, ep.dci) {
-                1 => STOP_ENDPOINT,
-                2 => 14, // Reset Endpoint clears the xHC halt.
-                3 => continue,
-                _ => return Err(Error::Invalid),
+            let Some(opcode) =
+                super::ownership::quiesce_opcode(self.slot_endpoint_state(slot, ep.dci))?
+            else {
+                continue;
             };
             self.command(Trb {
                 parameter: 0,
@@ -2641,29 +2655,25 @@ impl Management<'_> {
             })?;
         }
         self.slot_mut(slot).inbox.retire();
-        // Skip every outstanding TD including a possible wraparound Link.
-        for ep in [interface.read, interface.out] {
-            let rings = self.slot(slot);
-            let ring = if ep.dci == interface.read.dci {
-                &rings.bulk_in
-            } else {
-                &rings.bulk_out
-            };
-            let parameter = (ring.page.device_addr() + (ring.cursor * TRB_BYTES) as u64)
-                | u64::from(ring.cycle);
-            self.command(Trb {
-                parameter,
-                status: 0,
-                control: (u32::from(slot) << 24) | (u32::from(ep.dci) << 16) | (16 << 10),
-            })?;
-        }
         for setup in super::bot::reset_requests(interface) {
             if !self.port_unchanged(port.watch) {
                 return Err(Error::Invalid);
             }
             self.control_no_data(slot, setup)?;
         }
-        Ok(())
+        if !self.port_unchanged(port.watch) {
+            return Err(Error::Invalid);
+        }
+        // CLEAR_FEATURE reset the device-side toggles. Drop and add both
+        // bulk endpoints together (xHCI 4.6.8) to reset host sequence state,
+        // including endpoints which were never halted. The new dequeue
+        // pointers skip all cancelled TDs. Only direct ports reach here.
+        let link = Link {
+            path: port.path,
+            speed: port.speed,
+            tt: 0,
+        };
+        self.program_bulk(slot, link, interface, true)
     }
 
     pub(super) fn release_port(&mut self, port: Port) -> Result<(), Error> {
@@ -2776,7 +2786,7 @@ impl Producer {
     }
 
     fn pointer(&self) -> u64 {
-        self.page.device_addr() | 1
+        (self.page.device_addr() + (self.cursor * TRB_BYTES) as u64) | u64::from(self.cycle)
     }
 
     fn submit(&mut self, descriptors: &[Trb]) -> u64 {
@@ -2815,6 +2825,7 @@ pub(super) struct Port {
     #[cfg(any(not(feature = "qualification"), feature = "idle-io-trace"))]
     pub(super) number: u8,
     pub(super) path: Path,
+    speed: u8,
     #[cfg(not(feature = "qualification"))]
     superspeed: bool,
     #[cfg(not(feature = "qualification"))]
