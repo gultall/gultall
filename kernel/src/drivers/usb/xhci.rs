@@ -947,7 +947,7 @@ impl Controller {
     }
 
     #[cfg(not(feature = "qualification"))]
-    pub(super) fn log_boot_transport_failure(&self, port: Port, operation: &str, cause: Error) {
+    fn log_boot_transport_failure(&self, port: Port, operation: &str, cause: Error) {
         let portsc = self.layout.regs.r32(self.port_register(port.number));
         let usbsts = self.layout.regs.r32(self.layout.op + 4);
         let slot = port.slot;
@@ -2832,6 +2832,14 @@ impl<'a> Pipe<'a> {
             unreachable!()
         };
         live
+    }
+
+    #[cfg(not(feature = "qualification"))]
+    pub(super) fn log_boot_transport_failure(&self, port: Port, operation: &str, cause: Error) {
+        // Snapshot endpoint state before Stop Endpoint or Reset Endpoint.
+        if self.current {
+            self.host.log_boot_transport_failure(port, operation, cause);
+        }
     }
 
     /// A failed read can leave the BOT interface out of phase. Keep the

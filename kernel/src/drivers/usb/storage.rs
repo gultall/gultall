@@ -429,6 +429,10 @@ impl Storage {
         let port = root.port;
         let mut pipe = super::xhci::Pipe::runtime(&self.online, live, port, &timer);
         let result = exchange(&mut pipe, &mut disk);
+        #[cfg(not(feature = "qualification"))]
+        if let Err(IoError::Command(bot::CommandError::Transport(cause))) = &result {
+            pipe.log_boot_transport_failure(port, operation, *cause);
+        }
         let recovered = matches!(
             &result,
             Err(IoError::Command(bot::CommandError::Transport(_)))
@@ -445,36 +449,32 @@ impl Storage {
         {
             root.suspend = PortPower::Active(now.saturating_add(IDLE_BEFORE_SUSPEND_NS));
         }
-        if let Err(IoError::Command(bot::CommandError::Transport(cause))) = &result {
-            #[cfg(not(feature = "qualification"))]
-            state
-                .host
-                .log_boot_transport_failure(port, operation, *cause);
-            if !recovered {
-                // Preserve the boot identity as a tombstone. Future callers
-                // cannot submit I/O to a slot reassigned to a different disk.
-                root.retired = true;
-                match state.host.release_port(port) {
-                    Ok(()) => {
-                        #[cfg(not(feature = "qualification"))]
-                        state.host.forget_subtree(port.path);
-                        crate::klog::public!(
-                            "USB storage transport failed: {cause:?}, retired boot slot on {}",
-                            port.path
-                        );
-                    }
-                    Err(error) => {
-                        let mut removed = live.take().unwrap();
-                        let stopped = removed.host.stop();
-                        crate::klog::public!(
-                            "USB storage transport failed: {cause:?}, disable slot failed {error:?}, controller stop: {stopped:?}"
-                        );
-                    }
+        if let Err(IoError::Command(bot::CommandError::Transport(cause))) = &result
+            && !recovered
+        {
+            // Preserve the boot identity as a tombstone. Future callers
+            // cannot submit I/O to a slot reassigned to a different disk.
+            root.retired = true;
+            match state.host.release_port(port) {
+                Ok(()) => {
+                    #[cfg(not(feature = "qualification"))]
+                    state.host.forget_subtree(port.path);
+                    crate::klog::public!(
+                        "USB storage transport failed: {cause:?}, retired boot slot on {}",
+                        port.path
+                    );
                 }
-                #[cfg(not(feature = "qualification"))]
-                self.signal_suspend_worker(true);
-                return result;
+                Err(error) => {
+                    let mut removed = live.take().unwrap();
+                    let stopped = removed.host.stop();
+                    crate::klog::public!(
+                        "USB storage transport failed: {cause:?}, disable slot failed {error:?}, controller stop: {stopped:?}"
+                    );
+                }
             }
+            #[cfg(not(feature = "qualification"))]
+            self.signal_suspend_worker(true);
+            return result;
         }
         drop(live);
         #[cfg(not(feature = "qualification"))]
