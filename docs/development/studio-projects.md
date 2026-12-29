@@ -73,8 +73,17 @@ its designer or a standalone module to open its code. The form and its
 TypeScript module share one row and one tab. Select a row and use **Code**
 (F7) or **Design** (Shift+F7), or right-click the row for both commands.
 F12 switches the active form view. Ctrl+Tab cycles documents.
-Resize the side panes and bottom
-output with the dividers. Pane preferences are saved per user.
+
+Click **−** to collapse a pane. Toolbox leaves a labeled strip on the
+left. Project and Properties each keep a header on the right. Output
+keeps its header below the document. Click **+** to restore the pane,
+or use the matching command in **View**. A check marks an expanded pane.
+Tab to a header and press Enter or Space to toggle it with the keyboard.
+
+Drag a divider to resize a pane, or focus the divider and use the arrow keys.
+The workspace remembers your layout per user, including expanded sizes
+while panes are collapsed. It adapts to smaller displays without changing
+your preferred sizes.
 
 Choose + Form or + Unit to add another form or a plain TypeScript module.
 The workspace leaves main.ts alone. Before running, import the new form

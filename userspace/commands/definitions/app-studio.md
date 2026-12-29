@@ -16,6 +16,10 @@ are yours to edit. Before Run, import each new form directly
 or indirectly from the entry module, e.g. `import "./forms/Form2.js";`.
 Adding a form does not change which form opens at startup.
 
+Use View to toggle the Toolbox, Project, Properties and Output panes.
+Click − to collapse or + to restore. Tab to a header and press Enter
+or Space for the same action. Drag dividers to resize panes.
+
 F5 saves and builds with rad, then starts the application with your permissions.
 Only run projects you trust. Ctrl+W closes a tab and prompts for unsaved changes.
 File > Close Project closes the project. Close the App Studio window to quit.
