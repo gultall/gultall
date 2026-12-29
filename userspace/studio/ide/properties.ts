@@ -1,5 +1,5 @@
 import {DatePicker,TimePicker,palette} from "./ui.js";
-import type {Component,Control} from "./project.js";
+import {validFormTitle,type Component,type Control} from "./project.js";
 import type {Workspace,Designer,CodeEditor} from "./contract.js";
 import {visual} from "./stock.js";
 import {alignControls,arrangements,parent,parents,reparent,setBounds,setFormSize,siblings,tabOrder} from "./geometry.js";
@@ -101,6 +101,11 @@ export function properties(ws:Workspace,designer:Designer,editor:CodeEditor):Fie
     }
     if (!item) {
         add("name",[d.name]).help="Form class";
+        add("title",[d.title??ws.projectName],value=>{
+            if (!value.trim()) delete d.title;
+            else if (!validFormTitle(value)) throw Error("Use a single-line title of at most 36 UTF-8 bytes");
+            else d.title=value;
+        },undefined,"Identity").help="Window title. Clear to use the project name";
         add("width",[d.size[0]],v=>setFormSize(d,integer(v),d.size[1]));
         add("height",[d.size[1]],v=>setFormSize(d,d.size[0],integer(v)));
     } else if (items.some(c=>!Object.hasOwn(palette,c.type))) {

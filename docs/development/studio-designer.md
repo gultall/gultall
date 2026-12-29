@@ -38,6 +38,11 @@ inspect a hidden control, or click a control on the form or tray. Click a
 row to select its value in the editor below. Type a value and press Enter,
 or pick from a list and click **Set**. The designer updates immediately.
 Escape cancels text entry. Hover over a row for the full value and help.
+
+Select the form by clicking its empty background. In **Props**, edit **title**
+and press Enter to preview its window caption. Clear the value to restore
+the project name. The form's class name, tab and TypeScript files are
+unchanged. Titles fit one line and up to 36 UTF-8 bytes.
 Use the wheel or arrow keys to browse. **A-Z** and **Group** switch between
 alphabetical and grouped lists. Expand the panel by dragging a divider.
 

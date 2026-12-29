@@ -75,6 +75,10 @@ Example shortened IDs illustrate the structure. Allocate persistent IDs
 for forms, components, actions and bindings. Identify events by their public
 key and handlers by module and exported class member.
 
+A form may include a top-level `title` for the initial window caption.
+Omitting it uses the project name. This leaves the form's `name` available
+for its class identity.
+
 ```json
 {
   "format": 1, "id": "f1", "module": "Document.ts",

@@ -17,6 +17,7 @@ export interface Workspace {
     root:string;
     path:string;
     design:Design;
+    readonly projectName:string;
     files:Map<string,string>;
     owner:Form;
     form:Form;
