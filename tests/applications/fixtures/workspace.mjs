@@ -129,4 +129,53 @@ check(remove.execute());
 key(31,true,true);
 for (const suffix of [".form.json",".ts"])
     check(!disk.has("forms/Form1"+suffix) && disk.has("forms/Form2"+suffix));
+// Exercise the same menu commands and hit targets as the desktop. When both
+// right bodies collapse, each header must remain independent of the other.
+const view=control(100).groups.find(g=>g.text==="View").items.slice(2);
+const panes=view.map((_,i)=>control(i+2));
+function frame(width,height) {
+    owner.route({type:"paint",width,height,draw:()=>8});
+    for (const [i,b] of panes.entries()) {
+        check(b.visible && b.tabStop && b.width>0 && b.height>0);
+        check(b.x>=0 && b.y>=57 && b.x+b.width<=width && b.y+b.height<=height-22);
+        check(b.accessibleName===(view[i].checked?"Collapse ":"Restore ")+view[i].text);
+    }
+}
+function press(b) {
+    for (const type of ["pointerDown","pointerUp"])
+        owner.route({type,x:b.x+9,y:b.y+9,code:272});
+    check(owner.activeControl===b);
+}
+for (const [w,h] of [[780,510],[1120,640]]) {
+    frame(w,h);
+    const initial=panes.map(b=>[b.x,b.y,b.width,b.height]);
+    const docWidth=control(10).width;
+    for (const [i,b] of panes.entries()) {
+        const before=view[i].checked;
+        press(b);
+        frame(w,h);
+        check(view[i].checked!==before);
+        owner.route({type:"keyDown",code:28});
+        frame(w,h);
+        check(view[i].checked===before && owner.activeControl===b);
+    }
+    for (const action of view) if (action.checked) check(action.execute());
+    frame(w,h);
+    check(control(10).width>docWidth && !tool.visible && !list.visible);
+    check(panes[1].y+panes[1].height===panes[2].y);
+    frame(480,320);
+    frame(w,h);
+    for (const [i,b] of panes.entries()) {
+        press(b);
+        frame(w,h);
+        check(view[i].checked);
+        if (i<3) {
+            owner.route({type:"keyDown",code:15});
+            check(owner.activeControl===panes[i+1]);
+        }
+    }
+    check(view[3].execute());
+    frame(w,h);
+    check(JSON.stringify(initial)===JSON.stringify(panes.map(b=>[b.x,b.y,b.width,b.height])));
+}
 print("workspace passed");
