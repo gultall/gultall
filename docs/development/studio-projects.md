@@ -64,13 +64,10 @@ Open with the path to an existing graphical project. A new project starts
 with Form1, an editable main.ts and a form module importing MessageBox.
 See the [designer walkthrough](studio-designer.md) for editing and running.
 
-Project lists the forms, then their TypeScript modules and other source files.
-Select a form to switch the design surface or a source file to edit it. Code
-opens the current form's source. The form and editor are separate desktop
-documents. Toolbox, Project and Properties float above them when App Studio
-is active. Switching applications hides those tools. Form restores the design
-surface and any closed tools. Properties shows the selected control's name,
-type, position, size and text.
+Each project occupies one window. Select a form in Project and press F12
+to switch between Design and Code on the same tab. Standalone modules open
+in Code only. Ctrl+Tab cycles documents. Resize the side panes and bottom
+output with the dividers. Pane preferences are saved per user.
 
 Choose + Form or + Unit to add another form or a plain TypeScript module.
 The workspace leaves main.ts alone. Before running, import the new form
@@ -79,9 +76,11 @@ from main.ts or another reachable module, for example
 or on a standalone source file to remove just that module. Update references
 in your code. Keep the entry module and at least one form.
 
-Ctrl+S or Save writes pending changes. Closing the code window keeps edits
-in memory. Close on the toolbar closes the project. Closing the toolbar
-exits App Studio. Both offer to save or discard pending changes. Save checks
+Ctrl+S saves the active document, including both files of a form.
+Ctrl+Shift+S saves all changes. F5 also saves all before building.
+Ctrl+W closes a tab. Closing a dirty tab or project offers save, discard
+and cancel. See [recovery](studio-recovery.md) for interrupted sessions.
+Save checks
 the original contents of each edited file. On failure it attempts to undo
 earlier writes and keeps editor buffers available. There is no cross-file
 transaction. Avoid concurrent changes and keep backups.

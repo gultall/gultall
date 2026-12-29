@@ -200,10 +200,12 @@ Each application owns one UI thread and QuickJS runtime. Each constructed
 form owns its controls and state. Invoke the bound method with the form as
 `this`. The event references that instance as `event.form` and identifies its
 source. Independent forms can share a class. Code modules may explicitly
-share state. In the IDE, distinguish nonmodal floating tools from
-[owned modal windows](../../userspace/libraries/desktop_client.rs). Coordinate
-group activation with the [desktop shell](../architecture/desktop-shell.md).
-Do not use a modal owner link to keep a toolbox above a form.
+share state. App Studio hosts one project per process and main window.
+Keep tools inside that window and use owned dialogs for modal decisions.
+Each form design and its source share one document identity and undo history.
+Navigation activates an existing tab when possible. The designer clips and
+scrolls inert stock controls within a simulated frame. Only explicit Run starts
+the built application in its own process with independent native windows.
 
 Dispatch one handler at a time except during explicit nested pumping or
 async suspension. Integrate QuickJS jobs with timers, native I/O completions

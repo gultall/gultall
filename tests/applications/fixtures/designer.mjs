@@ -8,6 +8,7 @@ let source,position,complete;
 let ids=0,started=0,request=0;
 const memory=new Map();
 globalThis.Rad={
+    home:"/home/user", location:root=>root,record:()=>null,directory:()=>false,
     randomIdBytes:()=>new Uint8Array(16).fill(++ids).buffer,
     create:(_,files)=>{for (const [path,text] of files) memory.set(path,text);},
     scan:(_,read)=>memory.forEach((text,path)=>read(path,text)),
@@ -31,15 +32,15 @@ const ws={
     changed(){this.revision++; files.set(path,JSON.stringify(design));},
     save(){},inspect(){},status(){},edit(file,offset){source=file;position=offset;},
 };
-const {surface,tools,run}=designer(ws);
+const {surface,tools,run}=designer(()=>ws);
 surface.invalidate=()=>{};
 ws.form.visible=true;
 function pointer(target,x,y) {
-    return {x,y,code:272,inside:false,source:target};
+    return {x:target===surface?x+12:x,y:target===surface?y+36:y,code:272,inside:false,source:target};
 }
 function drag(tool,x,y) {
     tool.onPointerDown(pointer(tool,20,15));
-    tool.onPointerUp(pointer(tool,x+190-tool.x,y+20-tool.y));
+    tool.onPointerUp(pointer(tool,x+12-tool.x,y+36-tool.y));
 }
 drag(tools[0],-10,0);
 check(!design.children.length,"outside drop");
@@ -62,16 +63,25 @@ surface.onPaint({form:ws.form,graphics:new Graphics((op,color,x,y,w,h,l,t,cw,ch,
     return 12;
 },0,0,400,216)});
 check(painted,"stock drawing in translated viewport");
-const reopened=designer(ws);
+const reopened=designer(()=>ws);
 let inspected,handle=false;
 ws.inspect=control=>{inspected=control;};
 reopened.surface.invalidate=()=>{};
 reopened.select(box);
 reopened.surface.onPaint({form:ws.form,graphics:new Graphics((op,color,x,y,w,h)=>{
-    if (op===0 && color===0x91d5ff && x===210 && y===38 && w===10 && h===10) handle=true;
+    if (op===0 && color===0x91d5ff && x===222 && y===74 && w===10 && h===10) handle=true;
     return 12;
 },0,0,400,216)});
 check(inspected===box && handle,"restored selection in inspector and design surface");
+surface.onPointerDown(pointer(surface,400,240));
+surface.onPointerUp(pointer(surface,480,320));
+check(String(design.size)==="480,344","resize form");
+surface.onWheel({code:-1,shift:true});
+surface.onWheel({code:-1,shift:false});
+drag(tools[0],28,128);
+check(String(design.children[2].bounds)==="60,160,200,32","scroll-relative toolbox drop");
+surface.onWheel({code:1,shift:true});
+surface.onWheel({code:1,shift:false});
 function doubleClick() {
     for (let i=0;i<2;i++) {
         surface.onPointerDown(pointer(surface,70,85));

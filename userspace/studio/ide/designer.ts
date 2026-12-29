@@ -162,7 +162,7 @@ export function designer(active:()=>Workspace):Designer {
         }
         if (x<0 || y<0 || x>=width() || y>=height()) {select(); return;}
         if (armed) {
-            place(armed,x,y,true);
+            place(armed,e.x,e.y,true);
             return;
         }
         const control=[...active().design.children].reverse().find(c=>{
