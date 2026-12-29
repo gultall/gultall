@@ -24,7 +24,11 @@ folder-action execute --name 'Build Project' . && exit 12
 quarantine off . || exit 13
 echo 'import {File} from "gultall/services";' >> main.ts
 echo 'Application.updateDisplay(); File.writeText("../../shown","yes");' >> main.ts
+echo 'if (scriptArgs[1] === "print") print("output");' >> main.ts
+echo 'if (scriptArgs[1]) Application.exit(23);' >> main.ts
 rad run || exit 14
+clang ../../closed-output.c -o closed-output || exit 54
+./closed-output || exit 55
 test -f ../../shown && mv ../../shown first-run || exit 15
 cp 'build/My Blank' prior || exit 16
 cp forms/Document.ts saved || exit 17
