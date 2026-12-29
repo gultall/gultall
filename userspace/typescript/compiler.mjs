@@ -50,7 +50,7 @@ function location(d) {
 // Assignments to event slots live in virtual form modules. Point a bad
 // signature at the controller method that supplies the right-hand side.
 function handlerLocation(program, diagnostic) {
-    if (diagnostic.code !== 2322 || !diagnostic.file?.fileName.endsWith(".generated.ts"))
+    if (diagnostic.code !== 2322)
         return diagnostic;
     let node = ts.getTokenAtPosition(diagnostic.file, diagnostic.start);
     while (node && !ts.isBinaryExpression(node)) node = node.parent;
@@ -83,7 +83,7 @@ export function openProject(paths, declaration = false) {
 }
 
 // Rad holds the saved contents (including virtual form modules) in memory.
-export function openSnapshot(inputs, declaration = false, {appPackage = false} = {}) {
+export function openSnapshot(inputs, declaration = false, {appPackage = false, controllers = new Map()} = {}) {
     // The caller enumerates the graph. Never let module resolution open arbitrary files.
     const files = new Map();
     for (const [name, text] of inputs) {
@@ -164,8 +164,15 @@ export function openSnapshot(inputs, declaration = false, {appPackage = false} =
         const debug = op === "debug";
         if (!debug && op !== "check" && op !== "emit") throw Error("unknown operation");
         const program = service.getProgram();
-        const diagnostics = ts.getPreEmitDiagnostics(program).map(d =>
-            location(appPackage ? handlerLocation(program, d) : d));
+        const diagnostics = ts.getPreEmitDiagnostics(program).map(d => {
+            // Only the generator knows which .generated.ts paths are virtual.
+            const controller = controllers.get(d.file?.fileName.replace(/^\/project\//, ""));
+            if (!controller) return location(d);
+            const mapped = handlerLocation(program, d);
+            const item = location(mapped);
+            if (mapped === d) item.controller = controller;
+            return item;
+        });
         if (appPackage) {
             for (const path of files.keys()) checkStaticImports(program.getSourceFile(path), diagnostics);
         }

@@ -48,6 +48,16 @@ def exercise(worker):
         return reply
 
     assert not request('check')['items']
+    db['helper.generated.ts'] = 'export const x:number = "no";'
+    db['helper.ts'] = 'export const other:number = 3;'
+    error, = request('check')['items']
+    assert (error['path'], error['offset'], error['length']) == ('helper.generated.ts', 13, 1)
+    assert error['label'].startswith('helper.generated.ts:1:14 TS2322')
+    db[FORM] = SOURCE + 'import {x} from "../helper.generated.js";'
+    target, = request('definition', 'import {x')['items']
+    assert (target['path'], target['offset']) == ('helper.generated.ts', 13)
+    db[FORM] = SOURCE
+    del db['helper.generated.ts'], db['helper.ts']
     members = request('members')['items']
     assert [m['label'] for m in members] == ['send_click', 'helper']
     assert request('members', path='main.ts')['items'][0]['label'] == 'standalone'
