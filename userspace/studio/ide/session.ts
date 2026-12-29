@@ -1,13 +1,12 @@
 import {canonical, freshId, parseProject, projectActions, type Design, type Project} from "./project.js";
 import {palette} from "./palette.js";
+import {apply, changes, History, type Files} from "./history.js";
+import {Recovery, scan, type Choice} from "./recovery.js";
 
 declare const Rad:{
     home:string;
     randomIdBytes():ArrayBuffer;
-    scan(root:string, read:(path:string,value:string|ArrayBuffer)=>void):void;
     create(root:string,files:[string,string][]):void;
-    directory(path:string,ensure:boolean):boolean;
-    save(root:string,path:string,previous:string|null,text:string|null):void;
 };
 
 export function defaultPath():string { return Rad.home+"/Hello"; }
@@ -62,16 +61,79 @@ export function modulePath(path:string,design:Design):string {
 // Save against the same inputs that the user opened. Never regenerate an
 // entry point, copy a binary asset through text, or overwrite unrelated edits.
 export class Session {
-    readonly files=new Map<string,string>();
-    readonly saved:Map<string,string>;
+    readonly files:Files;
+    readonly saved:Files;
     project:Project;
+    revision=0;
+    private recorded:Files;
+    private readonly history=new History();
+    private readonly recovery:Recovery;
+    private captured=-1;
+    private paired=new Map<string,string>();
 
-    constructor(readonly root:string) {
+    static open(root:string,choose:Choice):Session {
+        return new Session(root,choose);
+    }
+
+    constructor(readonly root:string,choose:Choice=()=>"cancel") {
         if (!root.trim() || root.includes("\0")) throw Error("Enter a project folder path");
-        Rad.scan(root,(path,data)=>this.files.set(path,typeof data==="string"?data:""));
-        this.saved=new Map(this.files);
+        const disk=scan(root);
+        this.recovery=new Recovery(root,disk.get("project.json")??"");
+        const {saved,files}=this.recovery.open(disk,choose);
+        this.files=files;
+        this.saved=saved;
         this.project=read(this.files);
+        this.index();
+        this.recorded=new Map(files);
         if (!this.forms.length) throw Error("Open a graphical project with a form");
+    }
+
+    private index():void {
+        // Keep removed pairs addressable for Undo and per-document Discard.
+        for (const [path,d] of this.project.designs)
+            this.paired.set(modulePath(path,d),path);
+    }
+
+    private doc(path:string):string { return this.paired.get(path)??path; }
+
+    isDirty(path:string):boolean {
+        return changes(this.saved,this.files).some(([key])=>this.doc(key)===this.doc(path));
+    }
+
+    // One call per gesture. Handler generation and rename can touch both
+    // representations (and other modules) before publishing the transaction.
+    changed(path:string):void {
+        const edits=changes(this.recorded,this.files);
+        if (!edits.length) return;
+        const docs=new Set(edits.map(([key])=>this.doc(key)));
+        if (path) docs.add(this.doc(path));
+        this.history.push(docs,edits);
+        this.advance();
+    }
+
+    private advance():void {
+        this.recorded=new Map(this.files);
+        this.revision++;
+    }
+
+    canUndo(path:string):boolean { return this.history.can(this.doc(path),false); }
+    canRedo(path:string):boolean { return this.history.can(this.doc(path),true); }
+    undo(path:string):boolean { return this.move(path,false); }
+    redo(path:string):boolean { return this.move(path,true); }
+
+    private move(path:string,redo:boolean):boolean {
+        this.changed("");
+        return this.history.move(this.doc(path),redo,list=>{
+            this.accept(apply(this.files,list,redo));
+            this.advance();
+        });
+    }
+
+    snapshot():void {
+        this.changed("");
+        if (this.captured===this.revision) return;
+        this.recovery.snapshot(this.saved,this.files);
+        this.captured=this.revision;
     }
 
     get forms():string[] {
@@ -89,6 +151,7 @@ export class Session {
     }
 
     add(form:boolean):string {
+        this.changed("");
         const files=new Map(this.files);
         for (let i=1;;i++) {
             const name=(form?"Form":"Module")+i;
@@ -100,6 +163,7 @@ export class Session {
                 files.set(path,"export {};\n");
             }
             this.accept(files);
+            this.changed(path);
             return path;
         }
     }
@@ -115,46 +179,38 @@ export class Session {
     }
 
     remove(path:string):void {
+        this.changed("");
         const files=new Map(this.files);
         for (const p of this.removal(path)) files.delete(p);
         this.accept(files);
+        this.changed(path);
     }
 
     private accept(files:Map<string,string>):void {
         this.project=read(files);
+        this.index();
         this.files.clear();
         for (const [path,text] of files) this.files.set(path,text);
     }
 
-    save():void {
-        read(this.files);
-        const writes:[string,string|null,string|null][]=[];
-        for (const path of new Set([...this.files.keys(),...this.saved.keys()])) {
-            const before=this.saved.get(path)??null,after=this.files.get(path)??null;
-            if (before===after) continue;
-            if (path.startsWith("assets/") || !canonical(path)) throw Error("Invalid source path");
-            writes.push([path,before,after]);
-        }
-        // Per-file checked publication. Roll back completed changes in reverse
-        // order on failure. Keep all editor buffers available for recovery.
-        let done=0;
-        try {
-            for (const [path,before,after] of writes) {
-                if (path.startsWith("forms/") && before===null) Rad.directory(this.root+"/forms",true);
-                Rad.save(this.root,path,before,after);
-                done++;
-            }
-        } catch (error) {
-            const failures=[];
-            while (done) {
-                const [path,before,after]=writes[--done];
-                try { Rad.save(this.root,path,after,before); }
-                catch { failures.push(path); }
-            }
-            if (failures.length) throw Error(String(error)+"\nCheck on disk: "+failures.join(", "));
-            throw error;
-        }
-        this.saved.clear();
-        for (const [path,text] of this.files) this.saved.set(path,text);
+    save(path?:string):void {
+        this.changed("");
+        const writes=changes(this.saved,this.files)
+            .filter(([key])=>path===undefined || this.doc(key)===this.doc(path));
+        read(apply(this.saved,writes,true));
+        this.recovery.save(this.saved,this.files,writes,path===undefined);
+        this.captured=this.revision;
+    }
+
+    discard(path?:string):void {
+        const writes=changes(this.saved,this.files)
+            .filter(([key])=>path===undefined || this.doc(key)===this.doc(path));
+        const next=apply(this.files,writes,false);
+        read(next);
+        this.recovery.snapshot(this.saved,next);
+        this.accept(next);
+        this.history.forget(path===undefined?undefined:this.doc(path));
+        this.advance();
+        this.captured=this.revision;
     }
 }

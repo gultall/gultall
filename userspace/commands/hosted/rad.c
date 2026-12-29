@@ -1,5 +1,6 @@
 /* The compiler host runs only the installed build modules. The registered
  * runner starts separately, after the compiler and its snapshots are gone. */
+#define GULTALL_RAD_CLI
 #include "rad_project.h"
 
 static JSValue encode(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {

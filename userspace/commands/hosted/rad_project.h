@@ -143,14 +143,39 @@ static JSValue walk(JSContext *ctx, gultall_fs_metadata parent, uint64_t dir,
     }
 }
 
+#ifdef GULTALL_RAD_CLI
+/* Never check or build from a known incomplete App Studio generation. */
+static bool incomplete(const char *root) {
+    char *path;
+    if (asprintf(&path, "%s/.studio-saving", root) < 0) return true;
+    struct stat st;
+    bool blocked = !lstat(path, &st) || errno != ENOENT;
+    free(path);
+    return blocked;
+}
+#endif
+
 static JSValue scan(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
     const char *root = JS_ToCString(ctx, args[0]);
     if (!root) return JS_EXCEPTION;
+#ifdef GULTALL_RAD_CLI
+    if (incomplete(root)) {
+        JSValue value = JS_ThrowInternalError(ctx, "%s: incomplete save, reopen in App Studio", root);
+        JS_FreeCString(ctx, root);
+        return value;
+    }
+#endif
     int64_t dir = native_open(root, GULTALL_FS_DIRECTORY | GULTALL_FS_HOSTED_CURSOR,
                              GULTALL_FS_ENUMERATE | GULTALL_FS_METADATA);
     gultall_fs_metadata info;
     JSValue value = (dir < 0 || native_stat(dir, &info)) ? failure(ctx, root)
         : walk(ctx, info, dir, "", args[1], 0);
+#ifdef GULTALL_RAD_CLI
+    if (!JS_IsException(value) && incomplete(root)) {
+        JS_FreeValue(ctx, value);
+        value = JS_ThrowInternalError(ctx, "%s: incomplete save, reopen in App Studio", root);
+    }
+#endif
     if (dir >= 0) gultall_handle_close(dir);
     JS_FreeCString(ctx, root);
     return value;
