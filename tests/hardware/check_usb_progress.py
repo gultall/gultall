@@ -8,7 +8,7 @@ import time
 from tests.accounts.check_runas_administrator import command, wait_file
 from tests.boot.check_installer import layout
 from tests.desktop.check_shutdown import system_disk_stats
-from tests.hardware.check_usb_boot import boot, terminal
+from tests.hardware.check_usb_boot import boot, launch_terminal, terminal
 from tests.kernel.check_graphics import mouse, rel
 from tests.storage.check_removable_hotplug import media
 
@@ -39,7 +39,7 @@ def stall(guest, path, rate):
     time.sleep(1.2)
 
 
-def read_reset(guest, disk, output):
+def read_reset(guest, disk, output, screen):
     # Fetch an executable that has not been used by the startup sequence.
     # A failed demand read can terminate that one command.
     throttle(guest, TIMEOUT_RATE, read=True)
@@ -48,7 +48,9 @@ def read_reset(guest, disk, output):
     throttle(guest, 0)
     assert "reset=Ok(())" in guest.text()
     assert "USB boot storage (read) transport failed (Timeout)" in guest.text()
-    time.sleep(3)
+    # The throttled executable page may belong to the terminal itself.
+    # Verify a new session can still read executables and persist a write.
+    launch_terminal(guest, screen, "recovered-terminal")
     command(guest, "write ~/read-ok witness")
     wait_file(guest, disk, output, "/home/user/read-ok", b"witness")
     assert "retired boot slot" not in guest.text()
@@ -75,12 +77,12 @@ def qualify(image, output, accel, reset, cold):
     other = None if reset else media(output, "second")
     data = layout(disk).parts[2]
     with boot(output, "guest", disk, accel, direct=True, other=other if cold else None) as guest:
-        terminal(guest, data.identity, hub=False)
+        _, screen = terminal(guest, data.identity, hub=False)
         if cold:
             cold_boot(guest, disk, output)
             return
         if reset:
-            read_reset(guest, disk, output)
+            read_reset(guest, disk, output, screen)
             return
         # Prepare the backend before throttling. Adding a block graph node
         # can force QEMU to drain pending requests on other disks.

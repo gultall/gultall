@@ -59,10 +59,14 @@ def terminal(guest, data, *, hub):
     select_mouse(guest)
     screen = launcher(guest)
     close_welcome(guest, screen, "welcome")
+    launch_terminal(guest, screen, "boot-terminal")
+    return path, screen
+
+
+def launch_terminal(guest, screen, label):
     screen.menu()
     command(guest, "terminal")
-    terminal_ready(screen, "boot-terminal")
-    return path
+    terminal_ready(screen, label)
 
 
 def qualify_direct(image, output, accel):
@@ -102,7 +106,7 @@ def qualify(image, output, accel, interrupt_tests=False):
         output / "loader.img", uuid4(), [(disk_layout.ESP, uuid4(), "EFI System", loader)])
     other = media(output, "unrelated")
     with boot(output, "cold", loader_disk, accel, system=disk, other=other) as guest:
-        path = terminal(guest, data.identity, hub=True)
+        path, _ = terminal(guest, data.identity, hub=True)
         # The sibling must be published by the existing boot hub instance.
         hub = path.split(".")[0]
         if interrupt_tests:
