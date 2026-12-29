@@ -36,17 +36,19 @@ function load(files) {
     if (!result.ok) throw Error(result.error.path + ": " + result.error.message);
     const project = result.value;
     const inputs = new Map([...project.modules].map(path => [path,files.get(path)]));
-    generate(project, palette, inputs);
-    if (!compiler || inputs.size !== previous.size || [...inputs.keys()].some(p=>!previous.has(p))) {
+    const controllers = generate(project, palette, inputs);
+    if (!compiler || controllers.size !== structure.controllers.size ||
+        [...controllers.keys()].some(p=>!structure.controllers.has(p)) ||
+        inputs.size !== previous.size || [...inputs.keys()].some(p=>!previous.has(p))) {
         compiler?.dispose();
         compiler = undefined;
-        compiler = openSnapshot(inputs, false, {appPackage:true});
+        compiler = openSnapshot(inputs, false, {appPackage:true, controllers});
         revision = 0;
     } else {
         update(inputs);
     }
     previous = inputs;
-    structure = {project,files};
+    structure = {project,files,controllers};
     return project;
 }
 
@@ -193,8 +195,8 @@ function query(q) {
         if (op==="definition") {
             return {items:(service.getDefinitionAtPosition(file,offset)??[]).map(d=>{
                 const name=d.fileName.replace(/^\/project\//,"");
-                if (name.endsWith(".generated.ts"))
-                    return {label:d.name+" (generated form member)",path:name.replace(/\.generated\.ts$/,".ts"),offset:0};
+                if (structure.controllers.has(name))
+                    return {label:d.name+" (generated form member)",path:structure.controllers.get(name),offset:0};
                 return {label:d.name+" in "+name,path:name,offset:d.textSpan.start};
             })};
         }

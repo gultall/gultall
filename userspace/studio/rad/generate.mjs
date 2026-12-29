@@ -32,6 +32,7 @@ export function registry(palette) {
 }
 
 export function generate(project, palette, inputs) {
+    const controllers = new Map();
     function add(path, text) {
         if (inputs.has(path)) throw Error("reserved generated file " + path);
         inputs.set(path, text);
@@ -78,7 +79,9 @@ export function generate(project, palette, inputs) {
             // original event/source contract and verify the method signature.
             events.push(`(${field} as Slot<typeof ${field}>) = (this as ${design.name}Form as Controller).${handler};`);
         }
-        add(module.replace(/\.ts$/, ".generated.ts"), `import * as ui from "gultall/ui";
+        const virtual = module.replace(/\.ts$/, ".generated.ts");
+        controllers.set(virtual, module);
+        add(virtual, `import * as ui from "gultall/ui";
 import type Owner from ${quote("./" + js(module.split("/").at(-1)))};
 
 type RequireForm<T extends ${design.name}Form> = T;
@@ -96,4 +99,5 @@ ${fields.join("\n")}
 }
 `);
     }
+    return controllers;
 }

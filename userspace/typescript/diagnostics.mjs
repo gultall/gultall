@@ -2,7 +2,7 @@
 // build process. Offsets are UTF-16. Limit replies like other editor queries.
 export function studioDiagnostics(diagnostics) {
     return diagnostics.slice(0,256).map(d=>{
-        const path=d.path?.replace(/\.generated\.ts$/, ".ts");
+        const path=d.controller ?? d.path;
         // The compiler remaps handler errors to the actual method. For other
         // generated locations open the paired source, never a virtual offset.
         const generated=path!==d.path;

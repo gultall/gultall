@@ -88,9 +88,9 @@ export async function compile(host, files, assets, release = false, custom = fal
     const events = registry(palette);
     const project = checked(parseProject(files, events));
     const inputs = new Map([...project.modules].map(path => [path,files.get(path)]));
-    generate(project, palette, inputs);
+    const controllers = generate(project, palette, inputs);
     const {openSnapshot, staticImports} = await import("../typescript/compiler.mjs");
-    const compiler = openSnapshot(inputs, false, {appPackage:true});
+    const compiler = openSnapshot(inputs, false, {appPackage:true, controllers});
     try {
         const handlers = path => compiler.request({op:"handlers", revision:0, path}).handlers ?? undefined;
         checked(openProject(files, {events, handlers}));

@@ -104,6 +104,15 @@ check(design.bindings.length===1 && expected===position,"reopen existing handler
 check(files.get("main.ts")===memory.get("main.ts"),"preserve entry module");
 const host={encode:s=>Uint8Array.from(s,c=>c.charCodeAt(0)).buffer};
 await compile(host,files,new Map());
+const {studioDiagnostics}=await import(sdk+"/typescript/diagnostics.mjs");
+files.set("helper.generated.ts",'export const x:number = "no";');
+files.set("helper.ts","export const other=3;");
+let problem;
+try { await compile(host,files,new Map()); } catch (e) { [problem]=studioDiagnostics(e.diagnostics); }
+check(problem?.path==="helper.generated.ts" && problem.offset===13 && problem.length===1,
+      "preserve real .generated.ts source during build");
+files.delete("helper.generated.ts");
+files.delete("helper.ts");
 files.set(source,text.slice(0,position)+"this.textBox1.text = 42;"+text.slice(position));
 let diagnostic;
 try { await compile(host,files,new Map()); } catch (e) { diagnostic=e.diagnostics[0]; }
