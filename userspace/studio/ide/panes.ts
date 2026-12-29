@@ -26,20 +26,34 @@ export function settings(value:unknown):Layout {
 // never overwrite a user's preferred widths on a larger desktop.
 export function arrange(p:Layout,w:number,h:number,top:number) {
     const available=Math.max(0,h-top-22);
-    const left=p.toolbox && w>=612?clamp(p.left,88,Math.floor(w*.25)):0;
-    const right=(p.project || p.properties) && w>=466?clamp(p.right,156,Math.floor(w*.35)):0;
+    // Keep the two header bands even when both right-hand bodies are
+    // closed. Clamp the width of the rails before squeezing the document.
+    const band=Math.min(24,Math.floor(available/2));
+    const left=p.toolbox && w>=530?clamp(p.left,88,Math.floor(w*.25)):0;
+    const rail=Math.min(28,Math.floor(w/4));
+    const x=left?left+5:rail;
+    const dock=(p.project || p.properties) && w-x>=350;
+    const right=dock?clamp(p.right,156,Math.floor(w*.35)):Math.min(108,Math.max(rail,w-x-164));
+    const r=w-right;
+    const center=Math.max(0,r-x-(dock?5:0));
     const bottom=available>=180 && p.output?clamp(p.bottom,56,Math.floor(available*.45)):0;
-    const both=p.project && p.properties && available>=246;
-    const upper=p.project?(both?clamp(Math.floor(available*p.split/100),130,available-110):available):0;
-    const lower=available-upper;
-    const x=left?left+5:0,r=w-right;
-    const center=Math.max(0,r-x-(right?5:0));
+    const both=dock && p.project && p.properties && available>=170;
+    const upper=!dock || !p.project?band:!both?available-band:
+        clamp(Math.floor(available*p.split/100),130,Math.max(130,available-110));
+    const divider=both?5:0;
+    const lower=available-upper-divider;
     const rect=(x:number,y:number,width:number,height:number)=>({x,y,width,height:Math.max(0,height)});
     return {
-        available,upper,
+        available,upper,dock,
+        headers:[
+            rect(0,top,left || rail,left?24:available),
+            rect(r,top,right,band),
+            rect(r,top+upper+divider,right,band),
+            rect(x,h-22-bottom-24,center,24),
+        ],
         toolbox:rect(0,top+24,left,available-24),
-        project:rect(r,top+24,right,upper-24),
-        properties:rect(r,top+upper+24+(both?5:0),right,lower-24-(both?5:0)),
+        project:rect(r,top+band,right,upper-band),
+        properties:rect(r,top+upper+divider+band,right,dock && p.properties?lower-band:0),
         center:rect(x,top,center,available-bottom-24-(bottom?5:0)),
         output:rect(x,h-22-bottom,center,bottom),
     };
@@ -59,17 +73,25 @@ export function panes(shell:Shell) {
             if (r.width && r.height) g.fillRect(r.x,r.y,r.width,r.height,0x202b3b);
     };
     const sides:Side[]=["toolbox","project","properties","output"];
+    const names=["Toolbox","Project","Properties","Output"];
     const headers=sides.map((side,i)=>{
         const b=new Canvas(2+i,0,0,1,1);
-        const name=["Toolbox","Project","Properties","Output"][i];
-        b.accessibleName="Toggle "+name;
-        b.onPaint=({graphics:g,width:w,focused})=>{
-            g.fillRect(0,0,w,23,focused?0x255a91:0x334963);
-            g.text(7,16,name,0xf2f5fa,14);
-            g.text(w-18,16,state[side]?"−":"+",0xe5edf8);
+        const name=names[i];
+        b.onPaint=({graphics:g,width:w,height:h,focused})=>{
+            g.fillRect(0,0,w,h-1,focused?0x255a91:0x334963);
+            const mark=state[side]?"−":"+";
+            if (side==="toolbox" && w<=28) {
+                g.text(8,16,mark,0xe5edf8);
+                const label=h>=135?name:"T";
+                for (let j=0;j<label.length;j++)
+                    g.text(Math.floor((w-g.measureText(label[j],14))/2),38+j*15,label[j],0xf2f5fa,14);
+            } else {
+                g.text(7,16,w>=85?name:w>=44?name[0]:"",0xf2f5fa,14);
+                g.text(w-18,16,mark,0xe5edf8);
+            }
         };
         b.onPointerDown=e=>{if (e.code===272) shell.execute(side);};
-        b.onKeyDown=e=>{if ([28,57].includes(e.code) && !e.repeat) shell.execute(side);};
+        b.onKeyDown=e=>{if ([28,57,96].includes(e.code) && !e.repeat) shell.execute(side);};
         return b;
     });
     const bars=sides.map((side,i)=>{
@@ -97,13 +119,13 @@ export function panes(shell:Shell) {
         size=arrange(state,w,h,top);
         const {toolbox,project,properties,output,center,available}=size;
         background.setBounds(0,0,w,h);
-        for (const [i,r] of [toolbox,project,properties,output].entries()) {
+        for (const [i,r] of size.headers.entries()) {
             const b=headers[i];
-            b.visible=i===3 || !!(r.width && r.height);
-            b.setBounds(r.x,r.y-24,r.width,24);
+            b.hint=b.accessibleName=(state[sides[i]]?"Collapse ":"Restore ")+names[i];
+            b.setBounds(r.x,r.y,r.width,r.height);
         }
         bars[0].setBounds(toolbox.width,top,toolbox.width?5:0,available);
-        bars[1].setBounds(project.x-5,top,project.width?5:0,available);
+        bars[1].setBounds(project.x-5,top,size.dock?5:0,available);
         bars[2].setBounds(project.x,properties.y-29,properties.width,project.height&&properties.height?5:0);
         bars[3].setBounds(center.x,output.y-29,center.width,output.height?5:0);
         return size;
