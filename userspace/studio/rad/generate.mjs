@@ -41,7 +41,6 @@ export function generate(project, palette, inputs) {
         const module = path.slice(0, path.lastIndexOf("/") + 1) + design.module;
         function fail(message) { throw Error(path + ": " + message); }
         if (path.startsWith("controls/")) fail("UserControl hosting is not installed");
-        if (design.components?.length) fail("nonvisual components are not installed");
         const fields = [], initialize = [], events = [];
         const controls = new Map([[design.id, "this"]]);
         function construct(child) {
@@ -49,9 +48,11 @@ export function generate(project, palette, inputs) {
             const metadata = palette[type];
             if (!metadata || name === "constructor" || name === "__proto__")
                 fail("invalid control " + name);
+            if (Boolean(metadata.nonvisual) === Boolean(bounds))
+                fail(name + (bounds ? " must be in components" : " requires bounds"));
             const target = "this." + name;
             fields.push(`    readonly ${name}: ui.${type};`);
-            const args = [controls.size, ...bounds];
+            const args = bounds ? [controls.size, ...bounds] : [];
             initialize.push(`${target} = new ui.${type}(${args.join(", ")});`);
             controls.set(id, target);
             for (const [key, value] of Object.entries(properties)) {
@@ -59,6 +60,7 @@ export function generate(project, palette, inputs) {
                     fail("unknown property " + name + "." + key);
                 initialize.push(`${target}[${quote(key)}] = ${quote(value)};`);
             }
+            if (!bounds) return target;
             initialize.push(`${target}.anchors = ${quote(anchors)};`,
                             `${target}.tabIndex = ${tabIndex};`);
             if (child.children?.length) {
@@ -67,6 +69,7 @@ export function generate(project, palette, inputs) {
             }
             return target;
         }
+        for (const item of design.components ?? []) construct(item);
         const roots = design.children.map(construct);
         for (const {source, event, handler} of design.bindings) {
             const slot = "on" + event[0].toUpperCase() + event.slice(1);

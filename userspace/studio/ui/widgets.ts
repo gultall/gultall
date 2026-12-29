@@ -182,7 +182,26 @@ function thumb(g:Graphics,r:Rect,top:number,count:number,rows:number) {
     const h=Math.min(r.height,Math.max(6,Math.floor(r.height*rows/count)));
     g.fillRect(r.x+r.width-5,r.y+Math.floor((r.height-h)*top/(count-rows)),4,h,edge);
 }
+export interface DrawRow {
+    graphics:Graphics;
+    index:number;
+    text:string;
+    width:number;
+    height:number;
+    selected:boolean;
+    collapsed:boolean;
+}
+
 export class ListBox extends Canvas {
+    onDrawRow?:(row:DrawRow)=>void;
+    protected drawRow(g:Graphics,r:Rect,index:number,collapsed:boolean):void {
+        if (r.width<=0 || r.height<=0 || index<0 || index>=this.items.length) return;
+        const graphics=g.viewport(r.x,r.y,r.width,r.height);
+        const text=this.items[index];
+        if (this.onDrawRow) this.onDrawRow({graphics,index,text,width:r.width,height:r.height,
+                                          selected:index===this.selectedIndex,collapsed});
+        else graphics.text(4,centered(r.height,this.fontSize),text,ink,this.fontSize);
+    }
     items:string[]=[];
     selectedIndex=-1;
     topIndex=0;
@@ -201,9 +220,10 @@ export class ListBox extends Canvas {
             this.change(this.onChange);
         }
     }
-    override onKeyDown=(e:KeyEvent)=>{
+    protected navigate(e:KeyEvent) {
         this.select(navigate(e.code,this.selectedIndex,this.items.length,this.rows));
-    };
+    }
+    override onKeyDown=(e:KeyEvent)=>this.navigate(e);
     override onWheel:Canvas["onWheel"]=e=>{
         this.topIndex=firstRow(this.topIndex-e.code,this.items.length,this.rows);
         this.invalidate();
@@ -218,7 +238,7 @@ export class ListBox extends Canvas {
             if (index>=this.items.length) break;
             const y=r.y+i*this.row;
             if (index===this.selectedIndex) g.fillRect(r.x+2,y+2,Math.max(0,r.width-4),this.row-4,selected);
-            g.text(r.x+6,y+this.fontSize+2,this.items[index],ink,this.fontSize);
+            this.drawRow(g,{x:r.x+2,y,width:r.width-8,height:this.row},index,false);
         }
         thumb(g,r,this.topIndex,this.items.length,this.rows);
     }
@@ -265,8 +285,7 @@ export class ComboBox extends ListBox {
     override onPointerDown=()=>this.toggle();
     override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
         box(g,w,h,focused);
-        g.clip(0,0,Math.max(0,w-18),h).text(6,centered(h,this.fontSize),
-            this.items[this.selectedIndex]??"",ink,this.fontSize);
+        this.drawRow(g,{x:2,y:2,width:w-20,height:h-4},this.selectedIndex,true);
         const mid=Math.floor(h/2);
         g.line(w-15,mid-2,w-11,mid+2,ink);
         g.line(w-11,mid+2,w-7,mid-2,ink);
