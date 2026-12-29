@@ -32,7 +32,8 @@ export function chrome(shell:Shell):Chrome {
         {text:"Edit",items:[undo,redo,cut,copy,paste,selectAll]},
         {text:"View",items:[code,design,command("toolbox","Toolbox"),command("project","Project"),
                              command("properties","Properties"),command("output","Output")]},
-        {text:"Project",items:[form,unit,command("remove","Remove",icon.trash)]},
+        {text:"Project",items:[form,unit,command("remove","Remove",icon.trash),
+            command("resources","Resources…",icon.folder)]},
         {text:"Run",items:[run,command("trust","Project Trust"),
                             command("preview","Preview Component",undefined,ctrl(25,"Ctrl+Shift+P",true))]},
     ]);

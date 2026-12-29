@@ -9,6 +9,7 @@ const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(n,max));
 
 export interface Bitmap { width:number; height:number; pixels:ArrayBuffer }
 
+declare const Package:{resource(path:string):Uint8Array};
 declare const NativeWindow:{decodeImage(bytes:ArrayBuffer):Bitmap};
 export function decodeImage(bytes:Uint8Array):Bitmap {
     const data=bytes.byteOffset===0 && bytes.byteLength===bytes.buffer.byteLength &&
@@ -46,8 +47,15 @@ export class ImageList {
 export class Image extends Canvas {
     override tabStop=false;
     private bitmap?:Bitmap;
+    private path="";
+    get resource():string {return this.path;}
+    set resource(value:string) {
+        this.picture=value?decodeImage(Package.resource(value)):undefined;
+        this.path=value;
+    }
     set picture(value:Bitmap|undefined) {
         this.bitmap=value===undefined?undefined:snapshot(value);
+        this.path="";
         this.refresh();
     }
     get picture():Bitmap|undefined { return this.bitmap && snapshot(this.bitmap); }

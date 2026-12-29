@@ -5,6 +5,13 @@ function check(condition, message) {
 }
 
 for (const [name,meta] of Object.entries(ui.palette)) {
+    if (meta.group==="Commands") {
+        const action=new ui.Action({text:"",execute(){}});
+        const c = name==="Action" ? action : name==="PopupMenu" ? new ui.PopupMenu(1,[]) :
+            new ui[name](1,0,0,100,24,name==="StatusBar"?"":[]);
+        check(c instanceof ui[name] && meta.nonvisual, name+" in command tray");
+        continue;
+    }
     const c = new ui[name](1,0,0,20,20);
     for (const [key,value] of Object.entries(meta.properties))
         check(JSON.stringify(c[key]) === JSON.stringify(value), name+"."+key);

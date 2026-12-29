@@ -4,6 +4,7 @@ import type {Component, Design} from "./project.js";
 export interface Diagnostic {
     label:string;
     path?:string;
+    component?:string;
     offset?:number;
     length?:number;
     warning?:boolean;
@@ -25,6 +26,7 @@ export interface Workspace {
     changed():void;
     sourceChanged(path:string,text:string,before:number,after:number):void;
     selectedControl?():string|undefined;
+    commands?(item:Component):void;
     inspect(control?:Component):void;
     commands?(item:Component):void;
     edit(path:string, position?:number):void;
@@ -38,6 +40,7 @@ export interface CodeEditor {
     renameControl(item:Component,name:string):void;
     controls:Canvas[];
     layout(x:number,y:number,w:number,h:number):void;
+    renameAsset(before:string,after:string,done:(files:Map<string,string>)=>void):void;
     open(path:string,position?:number,length?:number):void;
     diagnostics(items:Diagnostic[]):void;
     reset():void;
@@ -61,7 +64,7 @@ export interface Designer {
 }
 
 export type Command="trust"|"preview"|"new"|"open"|"save"|"saveAll"|"close"|"closeTab"|"run"|"addForm"|"addUnit"|
-    "remove"|"code"|"design"|"undo"|"redo"|"output"|"toolbox"|"project"|"properties";
+    "resources"|"remove"|"code"|"design"|"undo"|"redo"|"output"|"toolbox"|"project"|"properties";
 export interface Shell {
     owner:Form;
     execute(command:Command):void;
