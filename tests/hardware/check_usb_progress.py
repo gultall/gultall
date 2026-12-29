@@ -9,7 +9,7 @@ from tests.accounts.check_runas_administrator import command, wait_file
 from tests.boot.check_installer import layout
 from tests.desktop.check_shutdown import system_disk_stats
 from tests.hardware.check_usb_boot import boot, launch_terminal, terminal
-from tests.kernel.check_graphics import mouse, rel
+from tests.kernel.check_graphics import mouse, read_ppm, rel
 from tests.storage.check_removable_hotplug import media
 
 
@@ -49,10 +49,18 @@ def read_reset(guest, disk, output, screen):
     assert "reset=Ok(())" in guest.text()
     assert "USB boot storage (read) transport failed (Timeout)" in guest.text()
     # The throttled executable page may belong to the terminal itself.
-    # Verify a new session can still read executables and persist a write.
-    launch_terminal(guest, screen, "recovered-terminal")
+    # Keep a surviving shell. If the failed page took down the window,
+    # start a fresh session before checking for a durable write.
+    time.sleep(3)
+    _, _, pixels = read_ppm(guest.capture("after-recovery", display=1))
+    if pixels.count(bytes.fromhex("55ff55")) < 30:
+        screen.expected_fault = True
+        launch_terminal(guest, screen, "recovered-terminal")
     command(guest, "write ~/read-ok witness")
     wait_file(guest, disk, output, "/home/user/read-ok", b"witness")
+    faults = [line for line in guest.text().splitlines() if "USER_FAULT" in line]
+    assert len(faults) <= 1 and all("reason=executable-io" in line for line in faults), faults
+    assert "FATAL" not in guest.text()
     assert "retired boot slot" not in guest.text()
     print("USB read timeout, BOT reset and subsequent write passed")
 

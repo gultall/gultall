@@ -34,6 +34,8 @@ def matches(image, checks):
 
 
 class Desktop:
+    expected_fault = False
+
     def __init__(self, guest, display=1):
         self.guest = guest
         self.display = display
@@ -44,7 +46,7 @@ class Desktop:
         self.x, self.y = self.width//2, self.height//2
 
     def see(self, name, predicate):
-        return capture_when(self.guest, name, predicate, self.display)
+        return capture_when(self.guest, name, predicate, self.display, expected_fault=self.expected_fault)
 
     def check(self, name, *checks):
         return self.see(name, lambda im: matches(im, checks))

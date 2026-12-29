@@ -29,13 +29,14 @@ def pixel(image, x, y):
     return rgb[at:at+3]
 
 
-def capture_when(guest, name, predicate, display=1):
+def capture_when(guest, name, predicate, display=1, *, expected_fault=False):
     end = time.monotonic() + 10
     while time.monotonic() < end:
         image = read_ppm(guest.capture(name, display=display))
         if predicate(image):
             return image
-        if 'FATAL' in guest.text() or 'USER_FAULT' in guest.text():
+        text = guest.text()
+        if 'FATAL' in text or text.count('USER_FAULT') > int(expected_fault):
             break
         time.sleep(.03)
     raise ValueError(f'no expected pixels for {name}: {guest.text()[-1600:]}')
