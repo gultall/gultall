@@ -1,7 +1,7 @@
 import {Action,Button,ListBox,PopupMenu,SystemIcons} from "./ui.js";
 import {choose,doubleClick} from "./chooser.js";
-import type {Navigation,Shell} from "./contract.js";
-import type {Canvas,Graphics,Rect,SystemIcon} from "./ui.js";
+import type {Navigation,Shell,Toolbox} from "./contract.js";
+import type {Graphics,Rect,SystemIcon} from "./ui.js";
 
 type Entry=ReturnType<Shell["entries"]>[number];
 
@@ -36,7 +36,7 @@ class ProjectList extends ListBox {
     }
 }
 
-export function navigation(shell:Shell,tools:Canvas[]):Navigation {
+export function navigation(shell:Shell,tools:Toolbox):Navigation {
     const project=new ProjectList(200,0,0,1,1);
     project.accessibleName="Project";
     function open(view?:"code"|"design") {
@@ -96,13 +96,7 @@ export function navigation(shell:Shell,tools:Canvas[]):Navigation {
         selectedPath:()=>project.current?.path,
         choose:create=>choose(shell,create),startup:()=>choose(shell,true),
         layout(t,p) {
-            const column=Math.floor(t.width/2);
-            // Designer keeps its original TextBox and Button command IDs.
-            [tools[2],tools[0],tools[1]].forEach((c,i)=>{
-                const y=i===2?50:6;
-                c.visible=column>0 && t.height>=y+40;
-                c.setBounds(t.x+Math.floor((column-40)/2)+(i%2)*column,t.y+y,40,40);
-            });
+            tools.layout(t);
             for (const c of [project,designer,source,form,unit,remove])
                 c.visible=!!p.width && p.height>=86;
             const half=Math.max(0,Math.floor(p.width/2)-3);

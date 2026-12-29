@@ -1,0 +1,117 @@
+import {palette,Canvas,Panel,layout,intersect,type Rect,type Measure,type Placement} from "./ui.js";
+import * as stock from "./ui.js";
+import type {Workspace} from "./contract.js";
+import type {Design,Control,Component} from "./project.js";
+
+export function sources(design:Design):(Design|Component)[] {
+    const all:(Design|Component)[]=[design];
+    function visit(children:Control[]) {
+        for (const c of children) {all.push(c);visit(c.children??[]);}
+    }
+    visit(design.children);
+    all.push(...design.components??[]);
+    return all;
+}
+export function visual(c:Component):c is Control {return "bounds" in c;}
+export function lookup(design:Design,id?:string):Component|undefined {
+    if (!id) return;
+    const source=sources(design).find(c=>c.id===id);
+    return source && "type" in source?source:undefined;
+}
+
+export function create(ws:Workspace,type:string):Component {
+    const names=new Set(sources(ws.design).map(c=>c.name));
+    for (const b of ws.design.bindings) names.add(b.handler);
+    const base=type[0].toLowerCase()+type.slice(1);
+    let n=1;
+    while (names.has(base+n)) n++;
+    const name=base+n;
+    const properties:Record<string,unknown>={};
+    if (Object.hasOwn(palette[type].properties,"text")) {
+        properties.text=type==="TextBox" || type==="Memo"?"":type+" "+n;
+    }
+    if (palette[type].container) properties.padding=6;
+    switch(type) {
+    case "ComboBox":case "ListBox":case "ListView":
+        properties.items=["First","Second"]; properties.selectedIndex=0;break;
+    case "DataGrid":properties.items=["Name\tValue","Item\t1"];break;
+    case "TreeView":properties.nodes=[{text:"Root",expanded:true,children:[{text:"Item"}]}];break;
+    case "TabControl":properties.items=["Page 1","Page 2"];break;
+    case "Slider":case "ScrollBar":case "ProgressBar":properties.value=50;break;
+    }
+    return {type,name,id:ws.id(),properties};
+}
+export function size(type:string):[number,number] {
+    if (palette[type].container) return [240,140];
+    switch(type) {
+    case "TextBox":return [200,32];
+    case "TreeView":case "ListView":case "DataGrid":case "Memo":case "ListBox":return [180,96];
+    case "Canvas":case "Image":case "Shape":return [100,76];
+    case "Button":return [112,32];
+    default:return [146,32];
+    }
+}
+export function remove(design:Design,target:Component) {
+    const ids=new Set<string>();
+    function collect(c:Component) {
+        ids.add(c.id);
+        if (visual(c)) c.children?.forEach(collect);
+    }
+    function erase(items:Component[]):boolean {
+        const at=items.indexOf(target);
+        if (at>=0) {items.splice(at,1);return true;}
+        return items.some(c=>visual(c) && c.children && erase(c.children));
+    }
+    if (!erase(design.children) && !erase(design.components??[])) return false;
+    collect(target);
+    design.bindings=design.bindings.filter(b=>!ids.has(b.source));
+    return true;
+}
+
+export interface Item extends Placement {
+    model:Control;
+    parent?:Panel;
+    inner?:Rect;
+}
+export const contains=(r:Rect,x:number,y:number)=>x>=r.x && y>=r.y && x<r.x+r.width && y<r.y+r.height;
+
+// Only a visual constructor named in the installed metadata is eligible.
+// Never pass unknown keys, handlers or project modules through to the painter.
+export function arrange(design:Design,width:number,height:number,measure:Measure,
+                        selected?:Component,preview?:Control["bounds"]):Item[] {
+    const entries=new Map<Canvas,{model:Control;parent?:Panel}>();
+    function wrap(c:Control,parent?:Panel):Canvas {
+        const info=Object.hasOwn(palette,c.type)?palette[c.type]:undefined;
+        const Widget=info && !info.nonvisual?
+            stock[c.type as keyof typeof stock] as typeof Canvas : Canvas;
+        const [x,y,w,h]=selected===c && preview?preview:c.bounds;
+        const control=new Widget(entries.size+1,x,y,w,h);
+        entries.set(control,{model:c,parent});
+        control.anchors=c.anchors;
+        if (info) {
+            for (const [key,value] of Object.entries(c.properties)) {
+                if (!Object.hasOwn(info.properties,key)) continue;
+                const expected=info.properties[key];
+                if (Array.isArray(expected)?Array.isArray(value):typeof value===typeof expected)
+                    Object.assign(control,{[key]:value});
+            }
+            // Empty editable fields retain their design-time placeholder.
+            if (control instanceof stock.TextBox && !control.text) control.text=c.name;
+            if (control instanceof Panel) control.children=(c.children??[]).map(child=>wrap(child,control));
+        }
+        return control;
+    }
+    const roots=design.children.map(c=>wrap(c));
+    return layout(roots,width,height,width,height,measure).map(p=>{
+        const c=p.control,b=p.bounds;
+        const inner=c instanceof Panel?{x:b.x+c.padding,y:b.y+c.padding+c.header,
+            width:Math.max(0,b.width-2*c.padding),height:Math.max(0,b.height-2*c.padding-c.header)}:undefined;
+        return {...p,...entries.get(c)!,inner};
+    });
+}
+export function container(items:Item[],x:number,y:number) {
+    for (let i=items.length-1;i>=0;i--) {
+        const p=items[i];
+        if (p.inner && contains(intersect(p.inner,p.clip),x,y)) return p;
+    }
+}

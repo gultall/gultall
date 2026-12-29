@@ -1,9 +1,10 @@
 import {remember} from "./chooser.js";
 import {Application, Button, Canvas, Form, MessageBox, type KeyEvent} from "./ui.js";
 import {Preferences} from "./services.js";
-import type {Control, Design} from "./project.js";
 import {Output} from "./output.js";
 import type {Command, Workspace, Shell, Diagnostic} from "./contract.js";
+import type {Component, Design} from "./project.js";
+import {lookup,visual} from "./stock.js";
 import {designer} from "./designer.js";
 import {codeEditor} from "./code.js";
 import {chrome} from "./chrome.js";
@@ -120,7 +121,7 @@ class Studio implements Workspace {
         return [...forms,...this.session.modules.filter(path=>!paired.has(path)).map(path=>({path,name:path,form:false}))];
     }
     selectedControl() { return this.tab?.selected; }
-    inspect(control?:Control) {
+    inspect(control?:Component) {
         if (this.tab) this.tab.selected=control?.id;
         if (owner.visible) inspector.invalidate();
     }
@@ -173,7 +174,7 @@ class Studio implements Workspace {
             editor.hide();
             if (doc) {
                 design.restore(...doc.scroll);
-                design.select(this.design.children.find(c=>c.id===doc.selected));
+                design.select(lookup(this.design,doc.selected));
                 design.surface.focus();
             }
         }
@@ -351,9 +352,9 @@ const inspector=new Canvas(13,0,0,1,1);
 inspector.tabStop=false;
 inspector.onPaint=({graphics:g})=>{
     if (!current?.tab?.form) return;
-    const d=current.design,c=d.children.find(c=>c.id===current!.tab?.selected);
-    const [x,y,w,h]=c?.bounds??[0,0,...d.size];
-    const lines=[c?.name??d.name,c?.type??"Form","Left "+x+"    Top "+y,w+" × "+h,String(c?.properties.text??"")];
+    const d=current.design,c=lookup(d,current!.tab?.selected);
+    const [x,y,w,h]=c && visual(c)?c.bounds:[0,0,...d.size];
+    const lines=c && !visual(c)?[c.name,c.type,"Nonvisual"]:[c?.name??d.name,c?.type??"Form","Left "+x+"    Top "+y,w+" × "+h,String(c?.properties.text??"")];
     lines.forEach((s,i)=>g.text(8,18+21*i,s,0xe3ebf9,14));
 };
 output.accessibleName="Output";

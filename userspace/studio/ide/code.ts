@@ -1,6 +1,6 @@
 import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
 import type {Workspace,CodeEditor,Diagnostic} from "./contract.js";
-import type {Control,Design} from "./project.js";
+import type {Component,Design} from "./project.js";
 import {eventHandler} from "./handler.js";
 import {SourceEditor,scalar} from "./syntax.js";
 import {completion,type Suggestion} from "./completion.js";
@@ -13,14 +13,7 @@ interface Reply {
 }
 declare const Application:{request(peer:number,line:string,done:(error:number,data:string)=>void):number};
 
-function sources(design:Design):(Design|Control)[] {
-    const all:(Design|Control)[]=[design];
-    function visit(children:Control[]) {
-        for (const c of children) {all.push(c);visit(c.children??[]);}
-    }
-    visit(design.children);
-    return all;
-}
+import {sources} from "./stock.js";
 
 function combo(id:number,name:string) {
     const box=new ComboBox(id,0,0,1,1);
@@ -48,7 +41,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     const controls:Canvas[]=[objects,events,bind,command,editor,field,replacement,results,next,apply,close];
     const states=new Map<string,State>();
     let path="",lineBreak="\n",mode:Mode="none",serial=0,waiting=false;
-    let listed:(Control|Design)[]=[],eventNames:string[]=[];
+    let listed:(Component|Design)[]=[],eventNames:string[]=[];
     let selectResult:((index:number)=>void)|undefined;
     // The analysis pipe is sequential. While occupied, retain only the newest
     // request. Its snapshot must be captured before further typing.

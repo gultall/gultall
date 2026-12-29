@@ -39,7 +39,7 @@ function load(files) {
 function rename(ts, service, project, files, query) {
     const {form, control, name, handlers} = query;
     const design = project.designs.get(form);
-    const items = [];
+    const items = [...(design.components ?? [])];
     function walk(node) {
         for (const child of node.children ?? []) {items.push(child); walk(child);}
     }

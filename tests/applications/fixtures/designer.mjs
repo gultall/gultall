@@ -58,7 +58,7 @@ surface.onPointerDown(pointer(surface,134,96));
 surface.onPointerUp(pointer(surface,160,102));
 check(String(button.bounds)==="25,68,138,38","move and resize");
 let painted=false;
-surface.onPaint({form:ws.form,graphics:new Graphics((op,color,x,y,w,h,l,t,cw,ch,text)=>{
+surface.onPaint({form:ws.form,width:400,height:216,graphics:new Graphics((op,color,x,y,w,h,l,t,cw,ch,text)=>{
     if (op===5 && text===box.name && x>=20 && y>=16 && l>=20 && t>=16) painted=true;
     return 12;
 },0,0,400,216)});
@@ -68,7 +68,7 @@ let inspected,handle=false;
 ws.inspect=control=>{inspected=control;};
 reopened.surface.invalidate=()=>{};
 reopened.select(box);
-reopened.surface.onPaint({form:ws.form,graphics:new Graphics((op,color,x,y,w,h)=>{
+reopened.surface.onPaint({form:ws.form,width:400,height:216,graphics:new Graphics((op,color,x,y,w,h)=>{
     if (op===0 && color===0x91d5ff && x===222 && y===74 && w===10 && h===10) handle=true;
     return 12;
 },0,0,400,216)});
