@@ -1076,6 +1076,7 @@ pub(crate) fn mount_system() -> crate::vfs::FsResult<bool> {
                 .then_some(expected)
         })
         .flatten();
+    crate::block::track(disk, true);
     crate::klog::public!("ext4: mounted system root read-only");
     let data = match volumes.data {
         Ok((identity, device)) => match mount_data(&namespace, disk, identity, &device) {
@@ -1108,6 +1109,9 @@ pub(crate) fn mount_system() -> crate::vfs::FsResult<bool> {
         path: b"/",
     };
     let recovery = data.is_none();
+    if recovery {
+        crate::flight::flight_record!(crate::flight::Event::State("Could not mount /data"));
+    }
     BOOT_RECOVERY.store(recovery, Ordering::Release);
     LIVE_RUNAS.store(
         !recovery && expected_live_data.is_some() && expected_live_data == *PRIMARY_DATA_ID.lock(),
@@ -1236,6 +1240,7 @@ fn mount_data(
         mounted
     };
     mount().map_err(DataMountError::Filesystem)?;
+    crate::block::track(disk, false);
     crate::klog::public!("ext4: mounted /data PARTUUID {} read-write", identity);
     Ok(crate::block::admin::BootMount {
         disk,

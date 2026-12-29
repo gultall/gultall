@@ -787,6 +787,7 @@ impl Disk {
                 });
             crate::klog::public!("M45f timeout with {commands} pending commands on {pairs} queues");
         }
+        crate::block::lost(self, "NVMe lost completion");
         let isolated = controller.isolate();
         crate::klog::public!(
             "NVMe {:06x}: lost completion, DMA isolation {isolated:?}",

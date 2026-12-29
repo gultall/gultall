@@ -160,6 +160,7 @@ impl Storage {
 
     fn stop_failed_host(&self, live: &mut Option<Online>, error: Error) {
         if let Some(mut removed) = live.take() {
+            crate::block::lost(self, "USB host failure");
             crate::klog::public!("USB: retiring controller ({error:?})");
             let _ = removed.host.stop();
             self.signal_suspend_worker(true);

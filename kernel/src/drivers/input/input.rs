@@ -179,6 +179,7 @@ pub struct Source {
 }
 pub(crate) struct State {
     physical_keyboard: bool,
+    captured: [u8; KEY_BYTES],
     pub(crate) connected: bool,
     pub(crate) sequence: u64,
     pub(crate) keys: [u8; KEY_BYTES],
@@ -296,6 +297,7 @@ impl Source {
             leds,
             state: Sleeping::new(State {
                 physical_keyboard: false,
+                captured: [0; KEY_BYTES],
                 connected: true,
                 sequence: 0,
                 keys: [0; KEY_BYTES],
@@ -383,6 +385,7 @@ impl Source {
         let sequence = state.sequence.checked_add(1).ok_or(Error::Unsupported)?;
         state.sequence = sequence;
         state.keys.fill(0);
+        state.captured.fill(0);
         let seat = state.seat.clone();
         if let Some(core) = &seat {
             core.source_loss(self.id, sequence);
@@ -469,17 +472,44 @@ impl Source {
         }
         let sequence = state.sequence.checked_add(1).ok_or(Error::Unsupported)?;
         let time = clock::monotonic_ns()?;
+        // Validate the entire report before changing console state. Keep
+        // releases of previously delivered keys (including Ctrl and Alt).
+        if events.iter().enumerate().any(|(i, &e)| {
+            !gultall_core::input::valid_event(&self.caps, self.axes, e, i + 1 == events.len())
+        }) {
+            return Err(Error::Invalid);
+        }
+        let mut filtered = [(0, 0, 0); CAPACITY];
+        let mut len = 0;
         let mut records = [[0u8; RECORD]; CAPACITY];
         let mut keys = state.keys;
-        for (i, &(kind, code, value)) in events.iter().enumerate() {
-            if !gultall_core::input::valid_event(
-                &self.caps,
-                self.axes,
-                (kind, code, value),
-                i + 1 == events.len(),
-            ) {
-                return Err(Error::Invalid);
+        let pointer = self.seat_flags & SEAT_POINTER != 0;
+        let hide_pointer = pointer && crate::panel::active();
+        for &(kind, code, value) in events {
+            if hide_pointer && kind == REL {
+                continue;
             }
+            if (state.physical_keyboard || pointer) && kind == 1 {
+                let byte = usize::from(code) / 8;
+                let bit = 1 << (code % 8);
+                if state.captured[byte] & bit != 0 {
+                    if value == 0 {
+                        state.captured[byte] &= !bit;
+                    }
+                    continue;
+                }
+                if value == 1
+                    && keys[byte] & bit == 0
+                    && (hide_pointer
+                        || (state.physical_keyboard && crate::panel::key(code, modifiers(&keys))))
+                {
+                    state.captured[byte] |= bit;
+                    continue;
+                }
+            }
+            let i = len;
+            filtered[i] = (kind, code, value);
+            len += 1;
             if kind == 1 {
                 let k = usize::from(code);
                 if value == 0 {
@@ -500,6 +530,10 @@ impl Source {
             }
             .bytes();
         }
+        if len == 1 && events.len() > 1 {
+            return Ok(false);
+        }
+        let events = &filtered[..len];
         if state.physical_keyboard {
             crate::startup::choose(events, &state.keys);
         }

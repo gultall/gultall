@@ -153,6 +153,19 @@ pub(crate) struct Span {
 }
 
 impl Span {
+    fn trace(&self, op: &'static str, first: u64, bytes: usize, error: Option<BlockError>) {
+        if matches!(error, Some(BlockError::Io | BlockError::DeviceLost))
+            || crate::flight::STORAGE.load(Ordering::Relaxed)
+        {
+            crate::flight::flight_record!(crate::flight::Event::Io {
+                op,
+                lba: self.first + first,
+                bytes,
+                error
+            });
+        }
+    }
+
     #[cfg(not(feature = "qualification"))]
     pub(crate) fn removable_attachment(&self) -> bool {
         matches!(self.disk, DeviceRef::Usb(_))
@@ -204,7 +217,9 @@ impl Device for Span {
 
     fn read(&self, first: u64, dest: &mut [u8]) -> Result<(), BlockError> {
         self.geometry.sector(first, dest.len())?;
-        self.disk.read(self.first + first, dest)
+        let result = self.disk.read(self.first + first, dest);
+        self.trace("read", first, dest.len(), result.err());
+        result
     }
 
     fn read_batch(&self, first: u64, dest: &mut [&mut [u8]]) -> Result<(), BlockError> {
@@ -212,7 +227,9 @@ impl Device for Span {
             total.checked_add(bytes.len()).ok_or(BlockError::Overflow)
         })?;
         self.geometry.sector(first, length)?;
-        self.disk.read_batch(self.first + first, dest)
+        let result = self.disk.read_batch(self.first + first, dest);
+        self.trace("read_batch", first, length, result.err());
+        result
     }
 
     fn write(&self, first: u64, src: &[u8]) -> Result<(), WriteError> {
@@ -222,7 +239,14 @@ impl Device for Span {
         self.geometry
             .sector(first, src.len())
             .map_err(WriteError::NotSubmitted)?;
-        self.disk.write(self.first + first, src)
+        let result = self.disk.write(self.first + first, src);
+        self.trace(
+            "write",
+            first,
+            src.len(),
+            result.err().map(WriteError::cause),
+        );
+        result
     }
 
     fn write_batch(&self, first: u64, src: &[&mut [u8]]) -> Result<(), WriteError> {
@@ -239,14 +263,23 @@ impl Device for Span {
         self.geometry
             .sector(first, length)
             .map_err(WriteError::NotSubmitted)?;
-        self.disk.write_batch(self.first + first, src)
+        let result = self.disk.write_batch(self.first + first, src);
+        self.trace(
+            "write_batch",
+            first,
+            length,
+            result.err().map(WriteError::cause),
+        );
+        result
     }
 
     fn flush(&self) -> Result<(), BlockError> {
         if self.read_only {
             return Err(BlockError::ReadOnly);
         }
-        self.disk.flush()
+        let result = self.disk.flush();
+        self.trace("flush", 0, 0, result.err());
+        result
     }
 }
 
@@ -254,4 +287,49 @@ impl Device for Span {
 #[cfg_attr(not(feature = "block-tests"), allow(dead_code))]
 pub fn lookup(address: crate::pci::Function) -> Option<&'static dyn Device> {
     crate::virtio_blk::find(address).map(|disk| disk as &dyn Device)
+}
+
+// Boot references are permanent. Compare their data addresses just as Span
+// does, never vtables, port numbers, or reusable device names.
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+static SYSTEM: AtomicUsize = AtomicUsize::new(0);
+static DATA: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(not(feature = "qualification"))]
+pub(crate) fn track(disk: &'static dyn Device, system: bool) {
+    let slot = if system { &SYSTEM } else { &DATA };
+    slot.store(core::ptr::from_ref(disk).addr(), Ordering::Release);
+    crate::flight::flight_record!(crate::flight::Event::State(if system {
+        "Mounted /"
+    } else if SYSTEM.load(Ordering::Acquire) == slot.load(Ordering::Acquire) {
+        "Mounted /data on system disk"
+    } else {
+        "Mounted /data on separate disk"
+    }));
+}
+
+// A remote CPU can fault paging in init as soon as the driver closes
+// admission. Latch that fact before exposing DeviceLost or waking waiters.
+// The panic path cannot wait for the normal notification or its view lock.
+static SYSTEM_LOST: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_lost(disk: &dyn Device) {
+    if SYSTEM.load(Ordering::Acquire) == core::ptr::from_ref(disk).addr() {
+        SYSTEM_LOST.store(true, Ordering::Release);
+    }
+}
+
+pub(crate) fn system_lost() -> bool {
+    SYSTEM_LOST.load(Ordering::Acquire)
+}
+
+/// Call only on irreversible retirement, never cancellation or a failed command.
+pub(crate) fn lost(disk: &dyn Device, cause: &'static str) {
+    mark_lost(disk);
+    let address = core::ptr::from_ref(disk).addr();
+    let system = SYSTEM.load(Ordering::Acquire) == address;
+    if system || DATA.load(Ordering::Acquire) == address {
+        crate::flight::flight_record!(crate::flight::Event::Lost(cause));
+        crate::panel::lost(system, cause);
+    }
 }

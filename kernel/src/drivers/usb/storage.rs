@@ -317,6 +317,11 @@ impl Storage {
                 crate::klog::public!("USB: multiple devices match the system image identity");
                 return Err(ScanError::Ambiguous);
             }
+            crate::flight::flight_record!(crate::flight::Event::State(if port.uses_uas() {
+                "USB boot disk selected (UAS)"
+            } else {
+                "USB boot disk selected (BOT)"
+            }));
             *matched = Some(Root {
                 retired: false,
                 port,
@@ -361,9 +366,17 @@ impl Storage {
         drop(pipe);
         let mut admin = self.manage(timer);
         let recovered = match admin.settle(port, operation, generation) {
-            Ok(recovered) => recovered,
+            Ok(recovered) => {
+                if recovered {
+                    crate::flight::flight_record!(crate::flight::Event::State(
+                        "USB transport recovered"
+                    ));
+                }
+                recovered
+            }
             Err(error) => {
                 let mut removed = admin.live_mut().take().unwrap();
+                crate::block::lost(self, "USB controller retired");
                 let stopped = removed.host.stop();
                 crate::klog::public!(
                     "USB: failed to retire slot on {} ({error:?}), controller stop: {stopped:?}",
@@ -379,6 +392,8 @@ impl Storage {
 
     fn io(
         &self,
+        #[cfg_attr(feature = "qualification", allow(unused_variables))] lba: u64,
+        #[cfg_attr(feature = "qualification", allow(unused_variables))] bytes: usize,
         operation: &'static str,
         exchange: impl FnOnce(&mut crate::usb::xhci::Pipe<'_>, &mut bot::Disk) -> Result<(), IoError>,
     ) -> Result<(), IoError> {
@@ -453,6 +468,7 @@ impl Storage {
                             detail,
                         );
                         let mut removed = admin.live_mut().take().unwrap();
+                        crate::block::lost(self, "USB controller retired");
                         let _ = removed.host.stop();
                         self.signal_suspend_worker(true);
                         return Err(WriteError::NotSubmitted(BlockError::DeviceLost).into());
@@ -479,6 +495,7 @@ impl Storage {
                             },
                         );
                         let mut removed = admin.live_mut().take().unwrap();
+                        crate::block::lost(self, "USB controller retired");
                         let stopped = removed.host.stop();
                         crate::klog::public!(
                             "USB selective suspend: port unavailable {error:?}, controller stop {stopped:?}"
@@ -497,6 +514,12 @@ impl Storage {
         #[cfg(not(feature = "qualification"))]
         if let Err(IoError::Command(bot::CommandError::Transport(cause))) = &result {
             pipe.log_boot_transport_failure(port, operation, *cause);
+            crate::flight::flight_record!(crate::flight::Event::Io {
+                op: operation,
+                lba,
+                bytes,
+                error: Some(BlockError::Io)
+            });
         }
         let (mut live, recovered) = self.finish_io(pipe, port, operation, &result, &timer);
         let Some(state) = live.as_mut() else {
@@ -516,6 +539,7 @@ impl Storage {
             // Preserve the boot identity as a tombstone. Future callers
             // cannot submit I/O to a slot reassigned to a different disk.
             root.retired = true;
+            crate::block::lost(self, "USB boot slot retired");
             #[cfg(not(feature = "qualification"))]
             state.host.forget_subtree(port.path);
             crate::klog::public!(
@@ -529,6 +553,7 @@ impl Storage {
         drop(live);
         #[cfg(not(feature = "qualification"))]
         if resumed {
+            crate::flight::flight_record!(crate::flight::Event::State("USB resumed"));
             if !FIRST_RESUME.swap(true, core::sync::atomic::Ordering::Relaxed) {
                 crate::klog::public!("USB selective suspend: root port resumed");
             }
@@ -649,6 +674,7 @@ impl Storage {
         let port = root.port;
         let suspend = match admin.suspend_port(port, timer) {
             Ok(true) => {
+                crate::flight::flight_record!(crate::flight::Event::State("USB suspended"));
                 if !FIRST_SUSPEND.swap(true, core::sync::atomic::Ordering::Relaxed) {
                     crate::klog::public!("USB selective suspend: root port entered U3");
                 }
@@ -664,6 +690,7 @@ impl Storage {
             Err(error) => {
                 admin.log_port_power(port, "suspend transition failed");
                 let mut removed = admin.live_mut().take().unwrap();
+                crate::block::lost(self, "USB controller retired");
                 let stopped = removed.host.stop();
                 crate::klog::public!(
                     "USB selective suspend: port transition failed {error:?}, controller stop {stopped:?}"
@@ -845,8 +872,10 @@ impl Device for Storage {
         if dest.is_empty() {
             return Ok(());
         }
-        self.io("read", |pipe, disk| read_blocks(pipe, disk, first, dest))
-            .map_err(IoError::cause)?;
+        self.io(first, dest.len(), "read", |pipe, disk| {
+            read_blocks(pipe, disk, first, dest)
+        })
+        .map_err(IoError::cause)?;
         self.statistics.complete(false, dest.len());
         #[cfg(feature = "idle-io-trace")]
         crate::idle_io_trace::completed("usb", first, dest.len());
@@ -860,13 +889,15 @@ impl Device for Storage {
         if src.is_empty() {
             return Ok(());
         }
-        self.io("write", |pipe, disk| write_blocks(pipe, disk, first, src))
-            .map_err(IoError::write_error)?;
+        self.io(first, src.len(), "write", |pipe, disk| {
+            write_blocks(pipe, disk, first, src)
+        })
+        .map_err(IoError::write_error)?;
         self.statistics.complete(true, src.len());
         Ok(())
     }
 
     fn flush(&self) -> Result<(), BlockError> {
-        self.io("flush", flush_disk).map_err(IoError::cause)
+        self.io(0, 0, "flush", flush_disk).map_err(IoError::cause)
     }
 }

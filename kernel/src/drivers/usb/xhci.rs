@@ -991,10 +991,28 @@ impl Controller {
     }
 
     #[cfg(not(feature = "qualification"))]
-    fn log_boot_transport_failure(&self, port: Port, operation: &str, cause: Error) {
+    fn log_boot_transport_failure(
+        &self,
+        port: Port,
+        operation: &'static str,
+        cause: Error,
+        phase: &'static str,
+        endpoint: u8,
+    ) {
         let portsc = self.layout.regs.r32(self.port_register(port.number));
         let usbsts = self.layout.regs.r32(self.layout.op + 4);
         let slot = port.slot;
+        crate::flight::flight_record!(crate::flight::Event::Usb {
+            uas: port.uses_uas(),
+            slot,
+            op: operation,
+            phase,
+            endpoint,
+            port: port.number,
+            cause,
+            portsc,
+            usbsts
+        });
         let endpoints = match port.binding {
             super::class::Binding::BulkStorage(bot) => [bot.out.dci, bot.read.dci, 1, 0],
             super::class::Binding::Uas(uas) => uas.pipes.map(|ep| ep.dci),
@@ -3028,10 +3046,16 @@ impl<'a> Pipe<'a> {
     }
 
     #[cfg(not(feature = "qualification"))]
-    pub(super) fn log_boot_transport_failure(&self, port: Port, operation: &str, cause: Error) {
+    pub(super) fn log_boot_transport_failure(
+        &self,
+        port: Port,
+        operation: &'static str,
+        cause: Error,
+    ) {
         // Snapshot endpoint state before Stop Endpoint or Reset Endpoint.
         if self.current {
-            self.host.log_boot_transport_failure(port, operation, cause);
+            self.host
+                .log_boot_transport_failure(port, operation, cause, self.phase, self.endpoint);
         }
     }
 

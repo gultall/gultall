@@ -63,6 +63,8 @@ mod filesystem;
 #[cfg(feature = "qualification")]
 #[path = "tests/filesystem_tests.rs"]
 mod filesystem_tests;
+#[path = "diagnostics/flight.rs"]
+mod flight;
 #[path = "drivers/display/framebuffer.rs"]
 mod framebuffer;
 #[path = "filesystem/fs_bytes.rs"]
@@ -125,6 +127,8 @@ mod nvme_tests;
 #[cfg(feature = "paging-tests")]
 #[path = "tests/paging_tests.rs"]
 mod paging_tests;
+#[path = "diagnostics/panel.rs"]
+mod panel;
 #[path = "drivers/display/panel_backlight/mod.rs"]
 mod panel_backlight;
 #[path = "drivers/pci/mod.rs"]
@@ -233,6 +237,7 @@ extern "C" fn _start(magic: u64, record: u64) -> ! {
     crate::klog::public!("BOOT 2: validating CPU inventory");
     arch::report_boot_cpu();
     power_profile::capture();
+    flight::configure();
     #[cfg(feature = "boot-panic-test")]
     early_boot_test();
     crate::klog::public!("BOOT 3: initializing physical RAM");

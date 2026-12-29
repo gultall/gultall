@@ -9,6 +9,7 @@ pub mod crc32c;
 pub mod dmar;
 pub mod elan;
 pub mod elf;
+pub mod flight;
 pub mod input;
 pub mod ivrs;
 pub mod jbd2;

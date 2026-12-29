@@ -314,6 +314,9 @@ fn register(
         return Err(error);
     }
     // The route and worker each refer to boot-owned backing.
+    if adapter.virtio.is_none() {
+        FIRMWARE.store(pointer, Ordering::Release);
+    }
     core::mem::forget(adapter);
     // SAFETY: fully initialized permanent worker, now owned by the scheduler.
     unsafe { task::publish_worker(worker) };
@@ -322,6 +325,23 @@ fn register(
         core::str::from_utf8(name).unwrap()
     );
     Ok(())
+}
+
+static FIRMWARE: AtomicPtr<Adapter> = AtomicPtr::new(ptr::null_mut());
+
+pub(crate) fn wake_diagnostics() {
+    let flags = arch::disable();
+    for route in core::iter::once(&FIRMWARE).chain(ROUTES.iter()) {
+        let adapter = route.load(Ordering::Acquire);
+        if !adapter.is_null() {
+            // SAFETY: registration publishes only permanent adapters.
+            let adapter = unsafe { &*adapter };
+            let mut wakes = WakeBatch::new();
+            adapter.state.lock().wake_worker(&mut wakes);
+            wakes.publish();
+        }
+    }
+    arch::restore(flags);
 }
 
 pub fn interrupt(vector: usize) -> bool {
@@ -787,11 +807,56 @@ extern "C" fn worker_entry(adapter: *const Adapter) -> ! {
     let mut port = adapter.startup.cleanup().take();
     let mut lease = None;
     let mut first_separate_present = port.is_some();
+    let mut revision = 0;
+    let mut covered = false;
+    let mut firmware_overlay = false;
     let failure = loop {
-        match adapter.next(port.as_ref()) {
+        match adapter.next(port.as_ref(), revision) {
+            Work::Diagnostics(next) => {
+                revision = next;
+                let visible = crate::panel::active();
+                if let Some(l) = &mut lease {
+                    if visible || covered {
+                        let result = adapter.diagnostics(port.as_mut(), l, visible);
+                        if let Err(error) = result {
+                            break error;
+                        }
+                    }
+                    covered = visible;
+                } else if port.is_none()
+                    || (FIRMWARE.load(Ordering::Acquire).is_null()
+                        && ROUTES
+                            .iter()
+                            .map(|r| r.load(Ordering::Acquire))
+                            .find(|p| !p.is_null())
+                            .is_some_and(|p| core::ptr::eq(p, adapter)))
+                {
+                    // Before a separate scanout exists the boot screen is
+                    // still owned by the firmware console.
+                    framebuffer::diagnostics(visible);
+                    firmware_overlay = visible;
+                }
+            }
             Work::Job(job) => {
                 let first_present = first_separate_present && matches!(job, Job::Present(..));
-                let result = adapter.execute(port.as_mut(), &mut lease, job);
+                let acquire = matches!(job, Job::Acquire(_));
+                if acquire && core::mem::take(&mut firmware_overlay) {
+                    framebuffer::diagnostics(false);
+                }
+                let result = if covered && let Job::Present(id, generation, _) = job {
+                    adapter.check(
+                        &mut adapter.state.lock(),
+                        Submission::Present { id, generation },
+                    )
+                } else {
+                    adapter.execute(port.as_mut(), &mut lease, job)
+                };
+                if (acquire && result.is_ok()) || lease.is_none() {
+                    covered = false;
+                    if crate::panel::active() {
+                        revision = 0;
+                    }
+                }
                 if let Err(error @ (-5 | -19 | -110)) = result {
                     break error;
                 }
@@ -802,6 +867,10 @@ extern "C" fn worker_entry(adapter: *const Adapter) -> ! {
                 }
             }
             Work::Retire => {
+                covered = false;
+                if crate::panel::active() {
+                    revision = 0;
+                }
                 if let Err(error) = adapter.release(port.as_mut(), &mut lease) {
                     break error;
                 }
@@ -846,6 +915,7 @@ extern "C" fn worker_entry(adapter: *const Adapter) -> ! {
 }
 
 enum Work {
+    Diagnostics(u64),
     Job(Job),
     Query,
     Retire,
@@ -853,7 +923,38 @@ enum Work {
 }
 
 impl Adapter {
-    fn next(&self, port: Option<&Port>) -> Work {
+    // This worker owns the lease and serializes scanout changes with
+    // presentation and teardown. No userspace submitter is needed.
+    fn diagnostics(
+        &self,
+        port: Option<&mut Port>,
+        l: &mut Lease,
+        visible: bool,
+    ) -> Result<(), i64> {
+        if let Some(port) = port {
+            let image = l.image.as_mut().unwrap();
+            if visible {
+                image.diagnostics(l.mode);
+            } else {
+                image.copy(&l.stage.0.cleanup(), None);
+            }
+            port.upload(self, l.mode, None, None)?;
+            port.flush(self, l.mode, None, None)?;
+        } else if visible {
+            crate::panel::draw(l.mode, |at, bytes| {
+                framebuffer::desktop_write(l.mode, at, bytes)
+            });
+        } else {
+            let mut offset = 0;
+            for segment in l.stage.0.cleanup().segments() {
+                framebuffer::desktop_write(l.mode, offset, segment);
+                offset += segment.len();
+            }
+        }
+        Ok(())
+    }
+
+    fn next(&self, port: Option<&Port>, revision: u64) -> Work {
         loop {
             let flags = arch::disable();
             let mut s = self.state.lock();
@@ -865,6 +966,10 @@ impl Adapter {
             self.changed(&mut s);
             let work = if !s.online || port.is_some_and(|p| !p.healthy()) {
                 Some(Work::Failed)
+            } else if let next = crate::panel::REVISION.load(Ordering::Acquire)
+                && next != revision
+            {
+                Some(Work::Diagnostics(next))
             } else if let Some(job) = s.pending.take() {
                 Some(Work::Job(job))
             } else if matches!(s.slot, Slot::Retiring(_)) {
@@ -983,7 +1088,7 @@ impl Adapter {
                         l.image.as_mut().unwrap().copy(&stage, damage);
                     }
                     port.upload(self, l.mode, Some(check), damage)?;
-                    port.flush(self, l.mode, check, damage)?;
+                    port.flush(self, l.mode, Some(check), damage)?;
                 } else {
                     self.publish(Some(check), || {})?;
                     let stage = l.stage.0.cleanup();

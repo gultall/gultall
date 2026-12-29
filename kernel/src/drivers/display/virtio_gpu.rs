@@ -99,6 +99,11 @@ impl Image {
             }
         }
     }
+    pub fn diagnostics(&mut self, mode: Mode) {
+        let mut writer = self.pixels.writer();
+        crate::panel::draw(mode, |at, bytes| writer.write(at, bytes));
+    }
+
     pub fn retained_bytes(&self) -> usize {
         PAGE * (Segmented::segment_count(self.pixels.len())
             + Segmented::segment_count(self.entries.len()))
@@ -328,19 +333,12 @@ impl Port {
         &mut self,
         adapter: &Adapter,
         mode: Mode,
-        check: Submission,
+        check: Option<Submission>,
         damage: Option<Damage>,
     ) -> Result<(), i64> {
         let [x, y, w, h] = damage.map_or_else(|| mode.rect(), |d| d.rect);
-        self.command(
-            adapter,
-            0x104,
-            &[x, y, w, h, 1, 0],
-            None,
-            NO_DATA,
-            Some(check),
-        )
-        .map(|_| ())
+        self.command(adapter, 0x104, &[x, y, w, h, 1, 0], None, NO_DATA, check)
+            .map(|_| ())
     }
 
     pub fn release(&mut self, adapter: &Adapter, mode: Mode) -> Result<(), i64> {

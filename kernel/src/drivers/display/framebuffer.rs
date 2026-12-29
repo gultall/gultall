@@ -151,6 +151,8 @@ struct Output {
     splash: Option<gultall_core::splash::View>,
     splash_until: u64,
     desktop: bool,
+    diagnostics: bool,
+    fatal_display: bool,
     separate_scanout: bool,
     capturing: bool,
     replaying: bool,
@@ -272,6 +274,8 @@ pub fn init(descriptor: Option<&Descriptor>) {
         splash,
         splash_until: 0,
         desktop: false,
+        diagnostics: false,
+        fatal_display: false,
         separate_scanout: false,
         capturing: splash.is_some(),
         replaying: false,
@@ -355,7 +359,10 @@ pub fn show_escape_hint() {
     for y in view.escape_hint_rows() {
         for x in (0..width).step_by(64) {
             let guard = lock_output();
-            if guard.as_ref().is_none_or(|o| o.splash.is_none()) {
+            if guard
+                .as_ref()
+                .is_none_or(|o| o.splash.is_none() || o.diagnostics)
+            {
                 return;
             }
             view.escape_hint_span(&mut scanout, y, x);
@@ -419,7 +426,7 @@ fn begin_details(o: &mut Output, background: bool) -> bool {
     }
     o.splash = None;
     o.text.request_clear();
-    o.text.surface.device.visible = true;
+    o.text.surface.device.visible = !o.diagnostics;
     o.text.surface.force_write = true;
     o.replaying = true;
     true
@@ -538,7 +545,10 @@ fn paint_status(content: gultall_core::splash::Content<'_>) {
     for y in view.row_at(495)..view.row_at(682) {
         for x in (0..width).step_by(64) {
             let guard = lock_output();
-            if guard.as_ref().is_none_or(|o| o.splash.is_none()) {
+            if guard
+                .as_ref()
+                .is_none_or(|o| o.splash.is_none() || o.diagnostics)
+            {
                 return;
             }
             view.span(&mut scanout, y, x, &content, true);
@@ -692,10 +702,12 @@ fn write_text(bytes: &[u8], terminal: bool) {
     arch::display_fence();
 }
 
-/// Only replace a live boot panel. No allocation, input wait, or normal
+/// Replace a live boot panel or show a terminal system disk failure.
+/// No allocation, input wait, or normal
 /// console lock acquisition is safe here. Serial retains the full report.
 pub fn panic_panel(info: &core::panic::PanicInfo<'_>) -> bool {
-    if !crate::input::has_keyboard() {
+    let loss = crate::panel::fatal_loss();
+    if loss.is_none() && !crate::input::has_keyboard() {
         return false;
     }
     struct Message([u8; 64], usize);
@@ -720,6 +732,35 @@ pub fn panic_panel(info: &core::panic::PanicInfo<'_>) -> bool {
     let Some(output) = guard.as_mut() else {
         return false;
     };
+    if let Some(cause) = loss
+        && let Some(mode) = Mode::new(
+            0,
+            output.layout.width() as u32,
+            output.layout.height() as u32,
+        )
+    {
+        output.fatal_display = true;
+        output.splash = None;
+        output.desktop = false;
+        output.diagnostics = false;
+        output.text.surface.device.visible = false;
+        let layout = output.layout;
+        let mut device = Device {
+            address: output.text.surface.device.address,
+            visible: true,
+        };
+        let message = core::str::from_utf8(&message.0[..message.1]).unwrap_or("Kernel panic");
+        crate::panel::fatal(mode, cause, message, |offset, bytes| {
+            let start = offset / 4;
+            let y = start / layout.width();
+            let x = start % layout.width();
+            for (i, &[b, g, r, _]) in bytes.as_chunks::<4>().0.iter().enumerate() {
+                let pos = y * layout.pitch() + (x + i) * layout.bytes_per_pixel();
+                device.pixel(pos, layout.rgb([r, g, b]), layout.bytes_per_pixel());
+            }
+        });
+        return true;
+    }
     let Some(view) = output.splash.take() else {
         return false;
     };
@@ -753,7 +794,12 @@ pub fn emergency(args: fmt::Arguments<'_>) {
     if let Some(mut output) = try_output()
         && let Some(output) = output.as_mut()
     {
-        if core::mem::take(&mut output.desktop) {
+        // A fatal report must also reclaim the aperture from a pre-desktop
+        // diagnostic view, where the text shadow is hidden.
+        if output.fatal_display {
+            return;
+        }
+        if core::mem::take(&mut output.desktop) || core::mem::take(&mut output.diagnostics) {
             output.text.surface.device.visible = true;
             output.text.surface.force_write = true;
             output.text.request_clear();
@@ -841,7 +887,7 @@ pub fn desktop_begin(mode: Mode) -> Result<(), i64> {
     loop {
         let mut guard = lock_output();
         let o = guard.as_mut().ok_or(-19)?;
-        if o.desktop {
+        if o.desktop || o.fatal_display {
             return Err(-16);
         }
         // The firmware scanout is now needed by graphics. Stop an automatic
@@ -853,6 +899,7 @@ pub fn desktop_begin(mode: Mode) -> Result<(), i64> {
             continue;
         }
         o.splash = None;
+        o.diagnostics = false;
         o.desktop = true;
         o.text.surface.device.visible = false;
         break;
@@ -904,7 +951,7 @@ pub fn desktop_write(mode: Mode, mut offset: usize, mut bytes: &[u8]) {
         let count = bytes.len().min(stride - x).min(1024);
         let mut guard = lock_output();
         let o = guard.as_mut().unwrap();
-        if !o.desktop {
+        if !o.desktop && !o.diagnostics {
             return;
         }
         assert_eq!(stride, o.layout.width() * 4);
@@ -925,5 +972,52 @@ pub fn desktop_write(mode: Mode, mut offset: usize, mut bytes: &[u8]) {
         }
         bytes = &bytes[count..];
         offset += count;
+    }
+}
+
+/// Firmware worker before a desktop lease exists. The shadow continues to
+/// receive text, and is copied back on exit in bounded spans.
+pub(crate) fn diagnostics(visible: bool) {
+    use gultall_core::framebuffer::ShadowBytes;
+    let Some(mode) = desktop_mode() else { return };
+    {
+        let mut output = lock_output();
+        let Some(o) = output.as_mut() else { return };
+        if o.fatal_display || o.desktop || (!visible && !o.diagnostics) {
+            return;
+        }
+        // A splash is drawn outside the text shadow. On dismissal switch
+        // to its transcript so the next progress update has a valid base.
+        if visible && o.splash.is_some() {
+            begin_details(o, true);
+        }
+        o.diagnostics = visible;
+        o.text.surface.device.visible = !visible;
+    }
+    if visible {
+        crate::panel::draw(mode, |at, bytes| desktop_write(mode, at, bytes));
+    } else {
+        drain_replay();
+        let mut buf = [0; 512];
+        for start in (0..mode.bytes).step_by(512) {
+            let mut output = lock_output();
+            let o = output.as_mut().unwrap();
+            let n = buf.len().min(mode.bytes - start);
+            let stride = mode.stride as usize;
+            let mut done = 0;
+            while done < n {
+                let x = (start + done) % stride;
+                let dst = (start + done) / stride * o.layout.pitch() + x;
+                let count = (n - done).min(stride - x);
+                let Some(shadow) = &mut o.text.surface.shadow else {
+                    return;
+                };
+                shadow.read(dst, &mut buf[..count]);
+                for (i, b) in buf[..count].iter().enumerate() {
+                    o.text.surface.device.put(dst + i, *b);
+                }
+                done += count;
+            }
+        }
     }
 }

@@ -260,3 +260,25 @@ pub mod fixture {
         }
     }
 }
+
+/// Copy one public record at a time. Never render while holding the ring lock.
+pub(crate) fn diagnostic_end() -> u64 {
+    RING.lock().end
+}
+
+pub(crate) fn diagnostic_line(index: u64, out: &mut impl Write) -> fmt::Result {
+    let record = {
+        let ring = RING.lock();
+        if !(ring.oldest()..ring.end).contains(&index) {
+            drop(ring);
+            return out.write_str("[evicted]");
+        }
+        ring.records[(index % SLOTS as u64) as usize]
+    };
+    write!(
+        out,
+        "{:>9} {}",
+        record.ns / 1_000_000,
+        core::str::from_utf8(&record.message.bytes[..record.message.len]).unwrap()
+    )
+}

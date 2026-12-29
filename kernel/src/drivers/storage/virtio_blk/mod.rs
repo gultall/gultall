@@ -1024,6 +1024,7 @@ impl Disk {
                 return Ok(());
             }
             if self.pci.common.r8(20) & 0xcf != 15 {
+                crate::block::mark_lost(self);
                 s.online = false;
                 drop(s);
                 arch::restore(flags);
@@ -1039,6 +1040,7 @@ impl Disk {
             }
             s.checking = false;
             if s.config != sampled {
+                crate::block::mark_lost(self);
                 s.online = false;
                 drop(s);
                 arch::restore(flags);
@@ -1072,7 +1074,10 @@ impl Disk {
         })();
         match result {
             Err(Error::Timeout) => s.recovering = true,
-            Err(_) => s.online = false,
+            Err(_) => {
+                crate::block::mark_lost(self);
+                s.online = false;
+            }
             Ok(_) => (),
         }
         let idle = result.as_ref().is_ok_and(Option::is_none) && !s.dirty;
@@ -1172,6 +1177,7 @@ impl Disk {
         let flags = arch::disable();
         let mut wakes = WakeBatch::new();
         let mut s = self.state.lock();
+        crate::block::mark_lost(self);
         s.online = false;
         s.worker = ptr::null_mut();
         s.worker_waiting = false;
@@ -1184,6 +1190,7 @@ impl Disk {
         drop(s);
         wakes.publish();
         arch::restore(flags);
+        crate::block::lost(self, "virtio-blk retired");
         // Admission is closed. Detach descriptor waiters in bounded IRQ-off
         // intervals even when many unrelated threads were queued.
         loop {

@@ -156,6 +156,7 @@ impl Task {
         flags: u64,
         address: u64,
         reason: crate::crash::Reason,
+        detail: &'static str,
         report: impl FnOnce(),
     ) {
         use crate::crash::Reason;
@@ -165,6 +166,11 @@ impl Task {
             Reason::InvalidReturn => [4, 0, 1],
         };
         if self.space.terminal(cause) {
+            crate::flight::flight_record!(crate::flight::Event::Fault {
+                thread: self.id,
+                vector: trap.vector,
+                reason: detail,
+            });
             report();
             crate::crash::publish(self, trap, flags, address, reason);
         }
@@ -1142,6 +1148,11 @@ extern "C" fn interrupt_dispatch(ctx: u64) -> u64 {
                     } else {
                         crate::crash::Reason::Exception
                     },
+                    if invalid_return {
+                        "invalid-return"
+                    } else {
+                        "exception"
+                    },
                     || {},
                 );
             }
@@ -1256,6 +1267,13 @@ extern "C" fn page_fault_dispatch(ctx: u64, address: u64) -> u64 {
         // Cancellation can interrupt a page-in and surface an ordinary error.
         // The VM operation has unwound, so this is a safe retirement point.
         cancellation_point(task);
+        let detail = match result {
+            Err(PageError::Vm(Error::Exhausted)) => "demand-exhausted",
+            Err(PageError::Backing) => "executable-io",
+            Err(PageError::FileIo) => "file-mapping-io",
+            Err(PageError::FileEof) => "file-mapping-eof",
+            _ => "invalid-access",
+        };
         task.fatal_fault(
             t,
             saved_flags,
@@ -1265,6 +1283,7 @@ extern "C" fn page_fault_dispatch(ctx: u64, address: u64) -> u64 {
             } else {
                 crate::crash::Reason::Exception
             },
+            detail,
             // A concurrent exit may win after the cancellation check above.
             // Publish fault diagnostics only if this fault wins the cause.
             || {
@@ -1278,13 +1297,7 @@ extern "C" fn page_fault_dispatch(ctx: u64, address: u64) -> u64 {
                     task.id,
                     address,
                     t.rip,
-                    match result {
-                        Err(PageError::Vm(Error::Exhausted)) => "demand-exhausted",
-                        Err(PageError::Backing) => "executable-io",
-                        Err(PageError::FileIo) => "file-mapping-io",
-                        Err(PageError::FileEof) => "file-mapping-eof",
-                        _ => "invalid-access",
-                    }
+                    detail
                 );
             },
         );
@@ -1541,6 +1554,7 @@ extern "C" fn syscall_dispatch(ctx: u64) -> u64 {
                 saved_flags,
                 0,
                 crate::crash::Reason::InvalidReturn,
+                "invalid-return",
                 || {},
             );
             #[cfg(feature = "qualification")]
