@@ -145,6 +145,8 @@ export class Session {
         return [entry,...[...this.project.modules].filter(p=>p!==entry).sort()];
     }
 
+    get mustReopen():boolean { return this.recovery.mustReopen; }
+
     get dirty():boolean {
         return this.saved.size!==this.files.size ||
             [...this.files].some(([path,text])=>this.saved.get(path)!==text);

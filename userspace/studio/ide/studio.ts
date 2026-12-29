@@ -57,13 +57,20 @@ function ask(text:string,buttons:"ok"|"discardCancel"|"saveDiscardCancel") {
         return MessageBox.show(owner,lines.slice(0,8).join("\n"),{title:"App Studio",buttons});
     } finally { prompting=false; }
 }
+function reportError(text:string) {
+    // Rollback failed after all edits were checkpointed. Stop accepting
+    // edits before showing the dialog, including when Run caught the error.
+    if (current?.session.mustReopen) {
+        current.close();
+        text="Project closed after an incomplete save.\nReopen to recover your edits.\n"+text;
+    }
+    status(text);
+    ask(text,"ok");
+}
 function attempt(action:()=>void) {
     if (prompting) return;
     try { action(); }
-    catch (e) {
-        status(String(e));
-        ask(String(e),"ok");
-    }
+    catch (e) { reportError(String(e)); }
 }
 
 class Studio implements Workspace {
@@ -90,9 +97,7 @@ class Studio implements Workspace {
     }
     status(text:string) { if (this===current) status(text); }
     showError(text:string) {
-        if (this!==current) return;
-        status(text);
-        ask(text,"ok");
+        if (this===current) reportError(text);
     }
     entries() {
         const forms=this.session.forms.map(path=>({path,name:this.session.project.designs.get(path)!.name,form:true}));
@@ -213,8 +218,10 @@ class Studio implements Workspace {
         this.reconcile();
     }
     close():boolean {
-        if (!this.confirm()) return false;
-        this.session.snapshot();
+        if (!this.session.mustReopen) {
+            if (!this.confirm()) return false;
+            this.session.snapshot();
+        }
         this.disposed=true;
         editor.reset();
         editor.hide();

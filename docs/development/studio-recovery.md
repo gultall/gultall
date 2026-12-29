@@ -47,7 +47,8 @@ resolving the external change.
   After an interrupted save, Restore and Discard both undo the matching
   partial writes before consuming the user's choice. Only files that still
   match the pending contents are rolled back. A failed rollback retains the
-  marker and recovery file for retry.
+  marker and recovery file for retry. App Studio closes the project in
+  this case. Reopen it to recover all edits captured before the save.
 - These checks do not lock out other processes. Avoid simultaneous writers
   to one project. In particular, an in-place write racing a checked rename
   is outside this protocol. Recovery protects against process interruption.

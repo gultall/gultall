@@ -86,6 +86,8 @@ export class Recovery {
         this.leaf=key(this.location);
     }
 
+    get mustReopen():boolean { return this.blocked; }
+
     private token():string { return this.leaf+"."+this.serial; }
 
     private publish(edits:Change[],pending:string[]=[]):void {
