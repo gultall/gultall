@@ -1,5 +1,5 @@
 import {windowSettings, type Geometry} from "./services.js";
-import {Canvas,Graphics,type CanvasEvent,type KeyEvent,type Rect} from "./graphics.js";
+import {Canvas,Graphics,type CanvasEvent,type KeyEvent,type PointerEvent,type Rect} from "./graphics.js";
 import {controlsIn,arrangeControls,Panel} from "./layout.js";
 
 interface Host {
@@ -83,6 +83,14 @@ export interface MessageOptions {
     defaultChoice?:Choice;
 }
 
+// Command menus take temporary keyboard and pointer priority without moving
+// focus away from the document that owns clipboard and editing commands.
+export interface CommandPopup extends Canvas {
+    paintMenu(g:Graphics,width:number,height:number):void;
+    menuKey(key:KeyEvent):void;
+    menuPointer(event:PointerEvent):boolean;
+}
+
 export class Form {
     // Set before show() when the application supplies its own menu.
     nativeMenu=true;
@@ -163,6 +171,46 @@ export class Form {
     private focused?:Canvas;
     private capture?:Canvas;
 
+    private menu?:CommandPopup;
+    private tip?:{text:string;x:number;y:number};
+    private hover="";
+    private hoverPending=false;
+
+    showMenu(menu:CommandPopup):void {
+        interactive();
+        if (this.child || !this.handle || this.bound.get(menu.id)!==menu)
+            throw Error("menu must belong to the active form");
+        this.focused?.dismissPopup();
+        this.menu=menu;
+        this.hover="";
+        this.tip=undefined;
+        NativeWindow.invalidate(this.handle);
+    }
+
+    hideMenu():void {
+        if (!this.menu) return;
+        this.menu=undefined;
+        NativeWindow.invalidate(this.handle);
+    }
+
+    private hint(text:string,x:number,y:number):void {
+        if (this.hover===text) return;
+        this.hover=text;
+        if (this.tip) {
+            this.tip=undefined;
+            NativeWindow.invalidate(this.handle);
+        }
+        if (!text || this.hoverPending) return;
+        // One pending timer per form even during rapid pointer travel.
+        this.hoverPending=true;
+        host.timer(this.receiver,500,()=>{
+            this.hoverPending=false;
+            if (!this.hover || !this.handle || this.menu || this.child) return;
+            this.tip={text:this.hover,x,y};
+            NativeWindow.invalidate(this.handle);
+        });
+    }
+
     get activeControl():Canvas|undefined { return this.focused; }
 
     private select(c?:Canvas):void {
@@ -231,9 +279,28 @@ export class Form {
             }
             const popup=this.focused?.popup(height);
             if (popup) this.focused!.paintPopup(g,popup);
+            if (this.menu) this.menu.paintMenu(g,event.width,height);
+            else if (this.tip && !popup) {
+                const {x,y,text}=this.tip;
+                const w=Math.min(event.width,Math.ceil(g.measureText(text,14))+16);
+                const view=g.viewport(Math.max(0,Math.min(x,event.width-w)),
+                    Math.max(0,Math.min(y+18,height-24)),w,24);
+                view.fillRect(0,0,w,24,0xffedba);
+                view.text(8,17,text,0x1a2636,14);
+            }
             return;
         }
         if (event.type==="keyDown" || event.type==="keyUp") {
+            this.hint("",0,0);
+            if (this.menu) {
+                if (event.type==="keyDown") this.menu.menuKey(event);
+                return;
+            }
+            if (event.type==="keyDown" && event.shift && event.code===68 && this.focused?.contextMenu) {
+                const {x,y,height}=this.focused.bounds;
+                this.focused.contextMenu.open(this,x,y+height);
+                return;
+            }
             if (event.type==="keyDown" && this.onKeyDown?.(event)) return;
             if (event.code===15 && !event.ctrl) {
                 if (event.type==="keyDown" && stops.length) {
@@ -247,6 +314,11 @@ export class Form {
             return;
         }
         if (!("x" in event)) return;
+        if (event.type!=="pointerMove") this.hint("",0,0);
+        if (this.menu) {
+            if (event.type==="pointerUp" || event.type==="pointerCancel") this.capture=undefined;
+            if (this.menu.menuPointer(event)) return;
+        }
         const hit=(r:Rect)=>event.x>=r.x && event.x<r.x+r.width &&
                            event.y>=r.y && event.y<r.y+r.height;
         if ((event.type==="pointerDown" || event.type==="wheel") && this.focused) {
@@ -263,11 +335,20 @@ export class Form {
         const placement=this.capture?placements.find(p=>p.control===this.capture):
             placements.reverse().find(p=>p.enabled && hit(p.clip));
         if (event.type==="pointerUp" || event.type==="pointerCancel") this.capture=undefined;
+        if (event.type==="pointerMove" && !this.capture) {
+            const c=placement?.control;
+            this.hint(c?.hintAt(event.x-c.bounds.x,event.y-c.bounds.y)??"",event.x,event.y);
+        }
         if (!placement) return;
         const target=placement.control;
         if (event.type==="pointerDown") {
             this.capture=target;
             if (target.tabStop) this.select(target);
+            if (event.code===273 && target.contextMenu) {
+                this.capture=undefined;
+                target.contextMenu.open(this,event.x,event.y);
+                return;
+            }
         }
         const b=target.bounds;
         target.dispatch({...event,x:event.x-b.x,y:event.y-b.y,width:b.width,height:b.height,
@@ -368,6 +449,7 @@ export class Form {
     }
 
     private detach():void {
+        this.menu=this.tip=undefined;
         host.dispose(this.receiver);
         for (const control of this.bound.values()) control.attach(null);
         this.bound.clear();

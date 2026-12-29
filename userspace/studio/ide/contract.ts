@@ -48,6 +48,7 @@ export interface Shell {
     owner:Form;
     execute(command:Command):void;
     enabled(command:Command):boolean;
+    checked(command:Command):boolean;
     load(root:string,create:boolean):boolean;
     open(path:string,view?:"code"|"design"):void;
     entries():{path:string;name:string;form:boolean}[];
