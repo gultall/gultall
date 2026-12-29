@@ -3,6 +3,7 @@ import type {Workspace,CodeEditor,Diagnostic} from "./contract.js";
 import type {Control,Design} from "./project.js";
 import {eventHandler} from "./handler.js";
 import {SourceEditor,scalar} from "./syntax.js";
+import {completion,type Suggestion} from "./completion.js";
 
 interface Result {label:string;path?:string;offset?:number;start?:number;end?:number}
 interface Reply {
@@ -29,7 +30,7 @@ function combo(id:number,name:string) {
 
 type State=[number,number,number,number];
 type Mode="none"|"find"|"replace"|"rename"|"results";
-const commands=["Code","Members","Check","Complete","Signature","Definition","Find","Replace","Rename control"];
+const commands=["Code","Members","Check","Complete","Signature","Definition","Find","Replace","Rename control","Toggle auto-list"];
 
 export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     const editor=new SourceEditor(300,0,0,1,1);
@@ -49,11 +50,52 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     let path="",lineBreak="\n",mode:Mode="none",serial=0,waiting=false;
     let listed:(Control|Design)[]=[],eventNames:string[]=[];
     let selectResult:((index:number)=>void)|undefined;
+    // The analysis pipe is sequential. While occupied, retain only the newest
+    // request. Its snapshot must be captured before further typing.
+    let pending:(()=>void)|undefined;
+    function send(request:string,reply:(error:number,data:string)=>void) {
+        const ws=host()!;
+        function start() {
+            waiting=true;
+            try {
+                Application.request(ws.owner.peer,"\x1e"+request+"\n",(error,data)=>{
+                    const next=pending;
+                    pending=undefined;
+                    waiting=false;
+                    next?.();
+                    reply(error,data);
+                });
+            } catch (e) {
+                waiting=false;
+                ws.status(String(e));
+            }
+        }
+        if (waiting) pending=start;
+        else start();
+    }
+    function suggest(op:string,point:number,receive:(items:Suggestion[])=>void) {
+        const ws=host()!,version=ws.revision,id=++serial;
+        send(JSON.stringify({op,path,id,version,offset:point,files:[...ws.files]}),(error,data)=>{
+            if (!path || ws!==host()) return;
+            try {
+                if (error) throw Error("Language service unavailable ("+error+")");
+                const r=JSON.parse(data);
+                if (r.id!==id || r.version!==version || r.error) throw Error(r.error??"Unexpected reply");
+                receive(r.items??[]);
+            } catch (e) {
+                if (serial===id) ws.status(String(e));
+            }
+        });
+    }
+    const hints=completion(editor,host,()=>path,suggest);
+    let warmed=false;
     function remember() {
         if (path) states.set(path,[editor.selectionAnchor,editor.selectionCaret,editor.topLine,editor.leftOffset]);
     }
     function hide() {
         remember();
+        hints.dismiss();
+        pending=undefined;
         path="";
         serial++;
         mode="none";
@@ -113,6 +155,10 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         const id=ws.selectedControl?.();
         objects.selectedIndex=Math.max(0,listed.findIndex(o=>o.id===id));
         listEvents();
+        if (!warmed && typeof Application.request==="function") {
+            warmed=true;
+            suggest("warm",0,()=>{});
+        }
     }
     function focus() { editor.focus(); }
     function editEvent(create:boolean) {
@@ -136,6 +182,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         serial++;
         if (mode==="results") shelf("none");
         host()?.sourceChanged(path,raw());
+        hints.changed();
     };
     function show(items:Result[],choose:(i:number)=>void) {
         results.items=items.map(i=>i.label);
@@ -150,14 +197,12 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     function query(op:string,extra:object={},done?:(reply:Reply)=>void) {
         const ws=host();
         if (!ws || !path) return;
-        if (waiting) return ws.status("TypeScript is busy. Retry shortly.");
+        hints.dismiss();
         const id=++serial,version=ws.revision,point=offset();
         const request=JSON.stringify({op,path,id,version,offset:point,files:[...ws.files],...extra});
-        waiting=true;
         ws.status("TypeScript • "+op+"…");
         try {
-            Application.request(ws.owner.peer,"\x1e"+request+"\n",(error,data)=>{
-                waiting=false;
+            send(request,(error,data)=>{
                 if (id!==serial || ws!==host() || version!==ws.revision) return;
                 try {
                     if (error) throw Error("Language service unavailable ("+error+"). Retry.");
@@ -179,20 +224,10 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
                         if (item.path && ws.files.has(item.path)) {
                             ws.edit(item.path,item.offset);
                             ws.status(item.label);
-                        } else if (item.start!==undefined && item.end!==undefined) {
-                            if (offset()!==point) return ws.status("Caret moved. Request completion again.");
-                            const text=ws.files.get(path)!;
-                            editor.select(scalar(text,item.start),scalar(text,item.end));
-                            editor.replaceSelection(item.label);
-                            shelf("none");
-                            focus();
                         } else ws.status(item.label);
                     };
                     if (op==="definition" && items.length===1) go(0);
-                    else if (op==="signature") {
-                        const lines=items[0].label.match(/.{1,44}/gu)??[];
-                        MessageBox.show(ws.owner,lines.slice(0,8).join("\n"),{title:"Signature"});
-                    } else show(items,go);
+                    else show(items,go);
                 } catch (e) {ws.status(String(e));}
             });
         } catch (e) {waiting=false;ws.status(String(e));}
@@ -237,6 +272,12 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     next.onClick=()=>find();
     close.onClick=()=>{shelf("none");focus();};
     function execute(action:string) {
+        if (action==="Toggle auto-list") {hints.toggle();focus();return;}
+        if (action==="Complete" || action==="Signature") {
+            focus();
+            hints.begin(action==="Complete"?"complete":"signature",true);
+            return;
+        }
         if (action==="Rename control") {
             const item=object();
             if (!item || !("type" in item)) return host()?.status("Select a control first");
@@ -259,6 +300,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     };
     function shortcuts(e:KeyEvent):boolean {
         const active=host()?.owner.activeControl;
+        if (active===editor && hints.key(e)) return true;
         if (e.code===1 && mode!=="none") {shelf("none");focus();return true;}
         if (e.code===28 && (active===results || active===field || active===replacement)) {
             perform();return true;
@@ -298,5 +340,5 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         apply.setBounds(x+usable,top,81,24);
         close.setBounds(x+usable+81,top,28,24);
     }
-    return {controls,layout,open,hide,focus,diagnostics,shortcuts,reset(){hide();states.clear();editor.text="";}};
+    return {controls,layout,open,hide,focus,diagnostics,shortcuts,reset(){hide();hints.clear();states.clear();editor.text="";}};
 }
