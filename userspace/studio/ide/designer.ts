@@ -197,7 +197,7 @@ export function designer(active:()=>Workspace):Designer {
         const placements=items(g);
         if (!placements.length && ws.design.children.some(c=>c.properties.visible!==false))
             page.text(6,18,"Check control layout and properties",0xffb299);
-        for (const {model:c,control,bounds:b,clip} of placements) {
+        for (const {model:c,control,bounds:b,clip,enabled} of placements) {
             const {x,y,width:cw,height:ch}=b;
             if (!clip.width || !clip.height || x>=sx+vw || y>=sy+vh || x+cw<=sx || y+ch<=sy) continue;
             const view=page.clip(clip.x,clip.y,clip.width,clip.height).viewport(x,y,cw,ch);
@@ -209,7 +209,7 @@ export function designer(active:()=>Workspace):Designer {
             }
             try {
                 if (cw<=4096 && ch<=4096) control.onPaint?.({type:"paint",graphics:view,form,source:control,
-                                     width:cw,height:ch,focused:c===selected});
+                                     width:cw,height:ch,enabled,focused:c===selected});
             } catch {view.text(4,16,"Invalid "+c.type,0xffb299);}
             if (c===selected) view.fillRect(cw-10,ch-10,10,10,0x91d5ff);
         }
