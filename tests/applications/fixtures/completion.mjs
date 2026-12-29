@@ -1,11 +1,11 @@
 // Route through the same form listener as the native guest. Hold worker replies
 // to exercise typing, focus and tab changes while semantic requests are pending.
 let receive;
-const requests=[];
-globalThis.Application={peer:()=>1,dispose(){},timer(){},exit(){},
+const requests=[],timers=[];
+globalThis.Application={peer:()=>1,dispose(){},timer(peer,delay,callback){timers.push(callback);},exit(){},
     request(peer,data,respond) {
         const request=JSON.parse(data.slice(1));
-        requests.push({...request,reply(items){
+        requests.push({...request,fail(){respond(5,"");},reply(items){
             respond(0,JSON.stringify({id:request.id,version:request.version,items}));
         }});
     }};
@@ -47,6 +47,8 @@ function open(text) {
 }
 const entries=[{label:"form",kind:"property",recommended:true},{label:"source",kind:"property"},
     {label:"type",kind:"property"}];
+ws.files.set(path,"initial");
+ui.warm(path);
 open("🐝\r\nevent");
 const warm=requests.shift();check(warm.op==="warm");
 type(".s");
@@ -113,3 +115,59 @@ check(paint().includes("helper(n: number)"));
 type(")");check(!paint().includes("helper(n: number)"));
 open("event.fm");key(105);key(57,true);requests.shift().reply(entries);
 key(28);check(text()==="event.form");
+
+// A failed transport must not strand the list until the user retypes the dot.
+// Continue filtering while the worker reconnects and ignore obsolete replies.
+open("const value = event");
+type(".");
+const attempt=requests.shift();
+for (const callback of timers.splice(0)) callback();
+check(paint().includes("Loading suggestions…"));
+type("so");
+attempt.fail();
+const retry=requests.shift();
+check(retry?.op==="complete" && retry.offset===attempt.offset);
+retry.reply(entries);
+check(paint().includes("source") && !paint().includes("Loading suggestions…"));
+key(15);
+check(text()==="const value = event.source");
+open("other");
+type(".");
+key(1);
+requests.shift().fail();
+check(!requests.length);
+open("retry");
+type(".");
+requests.shift().fail();
+requests.shift().fail();
+for (const callback of timers.splice(0)) callback();
+check(!requests.length && !paint().includes("Loading suggestions…"));
+
+// If the inspector is already using the service, do not enqueue a speculative
+// warm-up ahead of the first period, or let its old reply change editor focus.
+ws.design={module:"main.ts"};
+let notified=false;
+ui.inspectHandlers({type:"Button"},()=>notified=true);
+const handlers=requests.shift();
+check(handlers.op==="handlers");
+ui.warm(path);
+open("inNewHandler");
+type(".f");
+check(!requests.length);
+handlers.reply([]);
+const member=requests.shift();
+check(member.op==="complete" && !notified);
+member.reply(entries);
+check(paint().includes("form"));
+
+// A malformed snapshot cannot prevent opening the project or report an
+// unrelated error in the inspector.
+const files=ws.files;
+ws.files={[Symbol.iterator](){throw Error("snapshot unavailable");}};
+ui.warm(path);
+ws.files=files;
+check(!requests.length);
+ui.inspectHandlers({type:"Button"},()=>notified=true);
+ui.warm(path);
+requests.shift().reply([]);
+check(notified && !requests.length);

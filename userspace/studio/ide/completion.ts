@@ -1,6 +1,6 @@
 import type {SourceEditor} from "./syntax.js";
 import {scan} from "./syntax.js";
-import type {Graphics,KeyEvent,Rect} from "./ui.js";
+import {Application,type Graphics,type KeyEvent,type Rect} from "./ui.js";
 import type {Workspace} from "./contract.js";
 
 export interface Suggestion {
@@ -10,7 +10,7 @@ export interface Suggestion {
     recommended?:boolean;
 }
 type Operation="complete"|"signature";
-type Query=(operation:Operation,offset:number,accept:(items:Suggestion[])=>void)=>void;
+type Query=(operation:Operation,offset:number,accept:(items:Suggestion[])=>void,current:()=>boolean)=>void;
 type Context={operation:Operation;before:string;after:string;path:string;files:Map<string,string>};
 type List={context:Context;items:Suggestion[]};
 
@@ -45,7 +45,7 @@ function same(a:Context,b:Context) {
 export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file:()=>string,query:Query) {
     let active:Context|undefined,version=-1,prefix="",items:Suggestion[]=[],matches:Suggestion[]=[];
     let automatic=true,all=false,selected=0,top=0,rows=0;
-    let box:Rect|undefined;
+    let box:Rect|undefined,loading=false;
     const cache:List[]=[];
     const start=()=>Array.from(editor.text).slice(0,editor.selectionCaret).join("");
     const valid=()=>active && version===host()?.revision && file()===active.path;
@@ -54,6 +54,7 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
     function dismiss() {
         if (!active) return;
         active=box=undefined;
+        loading=false;
         selected=top=0;
         matches=items=[];
         editor.accessibleName=name;
@@ -86,8 +87,19 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
         const hit=cache.find(entry=>same(entry.context,context));
         if (hit) {items=hit.items;filter();return;}
         const eol=ws.files.get(path)?.match(/\r\n?|\n/)?.[0]??"\n";
+        const current=()=>context===active && host()===ws && !!valid();
+        // Fast replies paint just the list. A cold compiler should give
+        // feedback without stealing focus or intercepting normal input.
+        if (operation==="complete") {
+            try {
+                Application.timer(ws.owner.peer,150,()=>{
+                    if (current() && !items.length) {loading=true;editor.invalidate();}
+                });
+            } catch { /* Feedback is optional when timer slots are full. */ }
+        }
         query(operation,left.replaceAll("\n",eol).length,result=>{
-            if (context!==active || host()!==ws || !valid()) return;
+            if (!current()) return;
+            loading=false;
             if (!result.length) {
                 dismiss();
                 if (manual) ws.status("No results");
@@ -99,7 +111,7 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
             if (cache.length>6) cache.pop();
             items=result;
             filter();
-        });
+        },current);
     }
     function changed() {
         if (!editor.visible || editor!==host()?.owner.activeControl) {dismiss();return;}
@@ -180,8 +192,16 @@ export function completion(editor:SourceEditor,host:()=>Workspace|undefined,file
     const paint=editor.onPaint!;
     editor.onPaint=e=>{
         paint(e);
-        if (!valid() || !matches.length || !e.focused) return;
+        if (!valid() || !e.focused || (!loading && !matches.length)) return;
         const caret=editor.caretRect();
+        if (loading) {
+            const w=Math.min(172,e.width),x=Math.max(0,Math.min(caret.x,e.width-w));
+            const y=caret.y+caret.height+footer<=e.height?caret.y+caret.height:caret.y-footer;
+            const g=e.graphics.viewport(x,y,w,footer);
+            g.fillRect(0,0,w,footer,0x1d2b40);
+            g.text(6,16,"Loading suggestions…",ink,14);
+            return;
+        }
         const below=e.height-caret.y-caret.height;
         const up=below<Math.min(6,matches.length)*row+footer && caret.y>below;
         const room=up?caret.y:below;

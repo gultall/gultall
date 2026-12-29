@@ -57,7 +57,9 @@ check(!disk.has(second) && !disk.has("forms/Form2.ts") && !disk.has(unit));
 check(disk.get("main.ts")===original);
 
 let owner,handle=0;
+const requests=[];
 globalThis.Application={peer(form){owner=form;return ++handle;},dispose(){},timer(){},
+    request(peer,line){requests.push(JSON.parse(line.slice(1)));},
     loadPreferences:()=>"{}",savePreferences(){}};
 globalThis.NativeWindow={
     open:()=>handle,close(){},placement:()=>[0,0,780,510],updateDisplay(){},invalidate(){},focus(){},
@@ -91,6 +93,7 @@ function key(code,ctrl=false,shift=false) {
 }
 const surface=owner.controls.find(c=>c.id===40);
 check(handle===1 && surface.visible);
+check(requests.length===1 && requests[0].op==="warm" && requests[0].path==="main.ts");
 key(88);
 check(!surface.visible);
 {

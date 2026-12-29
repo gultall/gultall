@@ -48,7 +48,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     // The analysis pipe is sequential. While occupied, retain only the newest
     // request. Its snapshot must be captured before further typing.
     let pending:(()=>void)|undefined;
-    function send(request:string,reply:(error:number,data:string)=>void) {
+    function send(request:string,reply:(error:number,data:string)=>void,failed?:(error:unknown)=>void) {
         const ws=host()!;
         function start() {
             waiting=true;
@@ -62,28 +62,54 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
                 });
             } catch (e) {
                 waiting=false;
-                ws.status(String(e));
+                if (failed) failed(e); else ws.status(String(e));
             }
         }
         if (waiting) pending=start;
         else start();
     }
-    function suggest(op:string,point:number,receive:(items:Suggestion[])=>void) {
+    function warm(file:string) {
+        const ws=host();
+        // The initial view can already be asking for compatible handlers.
+        // Any such request also prepares the compiler for this project.
+        if (!ws || waiting || typeof Application.request!=="function") return;
+        try {
+            const request={op:"warm",path:file,id:0,version:ws.revision,offset:0,files:compilerFiles(ws.files)};
+            send(JSON.stringify(request),()=>{},()=>{});
+        } catch {
+            // Even if a large snapshot cannot be prepared, let the project
+            // open. Explicit requests report their own errors.
+        }
+    }
+    function suggest(op:string,point:number,receive:(items:Suggestion[])=>void,current:()=>boolean) {
         const ws=host()!,version=ws.revision,id=++serial;
-        send(JSON.stringify({op,path,id,version,offset:point,files:compilerFiles(ws.files)}),(error,data)=>{
-            if (!path || ws!==host()) return;
+        const request=JSON.stringify({op,path,id,version,offset:point,files:compilerFiles(ws.files)});
+        let retried=false;
+        function fail(error:unknown) {
+            if (!current()) return;
+            receive([]);
+            ws.status(String(error));
+        }
+        function transport(error:unknown) {
+            if (!current()) return;
+            // A lost pipe restarts on the next request. Replay the captured
+            // snapshot once, even if more letters of the prefix arrived.
+            if (retried) return fail(error);
+            retried=true;
+            send(request,reply,fail);
+        }
+        function reply(error:number,data:string) {
+            if (!current()) return;
+            if (error) return transport(Error("Language service unavailable ("+error+")"));
             try {
-                if (error) throw Error("Language service unavailable ("+error+")");
                 const r=JSON.parse(data);
                 if (r.id!==id || r.version!==version || r.error) throw Error(r.error??"Unexpected reply");
                 receive(r.items??[]);
-            } catch (e) {
-                if (serial===id) ws.status(String(e));
-            }
-        });
+            } catch (e) {fail(e);}
+        }
+        send(request,reply,transport);
     }
     const hints=completion(editor,host,()=>path,suggest);
-    let warmed=false;
     function remember() {
         if (path) states.set(path,[editor.selectionAnchor,editor.selectionCaret,editor.topLine,editor.leftOffset]);
     }
@@ -166,10 +192,6 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         const id=ws.selectedControl?.();
         objects.selectedIndex=Math.max(0,listed.findIndex(o=>o.id===id));
         listEvents();
-        if (!warmed && typeof Application.request==="function") {
-            warmed=true;
-            suggest("warm",0,()=>{});
-        }
     }
     function focus() { editor.focus(); }
     function restoreCaret(file:string,position:number) {
@@ -390,5 +412,5 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
                 } catch (e) {ws.showError(String(e));}
             });
     }
-    return {controls,layout,open,hide,focus,inspectHandlers,renameControl,restoreCaret,diagnostics,shortcuts,renameAsset,reset(){hide();hints.clear();states.clear();editor.text="";}};
+    return {controls,layout,warm,open,hide,focus,inspectHandlers,renameControl,restoreCaret,diagnostics,shortcuts,renameAsset,reset(){hide();hints.clear();states.clear();editor.text="";}};
 }

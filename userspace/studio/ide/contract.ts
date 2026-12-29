@@ -37,6 +37,7 @@ export interface Workspace {
 
 export type EventChoice={name:string;events:string[];offset:number};
 export interface CodeEditor {
+    warm(file:string):void;
     inspectHandlers(item:Component|Design,receive:(choices:EventChoice[])=>void):void;
     renameControl(item:Component,name:string):void;
     controls:Canvas[];
