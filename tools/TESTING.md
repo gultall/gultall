@@ -73,11 +73,14 @@ the controller can enumerate another mouse. The second scenario times out
 a boot read and checks that another command can write after BOT reset.
 The cold boot case connects the external disk behind a hub before power-on
 and copies a file to the boot drive. Use a fresh directory for each run.
+The slow scan case throttles a second disk and checks that mouse reports
+arrive between reads of its partition table, before disk publication.
 The two timeout tests deliberately fail disk I/O and can take several
 minutes under TCG.
 
 ```sh
 just test usb-progress --image build/gultall-system.img --output build/usb-progress --accel tcg
+just test usb-progress --slow-scan --image build/gultall-system.img --output build/usb-scan --accel tcg
 just test usb-progress --cold --image build/gultall-system.img --output build/usb-cold --accel tcg
 just test usb-progress --read-reset --image build/gultall-system.img --output build/usb-reset --accel tcg
 ```

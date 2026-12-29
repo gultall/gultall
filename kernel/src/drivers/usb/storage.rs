@@ -31,6 +31,8 @@ pub(super) struct Online {
     root: Option<Root>,
     #[cfg(not(feature = "qualification"))]
     attachments: Option<crate::heap::Owned<Attached>>,
+    #[cfg(not(feature = "qualification"))]
+    probes: Option<crate::heap::Owned<hotplug::ProbeJob>>,
 }
 
 struct Root {
@@ -178,6 +180,8 @@ impl Storage {
                 root,
                 #[cfg(not(feature = "qualification"))]
                 attachments: None,
+                #[cfg(not(feature = "qualification"))]
+                probes: None,
             })),
             #[cfg(not(feature = "qualification"))]
             suspend_wake: crate::sync::Lock::new(SuspendWake {

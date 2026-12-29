@@ -83,16 +83,26 @@ impl Storage {
                 online.root.as_ref().and_then(|root| root.hub),
             )
         };
-        let mut worker = Shared::new(Worker {
-            storage: self,
-            function,
-            primary,
-            namespace: crate::filesystem::context()?.namespace,
-            ports,
-            roots: [Owned::array_init(|| None)?, Owned::array_init(|| None)?],
-            published: None,
-            address_busy: core::cell::Cell::new(false),
-        })?;
+        let media = Shared::new((
+            MediaWorker {
+                storage: self,
+                function,
+                primary,
+                namespace: crate::filesystem::context()?.namespace,
+                published: None,
+            },
+            TaskDeadline::new()?,
+        ))?;
+        let mut worker = Shared::new((
+            Worker {
+                storage: self,
+                function,
+                ports,
+                roots: [Owned::array_init(|| None)?, Owned::array_init(|| None)?],
+                address_busy: core::cell::Cell::new(false),
+            },
+            TaskDeadline::new()?,
+        ))?;
         if let Some(parent) = boot_hub
             && let Binding::Hub(hub) = parent.binding()
         {
@@ -102,13 +112,26 @@ impl Storage {
             connection.port = Some(parent);
             connection.hub = Some(HubState::new(hub)?);
             connection.observed = true;
-            *worker.root_entry(parent.number) = Some(Shared::new(connection)?);
+            *worker.0.root_entry(parent.number) = Some(Shared::new(connection)?);
         }
         let token = worker.as_ptr() as u64;
         let task = crate::task::construct_worker_with_argument(run as *const () as u64, token)?;
+
+        let media_task = crate::task::construct_worker_with_argument(
+            run_media as *const () as u64,
+            media.as_ptr() as u64,
+        )
+        .inspect_err(|_| {
+            // SAFETY: neither task has been published. We still own both arguments.
+            unsafe { crate::task::discard(task) };
+        })?;
         core::mem::forget(worker);
-        // SAFETY: the worker is unpublished and owns the retained argument.
-        unsafe { crate::task::publish_worker(task) };
+        core::mem::forget(media);
+        // SAFETY: each private task receives its own retained argument.
+        unsafe {
+            crate::task::publish_worker(task);
+            crate::task::publish_worker(media_task);
+        }
         Ok(())
     }
 
@@ -299,7 +322,39 @@ struct Connection {
     reset: Option<PortReset>,
     input: Option<Shared<InputDevice>>,
     hub: Option<Shared<HubState>>,
-    probe: Option<StorageProbe>,
+    probing: bool,
+}
+
+// One job per unbound storage slot, protected by the controller gate.
+// Only the media worker can transition Ready -> Polling. Removal unlinks
+// the job before disabling the slot. A replacement starts in Ready.
+pub(super) struct ProbeJob {
+    port: Port,
+    state: ProbeState,
+    next: Option<Owned<Self>>,
+}
+
+enum ProbeState {
+    Ready(StorageProbe),
+    Polling,
+    Failed,
+}
+
+impl Online {
+    fn probe_job(&mut self, path: Path) -> &mut Option<Owned<ProbeJob>> {
+        let mut job = &mut self.probes;
+        while job.as_ref().is_some_and(|entry| entry.port.path != path) {
+            job = &mut job.as_mut().unwrap().next;
+        }
+        job
+    }
+
+    fn remove_probe(&mut self, path: Path) {
+        let at = self.probe_job(path);
+        if let Some(mut job) = at.take() {
+            *at = job.next.take();
+        }
+    }
 }
 
 struct StorageProbe {
@@ -318,7 +373,7 @@ impl Connection {
             reset: None,
             input: None,
             hub: None,
-            probe: None,
+            probing: false,
         }
     }
 
@@ -330,7 +385,7 @@ impl Connection {
                 .is_some_and(|hub| hub.children.iter().any(Self::resetting))
     }
 
-    fn bind(&mut self, port: Port) -> Result<(), Error> {
+    fn bind(&mut self, port: Port, online: &mut Online) -> Result<(), Error> {
         let port = port.watch_connection();
         self.port = Some(port);
         match port.binding() {
@@ -341,11 +396,18 @@ impl Connection {
                 self.hub = Some(HubState::new(hub)?);
             }
             Binding::BulkStorage(_) | Binding::Uas(_) => {
-                self.probe = Some(StorageProbe {
-                    scsi: bot::Probe::default(),
-                    deadline: crate::process::now().saturating_add(STORAGE_PROBE_TIMEOUT_NS),
-                    next_poll: 0,
-                });
+                let mut job = Owned::new(ProbeJob {
+                    port,
+                    state: ProbeState::Ready(StorageProbe {
+                        scsi: bot::Probe::default(),
+                        deadline: 0,
+                        next_poll: 0,
+                    }),
+                    next: None,
+                })?;
+                job.next = online.probes.take();
+                online.probes = Some(job);
+                self.probing = true;
             }
         }
         Ok(())
@@ -356,7 +418,14 @@ impl Connection {
     // with no transport already gave up its slot, which may be reused.
     fn unpublish(&mut self, admin: &mut Management<'_>) {
         self.reset = None;
-        self.probe = None;
+        if self.probing {
+            admin
+                .live_mut()
+                .as_mut()
+                .unwrap()
+                .remove_probe(self.port.unwrap().path);
+            self.probing = false;
+        }
         if let Some(hub) = &mut self.hub {
             for child in &mut hub.children {
                 child.unpublish(admin);
@@ -428,14 +497,19 @@ impl From<Error> for ServiceError {
 // Split the eight-bit root-port index across allocations that fit a page.
 type RootGroup = [Option<Shared<Connection>>; 128];
 
-struct Worker {
+struct MediaWorker {
     function: Function,
     primary: bool,
     storage: &'static Storage,
     namespace: &'static crate::vfs::Namespace,
+    published: Option<Owned<Publication>>,
+}
+
+struct Worker {
+    function: Function,
+    storage: &'static Storage,
     ports: [bool; 256],
     roots: [Owned<RootGroup>; 2],
-    published: Option<Owned<Publication>>,
     // Private to this worker. Serialize use of USB address zero across
     // root ports and hubs without holding the controller gate between ticks.
     address_busy: core::cell::Cell<bool>,
@@ -510,7 +584,9 @@ impl Worker {
                 };
                 match outcome {
                     EnumerateOutcome::Bound(port) => {
-                        if let Err(error) = connection.bind(port) {
+                        if let Err(error) =
+                            connection.bind(port, online.live_mut().as_mut().unwrap())
+                        {
                             connection.disable(&mut online)?;
                             return Err(error);
                         }
@@ -644,7 +720,7 @@ impl Worker {
             };
             match outcome {
                 EnumerateOutcome::Bound(port) => {
-                    if let Err(error) = connection.bind(port) {
+                    if let Err(error) = connection.bind(port, online.live_mut().as_mut().unwrap()) {
                         if let Err(retire_error) = connection.disable(online) {
                             return Err(HubFault::Controller(retire_error));
                         }
@@ -757,61 +833,6 @@ impl Worker {
         }
     }
 
-    fn service_storage(&self, connection: &mut Connection, timer: &TaskDeadline, now: u64) {
-        let Some(probe) = &mut connection.probe else {
-            return;
-        };
-        if now < probe.next_poll {
-            return;
-        }
-        let port = connection.port.unwrap();
-        let mut live = self.storage.online.cleanup();
-        if live.is_none() {
-            return;
-        }
-        let poll = if now >= probe.deadline {
-            Err(Error::Timeout)
-        } else {
-            // Only this worker can retire or publish this unbound slot.
-            let mut pipe = crate::usb::xhci::Pipe::runtime(&self.storage.online, live, port, timer);
-            let result = probe.scsi.poll(&mut pipe);
-            if result.is_err() {
-                let _ = pipe.mask_failed();
-            }
-            live = pipe.finish();
-            result
-        };
-        let Some(online) = live.as_mut() else {
-            return;
-        };
-        let result = match poll {
-            Ok(Some(disk)) => self.storage.attach_disk(online, port, disk),
-            Ok(None) => {
-                if probe.next_poll == 0 {
-                    crate::klog::public!(
-                        "USB storage port {}: waiting for disk readiness",
-                        port.path
-                    );
-                }
-                probe.next_poll = crate::process::now().saturating_add(PORT_POLL_NS);
-                return;
-            }
-            Err(error) => Err(error),
-        };
-        connection.probe = None;
-        if let Err(error) = result {
-            crate::klog::public!(
-                "USB storage port {}: disk probe failed ({error:?})",
-                port.path
-            );
-            drop(live);
-            let mut admin = self.storage.manage(timer);
-            if let Err(error) = Self::disable_connection(&mut admin, connection) {
-                self.storage.stop_failed_host(admin.live_mut(), error);
-            }
-        }
-    }
-
     fn service_hub(&self, connection: &mut Connection, timer: &TaskDeadline, now: u64) -> bool {
         let Some(state) = connection.hub.as_ref() else {
             return false;
@@ -913,8 +934,90 @@ impl Worker {
         if connection.hub.is_some() {
             return self.service_hub(connection, timer, now);
         }
-        self.service_storage(connection, timer, now);
+
+        if connection.probing {
+            let mut live = self.storage.online.cleanup();
+            let Some(online) = live.as_mut() else {
+                return false;
+            };
+            let path = connection.port.unwrap().path;
+            match online.probe_job(path).as_ref().map(|job| &job.state) {
+                Some(ProbeState::Failed) => {
+                    drop(live);
+                    self.retire_failed(connection, timer);
+                }
+                None => connection.probing = false,
+                _ => {}
+            }
+            return false;
+        }
         self.service_input(connection, timer)
+    }
+}
+
+impl MediaWorker {
+    fn poll_probe(&self, timer: &TaskDeadline, after: Path) -> Option<Path> {
+        let mut live = self.storage.online.cleanup();
+        let online = live.as_mut()?;
+        let now = crate::process::now();
+        let path = core::iter::successors(online.probes.as_deref(), |job| job.next.as_deref())
+            .filter(|job| {
+                job.port.path > after
+                    && matches!(&job.state, ProbeState::Ready(probe) if now >= probe.next_poll)
+            })
+            .map(|job| job.port.path)
+            .min()?;
+        let job = online.probe_job(path).as_mut().unwrap();
+        let port = job.port;
+        let ProbeState::Ready(mut probe) = core::mem::replace(&mut job.state, ProbeState::Polling)
+        else {
+            unreachable!()
+        };
+        if probe.next_poll == 0 {
+            probe.deadline = now.saturating_add(STORAGE_PROBE_TIMEOUT_NS);
+        }
+        let poll = if now >= probe.deadline {
+            Err(Error::Timeout)
+        } else {
+            let mut pipe = crate::usb::xhci::Pipe::runtime(&self.storage.online, live, port, timer);
+            let result = probe.scsi.poll(&mut pipe);
+            if result.is_err() {
+                let _ = pipe.mask_failed();
+            }
+            live = pipe.finish();
+            result
+        };
+        let online = live.as_mut()?;
+        // The single media worker cannot have started a replacement job.
+        if !online
+            .probe_job(path)
+            .as_ref()
+            .is_some_and(|job| matches!(job.state, ProbeState::Polling))
+        {
+            return Some(path);
+        }
+        match poll {
+            Ok(None) => {
+                if probe.next_poll == 0 {
+                    crate::klog::public!("USB storage port {}: waiting for disk readiness", path);
+                }
+                probe.next_poll = crate::process::now().saturating_add(PORT_POLL_NS);
+                online.probe_job(path).as_mut().unwrap().state = ProbeState::Ready(probe);
+            }
+            result => match result
+                .and_then(|disk| self.storage.attach_disk(online, port, disk.unwrap()))
+            {
+                Ok(()) => online.remove_probe(path),
+                Err(error) => {
+                    crate::klog::public!(
+                        "USB storage port {}: disk probe failed ({error:?})",
+                        path
+                    );
+                    online.probe_job(path).as_mut().unwrap().state = ProbeState::Failed;
+                }
+            },
+        }
+        Some(path)
     }
 
     fn reconcile_publications(&mut self) {
@@ -986,8 +1089,9 @@ impl Worker {
 
 extern "C" fn run(argument: u64) -> ! {
     // SAFETY: publication transfers one retained Shared argument to this task.
-    let mut worker = unsafe { Shared::<Worker>::from_ptr(argument as *mut _) };
-    if let Ok(timer) = TaskDeadline::new() {
+    let mut context = unsafe { Shared::<(Worker, TaskDeadline)>::from_ptr(argument as *mut _) };
+    {
+        let (worker, timer) = &mut *context;
         let mut next_port_poll = 0;
         loop {
             let now = crate::process::now();
@@ -1012,11 +1116,10 @@ extern "C" fn run(argument: u64) -> ! {
                 };
                 for port in 1..=u8::MAX {
                     if worker.ports[usize::from(port)] {
-                        worker.refresh_root(port, &timer);
+                        worker.refresh_root(port, timer);
                     }
                 }
-                worker.reconcile_publications();
-                if !active && worker.published.is_none() {
+                if !active {
                     break;
                 }
                 next_port_poll = crate::process::now().saturating_add(PORT_POLL_NS);
@@ -1028,10 +1131,10 @@ extern "C" fn run(argument: u64) -> ! {
                         !conn.observed && (conn.reset.is_some() || conn.retries == 0)
                     })
                 {
-                    worker.refresh_root((group * 128 + index) as u8, &timer);
+                    worker.refresh_root((group * 128 + index) as u8, timer);
                 }
                 if let Some(mut connection) = worker.roots[group][index].take() {
-                    if worker.service(&mut connection, &timer, now) {
+                    if worker.service(&mut connection, timer, now) {
                         next = next.min(now.saturating_add(HID_POLL_NS));
                     }
                     worker.roots[group][index] = Some(connection);
@@ -1043,6 +1146,28 @@ extern "C" fn run(argument: u64) -> ! {
             timer.park_until(next);
         }
     }
-    drop(worker);
+    drop(context);
+    crate::task::finish_worker()
+}
+
+/// SCSI readiness and partition scans can take a full command timeout.
+/// Keep that latency off the controller's input and topology worker.
+extern "C" fn run_media(argument: u64) -> ! {
+    // SAFETY: publication transfers one retained Shared argument to this task.
+    let mut context =
+        unsafe { Shared::<(MediaWorker, TaskDeadline)>::from_ptr(argument as *mut _) };
+    let (worker, timer) = &mut *context;
+    loop {
+        let mut after = Path { root: 0, route: 0 };
+        while let Some(path) = worker.poll_probe(timer, after) {
+            after = path;
+        }
+        worker.reconcile_publications();
+        if worker.published.is_none() && worker.storage.online.cleanup().is_none() {
+            break;
+        }
+        timer.park_until(crate::process::now().saturating_add(PORT_POLL_NS));
+    }
+    drop(context);
     crate::task::finish_worker()
 }

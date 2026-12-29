@@ -49,6 +49,12 @@ hardware retirement permits slot reuse. An unrelated disk can continue
 transferring data during this interval. A boot disk behind a hub still
 requires a serialized hub status check before I/O.
 
+A separate media worker per controller polls SCSI readiness and reads
+partition tables. These operations can delay discovery of another disk,
+but input delivery and topology changes continue on the hotplug worker.
+Removing a disk unlinks its pending probe before slot teardown. The
+media worker discards any result for a disconnected or replaced disk.
+
 One monotonic deadline covers the whole command, including the BOT command,
 data and status phases. Reads and writes have 30 seconds and cache flushes
 have 60 seconds. Probe and management transfers retain their short limits.

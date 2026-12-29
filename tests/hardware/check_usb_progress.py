@@ -9,6 +9,8 @@ from tests.accounts.check_runas_administrator import command, wait_file
 from tests.boot.check_installer import layout
 from tests.desktop.check_shutdown import system_disk_stats
 from tests.hardware.check_usb_boot import boot, launch_terminal, terminal
+from tests.hardware.check_usb_hid import SEAT, select_mouse
+from tests.kernel.check_keyboard_line import Guest
 from tests.kernel.check_graphics import mouse, read_ppm, rel
 from tests.storage.check_removable_hotplug import media
 
@@ -63,6 +65,40 @@ def read_reset(guest, disk, output, screen):
     assert "FATAL" not in guest.text()
     assert "retired boot slot" not in guest.text()
     print("USB read timeout, BOT reset and subsequent write passed")
+
+
+def slow_scan(image, output, accel):
+    """Check live input between two throttled reads of the partition map."""
+    output.mkdir(parents=True)
+    disk = output / "system.img"
+    shutil.copyfile(image, disk)
+    other = media(output, "slow")
+    options = ["-no-shutdown", "-vga", "none", "-device", "VGA,id=display1",
+               "-drive", f"if=none,id=other,format=raw,file={other},throttling.bps-read=4096"]
+    with Guest(4, "guest", root=output, system_image=disk, ram=1024, accel=accel,
+               debug_exit=False, text_profile=True, system_usb=True, allow_reboot=True,
+               system_usb_port=1, extra_options=options) as guest:
+        guest.wait("init: desktop ready", timeout=60)
+        guest.qmp("device_add", {"driver": "usb-mouse", "bus": "xhci.0",
+                                 "id": "test-mouse", "port": "4"})
+        guest.wait(SEAT)
+        select_mouse(guest)
+        mouse(guest, rel("x", 1))
+        guest.wait("USB HID stats:")
+        before = guest.text()
+        guest.qmp("device_add", {"driver": "usb-storage", "bus": "xhci.0",
+                                 "id": "second", "port": "2", "drive": "other"})
+        read = "opcode=0x28"
+        guest.wait(read, count=before.count(read) + 1, timeout=15)
+        for i in range(48):
+            mouse(guest, rel("x", 1 if i % 2 else -1))
+            time.sleep(.015)
+        published = "USB: published removable disk usb2"
+        guest.wait(published, timeout=30)
+        log = guest.text()[len(before):].split(published)[0]
+        batch = re.search(r"USB HID stats:.* n=16 .* loss=0 ", log)
+        assert batch and log.index(read) < batch.start() < log.rindex(read), log
+    print("USB mouse delivered input during a throttled partition scan")
 
 
 def cold_boot(guest, disk, output):
@@ -134,5 +170,9 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--read-reset", action="store_true")
     mode.add_argument("--cold", action="store_true")
+    mode.add_argument("--slow-scan", action="store_true")
     args = parser.parse_args()
-    qualify(args.image.resolve(), args.output.resolve(), args.accel, args.read_reset, args.cold)
+    if args.slow_scan:
+        slow_scan(args.image.resolve(), args.output.resolve(), args.accel)
+    else:
+        qualify(args.image.resolve(), args.output.resolve(), args.accel, args.read_reset, args.cold)
