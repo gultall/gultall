@@ -20,10 +20,12 @@ globalThis.Rad={
         if (after===null) target.delete(path); else target.set(path,after);
     },
 };
-globalThis.Application={timer(){},exit(){}};
+globalThis.Application={peer:()=>1,dispose(){},timer(){},exit(){}};
 const logo=Uint8Array.fromHex("424d3a000000000000003600000028000000010000000100000001001800"+
     "0000000004000000000000000000000000000000000000000000ff00");
+let receive;
 globalThis.NativeWindow={
+    open(...args){receive=args[5];return 1;},focus(){},invalidate(){},close(){},
     decodeImage(bytes){
         check(new Uint8Array(bytes).toHex()===logo.toHex(),"wrong image data");
         return {width:1,height:1,pixels:Uint8Array.of(255,0,0,255).buffer};
@@ -161,4 +163,18 @@ check(form.button1.text==="Save again" && form.count===2,"shared action");
 form.action1.enabled=false;
 form.onKeyDown(e);
 check(!form.button1.enabled && form.count===2,"shared state");
+form.action1.enabled=true;
+form.show();
+const send=(type,props)=>receive(1,{type,width:form.width,height:form.height,focused:true,...props});
+send("paint",{draw:()=>0});
+form.button1.focus();
+send("keyDown",{code:68,shift:true});
+send("keyDown",{code:28});
+check(form.count===3,"Shift+F10 opens the generated popup");
+const {x,y}=form.button1.bounds;
+send("pointerDown",{x:x+4,y:y+4,code:273});
+send("pointerUp",{x:x+4,y:y+4,code:273});
+send("keyDown",{code:28});
+check(form.count===4,"right-click opens the generated popup");
+form.close();
 print("Resources PASS");
