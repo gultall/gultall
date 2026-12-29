@@ -5,6 +5,8 @@
 #include "qjs_canvas.h"
 #include "ui.h"
 #include <errno.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -358,7 +360,106 @@ static JSValue placement(JSContext *ctx, JSValueConst self, int argc, JSValueCon
     return array;
 }
 
+static JSValue clipboard(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    if (painting)
+        return failure(ctx, -EINVAL);
+    size_t len = 0, capacity = argc ? 0 : 4 * 1024 * 1024;
+    const char *input = argc ? JS_ToCStringLen(ctx, &len, args[0]) : NULL;
+    if (argc && !input)
+        return JS_EXCEPTION;
+    uint8_t *output = capacity ? js_malloc(ctx, capacity) : NULL;
+    if (capacity && !output)
+        return JS_EXCEPTION;
+    int64_t rc = gultall_ui_v2_clipboard(
+        (gultall_ui_span_v1){(const uint8_t *)input, len}, output, capacity);
+    JSValue result = rc < 0 ? failure(ctx, rc) :
+        argc ? JS_UNDEFINED : JS_NewStringLen(ctx, (const char *)output, rc);
+    JS_FreeCString(ctx, input);
+    js_free(ctx, output);
+    return result;
+}
+
+static JSValue home_directory(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    const char *home = getenv("HOME");
+    return JS_NewString(ctx, home && *home ? home : "/");
+}
+
+static JSValue list_directory(JSContext *ctx, const char *path) {
+    DIR *dir = opendir(path);
+    if (!dir)
+        return failure(ctx, -errno);
+    JSValue result = JS_NewArray(ctx);
+    uint32_t index = 0;
+    while (!JS_IsException(result)) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (!entry) {
+            if (errno) {
+                JS_FreeValue(ctx, result);
+                result = failure(ctx, -errno);
+            }
+            break;
+        }
+        const char *name = entry->d_name;
+        if (!strcmp(name, ".") || !strcmp(name, ".."))
+            continue;
+        if (index >= 16384) {
+            JS_FreeValue(ctx, result);
+            result = failure(ctx, -EOVERFLOW);
+            break;
+        }
+        struct stat st;
+        if (fstatat(dirfd(dir), name, &st, 0) < 0)
+            continue;
+        size_t length = strlen(name);
+        char *item = js_malloc(ctx, length + 1);
+        if (!item) {
+            JS_FreeValue(ctx, result);
+            result = JS_EXCEPTION;
+            break;
+        }
+        memcpy(item, name, length);
+        if (S_ISDIR(st.st_mode))
+            item[length++] = '/';
+        JSValue value = JS_NewStringLen(ctx, item, length);
+        js_free(ctx, item);
+        if (JS_IsException(value) || JS_SetPropertyUint32(ctx, result, index++, value) < 0) {
+            JS_FreeValue(ctx, result);
+            result = JS_EXCEPTION;
+        }
+    }
+    closedir(dir);
+    return result;
+}
+
+static JSValue dialog_path(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args,
+                           int list) {
+    if (painting || !argc)
+        return failure(ctx, -EINVAL);
+    size_t len;
+    const char *path = JS_ToCStringLen(ctx, &len, args[0]);
+    if (!path)
+        return JS_EXCEPTION;
+    JSValue result;
+    if (*path != '/' || strlen(path) != len)
+        result = failure(ctx, -EINVAL);
+    else if (list)
+        result = list_directory(ctx, path);
+    else {
+        struct stat st;
+        int kind = stat(path, &st) < 0 ? (errno == ENOENT ? 0 : -1) :
+            S_ISDIR(st.st_mode) ? 2 : S_ISREG(st.st_mode) ? 1 : -1;
+        result = JS_NewInt32(ctx, kind);
+    }
+    JS_FreeCString(ctx, path);
+    return result;
+}
+
 static const JSCFunctionListEntry methods[] = {
+    JS_CFUNC_DEF("clipboard", 0, clipboard),
+    JS_CFUNC_DEF("home", 0, home_directory),
+    JS_CFUNC_MAGIC_DEF("directory", 1, dialog_path, 1),
+    JS_CFUNC_MAGIC_DEF("pathKind", 1, dialog_path, 0),
     JS_CFUNC_DEF("placement", 1, placement),
     JS_CFUNC_MAGIC_DEF("open", 6, create, 0),
     JS_CFUNC_MAGIC_DEF("message", 7, create, 1),

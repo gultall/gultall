@@ -82,6 +82,8 @@ static JSValue compile(JSContext *ctx, const char *name, Loader *loader, bool ma
     const int flags = JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY;
     JSValue module;
     const char *system = NULL;
+    if (!strcmp(name, "gultall/clipboard")) system = "/usr/share/gultall/clipboard.js";
+    if (!strcmp(name, "gultall/dialogs")) system = "/usr/share/gultall/dialogs.js";
     if (!strcmp(name, "gultall/ui")) system = "/usr/share/gultall/ui.js";
     if (!strcmp(name, "gultall/forms")) system = "/usr/share/gultall/forms.js";
     if (!strcmp(name, "gultall/graphics")) system = "/usr/share/gultall/graphics.js";
