@@ -610,3 +610,20 @@ fn excess_events_fail_the_parked_request_and_clear_on_retirement() {
     queue.resume(fresh).unwrap();
     assert_eq!(queue.pop(), None);
 }
+
+#[test]
+fn reset_completion_requires_a_full_recovery_interval_without_a_second_change() {
+    let mut reset = ownership::PortReset::start(true, 500_000_000);
+    assert!(!reset.poll(10_000_000, |_| false).unwrap());
+    assert!(!reset.poll(500_000_000, |warm| warm).unwrap());
+    // The worker has acknowledged the change. Polling must leave it alone.
+    assert!(!reset.poll(509_999_999, |_| unreachable!()).unwrap());
+    assert!(reset.poll(510_000_000, |_| unreachable!()).unwrap());
+}
+
+#[test]
+fn reset_polling_does_not_extend_the_deadline() {
+    let mut reset = ownership::PortReset::start(false, 500_000_000);
+    assert!(!reset.poll(499_999_999, |warm| warm).unwrap());
+    assert_eq!(reset.poll(500_000_000, |_| false), Err(Error::Timeout));
+}

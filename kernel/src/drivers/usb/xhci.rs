@@ -3,7 +3,7 @@
 mod streams;
 pub(super) use streams::Request as UasRequest;
 
-use super::bot::Bulk;
+use super::{bot::Bulk, ownership::PortReset};
 use crate::{
     clock,
     dma::{Access, Domain, Page},
@@ -1235,7 +1235,12 @@ impl Controller {
         Ok((1..=u8::MAX).filter(move |&port| connected[usize::from(port)]))
     }
 
-    fn prepare_port(&self, port: u8) -> Result<(Protocol, u8), Error> {
+    fn prepare_port(
+        &self,
+        port: u8,
+        pending: &mut Option<PortReset>,
+    ) -> Result<Option<(Protocol, u8)>, Error> {
+        let prior = pending.take();
         let protocol = self.layout.protocols[usize::from(port)].ok_or(Error::Unsupported)?;
         let io = self.layout.regs;
         let reg = self.port_register(port);
@@ -1243,45 +1248,58 @@ impl Controller {
         if status & PORT_CONNECTED == 0 {
             return Err(Error::Unsupported);
         }
-        // Always reset before addressing, including SuperSpeed root ports.
-        // A USB 3 device or hub released after boot scanning (Disable Slot)
-        // retains its prior address until a Hot Reset (or Warm Reset if not
-        // yet enabled) returns it to the Default state.
-        let warm = protocol.superspeed && status & PORT_ENABLED == 0;
-        let reset_bit = if warm { PORT_WARM_RESET } else { PORT_RESET };
-        let reset_change = if warm {
-            PORT_WARM_RESET_CHANGE | PORT_RESET_CHANGE
-        } else {
-            PORT_RESET_CHANGE
-        };
-        // Clear stale reset-change bits before asserting reset so completion
-        // checks cannot observe a prior reset on an already-enabled USB 3 port.
-        io.w32(
-            reg,
-            (status & PORT_KEEP) | PORT_RESET_CHANGE | PORT_WARM_RESET_CHANGE,
-        );
-        let status = io.r32(reg);
-        if status & PORT_CONNECTED == 0 {
-            return Err(Error::Unsupported);
-        }
-        io.w32(reg, (status & PORT_KEEP) | reset_bit);
-        until(|| {
+        let Some(mut reset) = prior else {
+            // Always reset before addressing, including SuperSpeed root ports.
+            // A USB 3 device or hub released after boot scanning (Disable Slot)
+            // retains its prior address until a Hot Reset (or Warm Reset if not
+            // yet enabled) returns it to the Default state.
+            let warm = protocol.superspeed && status & PORT_ENABLED == 0;
+            let reset_bit = if warm { PORT_WARM_RESET } else { PORT_RESET };
+            // Clear stale reset-change bits before asserting reset so completion
+            // checks cannot observe a prior reset on an already-enabled USB 3 port.
+            io.w32(
+                reg,
+                (status & PORT_KEEP) | PORT_RESET_CHANGE | PORT_WARM_RESET_CHANGE,
+            );
             let status = io.r32(reg);
-            status & PORT_CONNECTED == 0
-                || (status & PORT_RESET == 0
-                    && status & PORT_ENABLED != 0
-                    && status & reset_change != 0)
+            if status & PORT_CONNECTED == 0 {
+                return Err(Error::Unsupported);
+            }
+            io.w32(reg, (status & PORT_KEEP) | reset_bit);
+
+            *pending = Some(PortReset::start(
+                warm,
+                clock::monotonic_ns()?.saturating_add(1_000_000_000),
+            ));
+            return Ok(None);
+        };
+        let ready = reset.poll(clock::monotonic_ns()?, |warm| {
+            let reset_change = if warm {
+                PORT_WARM_RESET_CHANGE | PORT_RESET_CHANGE
+            } else {
+                PORT_RESET_CHANGE
+            };
+
+            if status & PORT_RESET != 0 || status & PORT_ENABLED == 0 || status & reset_change == 0
+            {
+                return false;
+            }
+            let status = io.r32(reg);
+            let mut clear =
+                status & (PORT_RESET_CHANGE | PORT_WARM_RESET_CHANGE | PORT_LINK_CHANGE);
+            if warm && status & PORT_CONNECTED != 0 {
+                clear |= status & PORT_CONNECTION_CHANGE;
+            }
+            if clear != 0 {
+                io.w32(reg, (status & PORT_KEEP) | clear);
+            }
+
+            true
         })?;
-        let status = io.r32(reg);
-        let mut clear = status & (PORT_RESET_CHANGE | PORT_WARM_RESET_CHANGE | PORT_LINK_CHANGE);
-        if warm && status & PORT_CONNECTED != 0 {
-            clear |= status & PORT_CONNECTION_CHANGE;
+        if !ready {
+            *pending = Some(reset);
+            return Ok(None);
         }
-        if clear != 0 {
-            io.w32(reg, (status & PORT_KEEP) | clear);
-        }
-        // USB requires a 10 ms reset recovery before addressing.
-        boot_delay(10_000_000)?;
         let status = io.r32(reg);
         if status & PORT_CONNECTED == 0 {
             return Err(Error::Unsupported);
@@ -1295,7 +1313,7 @@ impl Controller {
         {
             return Err(Error::Unsupported);
         }
-        Ok((protocol, speed))
+        Ok(Some((protocol, speed)))
     }
 
     fn address_port(&mut self, slot: u8, link: Link, packet: u32) -> Result<(), Error> {
@@ -1811,96 +1829,95 @@ impl Controller {
         parent: Port,
         hub: super::hub::Hub,
         child: u8,
-        timer: Option<&crate::process::TaskDeadline>,
     ) -> Result<super::ownership::EnumerateOutcome<Port>, super::ownership::EnumerateError> {
-        use super::ownership::{EnumerateError, EnumerateOutcome};
-        let Some(path) = parent.path.downstream(child) else {
-            return Ok(EnumerateOutcome::Unsupported);
-        };
-
-        let delay = || match timer {
-            Some(timer) => park_for(timer, 10_000_000),
-            None => boot_delay(10_000_000),
-        };
-        let initial = self
-            .hub_status(parent, child, timer)
-            .map_err(EnumerateError::Hub)?;
-        if initial.connection_changed() || !initial.connected() {
-            crate::klog::public!(
-                "USB hub child {}.{child}: skip initial flags={:#06x} changes={:#06x}",
-                parent.path,
-                initial.flags,
-                initial.changes,
-            );
-            return Ok(EnumerateOutcome::Transient(Error::Invalid));
-        }
-        let link_state = (initial.flags >> 5) & 15;
-        // An inactive or compliance-mode SuperSpeed link needs a warm reset.
-        let reset = if parent.superspeed && matches!(link_state, 6 | 10) {
-            28
-        } else {
-            4
-        };
-        let reset_change = if reset == 28 {
-            (1 << 4) | (1 << 5)
-        } else {
-            1 << 4
-        };
-        self.hub_feature(parent.slot, child, reset, true, timer)
-            .map_err(EnumerateError::Hub)?;
-        let deadline = clock::monotonic_ns()
-            .map_err(EnumerateError::Controller)?
-            .saturating_add(500_000_000);
-        let status = loop {
-            delay().map_err(EnumerateError::Controller)?;
+        let mut pending = None;
+        loop {
             if !self.selective_port_present(parent) {
-                return Ok(EnumerateOutcome::Transient(Error::Invalid));
+                return Ok(super::ownership::EnumerateOutcome::Transient(
+                    Error::Invalid,
+                ));
             }
             let status = self
-                .hub_status(parent, child, timer)
-                .map_err(EnumerateError::Hub)?;
-            if status.connection_changed() || !status.connected() {
-                crate::klog::public!(
-                    "USB hub child {}.{child}: lost during reset flags={:#06x} changes={:#06x}",
-                    parent.path,
-                    status.flags,
-                    status.changes,
-                );
-                return Ok(EnumerateOutcome::Transient(Error::Invalid));
-            }
-            if status.flags & (1 << 4) == 0
-                && status.enabled()
-                && status.changes & reset_change != 0
+                .hub_status(parent, child, None)
+                .map_err(super::ownership::EnumerateError::Hub)?;
+            if let Some(outcome) =
+                self.poll_child(parent, hub, child, status, None, &mut pending)?
             {
-                break status;
+                return Ok(outcome);
             }
-            if clock::monotonic_ns().map_err(EnumerateError::Controller)? >= deadline {
-                crate::klog::public!(
-                    "USB hub child {}.{child}: reset timeout flags={:#06x} changes={:#06x}",
-                    parent.path,
-                    status.flags,
-                    status.changes,
-                );
-                return Ok(EnumerateOutcome::Transient(Error::Timeout));
-            }
-        };
-        self.clear_hub_changes(parent, child, status, timer)
-            .map_err(EnumerateError::Hub)?;
-        delay().map_err(EnumerateError::Controller)?;
-        if !self.selective_port_present(parent) {
-            return Ok(EnumerateOutcome::Transient(Error::Invalid));
+            boot_delay(10_000_000).map_err(super::ownership::EnumerateError::Controller)?;
         }
-        let status = self
-            .hub_status(parent, child, timer)
-            .map_err(EnumerateError::Hub)?;
-        if status.connection_changed() || !status.connected() || !status.enabled() {
+    }
+
+    #[cfg(not(feature = "qualification"))]
+    pub(super) fn poll_child(
+        &mut self,
+        parent: Port,
+        hub: super::hub::Hub,
+        child: u8,
+        status: super::hub::Status,
+        timer: Option<&crate::process::TaskDeadline>,
+        pending: &mut Option<PortReset>,
+    ) -> Result<Option<super::ownership::EnumerateOutcome<Port>>, super::ownership::EnumerateError>
+    {
+        use super::ownership::{EnumerateError, EnumerateOutcome};
+        let Some(path) = parent.path.downstream(child) else {
+            return Ok(Some(EnumerateOutcome::Unsupported));
+        };
+
+        if status.connection_changed() || !status.connected() {
+            crate::klog::public!(
+                "USB hub child {}.{child}: connection changed flags={:#06x} changes={:#06x}",
+                parent.path,
+                status.flags,
+                status.changes,
+            );
+            return Ok(Some(EnumerateOutcome::Transient(Error::Invalid)));
+        }
+
+        let Some(mut phase) = pending.take() else {
+            let link_state = (status.flags >> 5) & 15;
+            // An inactive or compliance-mode SuperSpeed link needs a warm reset.
+            let reset = if parent.superspeed && matches!(link_state, 6 | 10) {
+                28
+            } else {
+                4
+            };
+            self.hub_feature(parent.slot, child, reset, true, timer)
+                .map_err(EnumerateError::Hub)?;
+            let deadline = clock::monotonic_ns()
+                .map_err(EnumerateError::Controller)?
+                .saturating_add(500_000_000);
+
+            *pending = Some(PortReset::start(reset == 28, deadline));
+            return Ok(None);
+        };
+        let waiting = matches!(phase, PortReset::Waiting { .. });
+        let now = clock::monotonic_ns().map_err(EnumerateError::Controller)?;
+        match phase.poll(now, |warm| {
+            let reset_change = if warm { (1 << 4) | (1 << 5) } else { 1 << 4 };
+
+            status.flags & (1 << 4) == 0 && status.enabled() && status.changes & reset_change != 0
+        }) {
+            Err(error) => return Ok(Some(EnumerateOutcome::Transient(error))),
+            Ok(false) => {
+                if waiting && matches!(phase, PortReset::Settling { .. }) {
+                    self.clear_hub_changes(parent, child, status, timer)
+                        .map_err(EnumerateError::Hub)?;
+                }
+                *pending = Some(phase);
+                return Ok(None);
+            }
+            Ok(true) => {}
+        }
+        if !status.enabled() {
             crate::klog::public!(
                 "USB hub child {}.{child}: disabled after reset flags={:#06x} changes={:#06x}",
                 parent.path,
                 status.flags,
                 status.changes,
             );
-            return Ok(EnumerateOutcome::Transient(Error::Invalid));
+            return Ok(Some(EnumerateOutcome::Transient(Error::Invalid)));
         }
         let protocol = self.layout.protocols[usize::from(parent.path.root)]
             .ok_or(EnumerateError::Controller(Error::Invalid))?;
@@ -1921,7 +1938,7 @@ impl Controller {
                 parent.path,
                 status.flags,
             );
-            return Ok(EnumerateOutcome::Unsupported);
+            return Ok(Some(EnumerateOutcome::Unsupported));
         }
         let tt = if hub.high_speed && !parent.superspeed && status.flags & (1 << 10) == 0 {
             u16::from(parent.slot) | (u16::from(child) << 8)
@@ -1933,7 +1950,7 @@ impl Controller {
             speed: speeds.trailing_zeros() as u8,
             tt,
         };
-        self.enumerate_link(link, protocol)
+        self.enumerate_link(link, protocol).map(Some)
     }
 
     #[cfg(not(feature = "qualification"))]
@@ -2254,8 +2271,24 @@ impl Controller {
         &mut self,
         port: u8,
     ) -> Result<super::ownership::EnumerateOutcome<Port>, super::ownership::EnumerateError> {
-        let (protocol, speed) = match self.prepare_port(port) {
-            Ok(link) => link,
+        let mut reset = None;
+        loop {
+            if let Some(outcome) = self.poll_root(port, &mut reset)? {
+                return Ok(outcome);
+            }
+            core::hint::spin_loop();
+        }
+    }
+
+    pub(super) fn poll_root(
+        &mut self,
+        port: u8,
+        reset: &mut Option<PortReset>,
+    ) -> Result<Option<super::ownership::EnumerateOutcome<Port>>, super::ownership::EnumerateError>
+    {
+        let (protocol, speed) = match self.prepare_port(port, reset) {
+            Ok(Some(link)) => link,
+            Ok(None) => return Ok(None),
             Err(error) => {
                 let portsc = self.layout.regs.r32(self.port_register(port));
                 crate::log!("M27 xHCI root port {port} link: {error:?} PORTSC={portsc:#010x}\n");
@@ -2265,11 +2298,11 @@ impl Controller {
                         "USB port {port}: prepare_port failed ({error:?}) PORTSC={portsc:#010x}"
                     );
                 }
-                return Ok(if error == Error::Unsupported {
+                return Ok(Some(if error == Error::Unsupported {
                     super::ownership::EnumerateOutcome::Unsupported
                 } else {
                     super::ownership::EnumerateOutcome::Transient(error)
-                });
+                }));
             }
         };
         let link = Link {
@@ -2280,7 +2313,7 @@ impl Controller {
             speed,
             tt: 0,
         };
-        self.enumerate_link(link, protocol)
+        self.enumerate_link(link, protocol).map(Some)
     }
 
     fn enumerate_link(

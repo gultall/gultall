@@ -255,7 +255,7 @@ impl Storage {
             host.clear_hub_changes(parent, child, status, None)?;
             if status.connected()
                 && let Some(port) = host
-                    .enumerate_child(parent, hub, child, None)
+                    .enumerate_child(parent, hub, child)
                     .map_err(super::ownership::EnumerateError::into_error)?
                     .bound()
             {

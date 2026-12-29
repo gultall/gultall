@@ -252,3 +252,35 @@ impl<T, const N: usize> Completions<T, N> {
         };
     }
 }
+
+/// One reset occupies USB address zero through the post-reset recovery
+/// interval. The worker keeps this state on the connection, never the slot.
+pub(crate) enum PortReset {
+    Waiting { warm: bool, deadline: u64 },
+    Settling { until: u64 },
+}
+
+impl PortReset {
+    pub(crate) fn start(warm: bool, deadline: u64) -> Self {
+        Self::Waiting { warm, deadline }
+    }
+
+    /// Detect the reset change before starting the 10 ms interval.
+    pub(crate) fn poll(
+        &mut self,
+        now: u64,
+        completed: impl FnOnce(bool) -> bool,
+    ) -> Result<bool, Error> {
+        match *self {
+            Self::Waiting { warm, .. } if completed(warm) => {
+                *self = Self::Settling {
+                    until: now.saturating_add(10_000_000),
+                };
+                Ok(false)
+            }
+            Self::Waiting { deadline, .. } if now >= deadline => Err(Error::Timeout),
+            Self::Waiting { .. } => Ok(false),
+            Self::Settling { until } => Ok(now >= until),
+        }
+    }
+}

@@ -14,7 +14,8 @@ use crate::{
         hid,
         hub::{Hub, ROUTED_PORTS},
         ownership::{
-            EnumerateError, EnumerateOutcome, HubFault, HubStepResult, run_gated_hub_step,
+            EnumerateError, EnumerateOutcome, HubFault, HubStepResult, PortReset,
+            run_gated_hub_step,
         },
         xhci::{HID_DEPTH, HID_PACKET, Path, Port},
     },
@@ -90,6 +91,7 @@ impl Storage {
             ports,
             roots: [Owned::array_init(|| None)?, Owned::array_init(|| None)?],
             published: None,
+            address_busy: core::cell::Cell::new(false),
         })?;
         if let Some(parent) = boot_hub
             && let Binding::Hub(hub) = parent.binding()
@@ -305,6 +307,7 @@ struct Connection {
     observed: bool,
     retries: u8,
     debounce_until: u64,
+    reset: Option<PortReset>,
     input: Option<Shared<InputDevice>>,
     hub: Option<Shared<HubState>>,
     probe: Option<StorageProbe>,
@@ -323,10 +326,19 @@ impl Connection {
             observed: false,
             retries: 0,
             debounce_until: 0,
+            reset: None,
             input: None,
             hub: None,
             probe: None,
         }
+    }
+
+    fn resetting(&self) -> bool {
+        self.reset.is_some()
+            || self
+                .hub
+                .as_ref()
+                .is_some_and(|hub| hub.children.iter().any(Self::resetting))
     }
 
     fn bind(&mut self, port: Port) -> Result<(), Error> {
@@ -353,6 +365,7 @@ impl Connection {
     // Caller holds the controller gate. Retain registrations until after
     // the gate is dropped. Children must settle before their parent slot.
     fn disable(&mut self, online: &mut Online) -> Result<(), Error> {
+        self.reset = None;
         self.probe = None;
         if let Some(hub) = &mut self.hub {
             for child in &mut hub.children {
@@ -414,6 +427,9 @@ struct Worker {
     ports: [bool; 256],
     roots: [Owned<RootGroup>; 2],
     published: Option<Owned<Publication>>,
+    // Private to this worker. Serialize use of USB address zero across
+    // root ports and hubs without holding the controller gate between ticks.
+    address_busy: core::cell::Cell<bool>,
 }
 
 impl Worker {
@@ -428,7 +444,8 @@ impl Worker {
             route: 0,
         };
         let storage = self.storage;
-        let root = self.root_entry(number);
+        let index = usize::from(number);
+        let root = &mut self.roots[index / 128][index % 128];
         let mut retired = None;
         let mut live = storage.online.cleanup();
         let Some(online) = live.as_mut() else {
@@ -455,27 +472,32 @@ impl Worker {
             return;
         }
         let result = (|| {
-            let prior_retries = if connected && !changed {
-                root.as_ref().map_or(0, |conn| conn.retries)
-            } else {
-                0
-            };
-            retired = root.take();
-            if let Some(connection) = &mut retired {
-                connection.disable(online)?;
-            }
-            online.host.forget_subtree(path);
-            if changed {
-                online.host.acknowledge_connection(number);
+            if changed || !connected {
+                retired = root.take();
+                if let Some(connection) = &mut retired {
+                    connection.disable(online)?;
+                }
+                online.host.forget_subtree(path);
+                if changed {
+                    online.host.acknowledge_connection(number);
+                }
             }
             if connected {
-                let connection = root.insert(Shared::new(Connection::empty())?);
-                connection.retries = prior_retries;
-                match online
+                let connection = match root {
+                    Some(conn) => conn,
+                    None => root.insert(Shared::new(Connection::empty())?),
+                };
+                if connection.reset.is_none() && self.address_busy.replace(true) {
+                    return Ok(());
+                }
+                let Some(outcome) = online
                     .host
-                    .enumerate(number)
+                    .poll_root(number, &mut connection.reset)
                     .map_err(EnumerateError::into_error)?
-                {
+                else {
+                    return Ok(());
+                };
+                match outcome {
                     EnumerateOutcome::Bound(port) => {
                         if let Err(error) = connection.bind(port) {
                             connection.disable(online)?;
@@ -575,8 +597,11 @@ impl Worker {
             online.host.forget_subtree(path);
         }
         let host = &mut online.host;
-        host.clear_hub_changes(parent, child, status, Some(timer))
-            .map_err(HubFault::Hub)?;
+        // The reset poll owns the change bits until completion.
+        if connection.reset.is_none() {
+            host.clear_hub_changes(parent, child, status, Some(timer))
+                .map_err(HubFault::Hub)?;
+        }
         if status.connected() && !connection.observed {
             let now = crate::clock::monotonic_ns().map_err(HubFault::Controller)?;
             if connection.debounce_until == 0 {
@@ -585,10 +610,25 @@ impl Worker {
             if now < connection.debounce_until {
                 return Ok(false);
             }
-            match host
-                .enumerate_child(parent, hub, child, Some(timer))
+            if connection.reset.is_none() && self.address_busy.replace(true) {
+                connection.debounce_until = now.saturating_add(10_000_000);
+                return Ok(false);
+            }
+            let Some(outcome) = host
+                .poll_child(
+                    parent,
+                    hub,
+                    child,
+                    status,
+                    Some(timer),
+                    &mut connection.reset,
+                )
                 .map_err(HubFault::from)?
-            {
+            else {
+                connection.debounce_until = crate::process::now().saturating_add(10_000_000);
+                return Ok(false);
+            };
+            match outcome {
                 EnumerateOutcome::Bound(port) => {
                     if let Err(error) = connection.bind(port) {
                         if let Err(retire_error) = connection.disable(online) {
@@ -932,7 +972,18 @@ extern "C" fn run(argument: u64) -> ! {
         let mut next_port_poll = 0;
         loop {
             let now = crate::process::now();
-            if now >= next_port_poll {
+            // A disconnect or hub retirement drops its reset with the
+            // connection. Recompute ownership before scheduling new work.
+            if worker.address_busy.get() {
+                worker.address_busy.set(
+                    worker
+                        .roots
+                        .iter()
+                        .any(|group| group.iter().flatten().any(|conn| conn.resetting())),
+                );
+            }
+            let scan = now >= next_port_poll;
+            if scan {
                 let active = {
                     let mut live = worker.storage.online.cleanup();
                     live.as_mut().is_some_and(|online| {
@@ -953,12 +1004,22 @@ extern "C" fn run(argument: u64) -> ! {
             }
             let mut next = next_port_poll;
             for (group, index) in (1..=usize::from(u8::MAX)).map(|i| (i / 128, i % 128)) {
+                if !scan
+                    && worker.roots[group][index].as_ref().is_some_and(|conn| {
+                        !conn.observed && (conn.reset.is_some() || conn.retries == 0)
+                    })
+                {
+                    worker.refresh_root((group * 128 + index) as u8);
+                }
                 if let Some(mut connection) = worker.roots[group][index].take() {
                     if worker.service(&mut connection, &timer, now) {
                         next = next.min(now.saturating_add(HID_POLL_NS));
                     }
                     worker.roots[group][index] = Some(connection);
                 }
+            }
+            if worker.address_busy.get() {
+                next = next.min(now.saturating_add(HID_POLL_NS));
             }
             timer.park_until(next);
         }
