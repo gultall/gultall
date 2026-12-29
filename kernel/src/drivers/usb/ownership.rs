@@ -284,3 +284,60 @@ impl PortReset {
         }
     }
 }
+
+/// One management operation at a time owns the command ring and shared
+/// control data page. Every event consumer forwards its completion here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Destination {
+    Command(u64),
+    Control(u8),
+}
+
+pub(crate) struct ManagementInbox<T> {
+    target: Option<Destination>,
+    event: Option<T>,
+    failed: bool,
+}
+
+impl<T> ManagementInbox<T> {
+    pub(crate) fn new() -> Self {
+        Self {
+            target: None,
+            event: None,
+            failed: false,
+        }
+    }
+
+    pub(crate) fn begin(&mut self, target: Destination) -> Result<(), Error> {
+        if self.failed || self.target.is_some() {
+            return Err(Error::Invalid);
+        }
+        self.target = Some(target);
+        Ok(())
+    }
+
+    pub(crate) fn route(&mut self, destination: Destination, event: T) {
+        if self.target == Some(destination) && self.event.is_none() {
+            self.event = Some(event);
+        } else if matches!(destination, Destination::Command(_)) {
+            // A stale, duplicate or mismatched command implies lost ring ownership.
+            self.failed = true;
+        }
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.target.is_some()
+    }
+
+    pub(crate) fn ready(&self) -> bool {
+        self.event.is_some() || self.failed
+    }
+
+    pub(crate) fn finish(&mut self) -> Option<T> {
+        if matches!(self.target.take(), Some(Destination::Command(_))) && self.event.is_none() {
+            // Never wrap onto a command TRB still owned by hardware.
+            self.failed = true;
+        }
+        self.event.take().filter(|_| !self.failed)
+    }
+}

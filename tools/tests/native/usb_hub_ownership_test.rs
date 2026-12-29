@@ -627,3 +627,35 @@ fn reset_polling_does_not_extend_the_deadline() {
     assert!(!reset.poll(499_999_999, |warm| warm).unwrap());
     assert_eq!(reset.poll(500_000_000, |_| false), Err(Error::Timeout));
 }
+
+#[test]
+fn management_completion_is_delivered_once_even_when_another_consumer_drains_events() {
+    use ownership::{Destination::*, ManagementInbox};
+    let mut inbox = ManagementInbox::new();
+    inbox.begin(Command(0x110)).unwrap();
+    assert!(inbox.begin(Control(2)).is_err());
+    inbox.route(Control(3), 7);
+    assert!(!inbox.ready());
+    inbox.route(Command(0x110), 8);
+    assert!(inbox.ready());
+    assert_eq!(inbox.finish(), Some(8));
+    inbox.begin(Control(2)).unwrap();
+    inbox.route(Control(3), 9);
+    inbox.route(Control(2), 10);
+    assert_eq!(inbox.finish(), Some(10));
+}
+
+#[test]
+fn missing_or_wrong_command_completion_prevents_ring_reuse() {
+    use ownership::{Destination::*, ManagementInbox};
+    for event in [None, Some(Command(0x200))] {
+        let mut inbox = ManagementInbox::new();
+        inbox.begin(Command(0x100)).unwrap();
+        if let Some(event) = event {
+            inbox.route(event, 1);
+        }
+        assert_eq!(inbox.finish(), None);
+        inbox.route(Command(0x100), 2);
+        assert!(inbox.begin(Command(0x100)).is_err());
+    }
+}

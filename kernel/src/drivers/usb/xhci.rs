@@ -3,7 +3,10 @@
 mod streams;
 pub(super) use streams::Request as UasRequest;
 
-use super::{bot::Bulk, ownership::PortReset};
+use super::{
+    bot::Bulk,
+    ownership::{Destination, ManagementInbox, PortReset},
+};
 use crate::{
     clock,
     dma::{Access, Domain, Page},
@@ -569,6 +572,7 @@ impl Prepared {
             input: domain.page(Access::Read)?,
             data: domain.page(Access::Write)?,
             slots,
+            management: ManagementInbox::new(),
             submit: 0,
             dequeue: 0,
             producer: true,
@@ -663,6 +667,7 @@ pub(crate) struct Controller {
     // Control transfers remain synchronous under the controller lock.
     data: Page,
     slots: Slots,
+    management: ManagementInbox<Trb>,
     submit: usize,
     dequeue: usize,
     producer: bool,
@@ -717,7 +722,20 @@ impl Controller {
         loop {
             let event = self.pop_event()?;
             let slot = (event.control >> 24) as u8;
-            if (event.control >> 10) & 63 != TRANSFER_COMPLETE
+            let kind = (event.control >> 10) & 63;
+            if kind == COMMAND_COMPLETE {
+                self.management
+                    .route(Destination::Command(event.parameter), event);
+                continue;
+            }
+            if kind == TRANSFER_COMPLETE
+                && (event.control >> 16) & 31 == 1
+                && self.management.active()
+            {
+                self.management.route(Destination::Control(slot), event);
+                continue;
+            }
+            if kind != TRANSFER_COMPLETE
                 || slot == 0
                 || slot > self.layout.slots
                 || !self.slot_mut(slot).inbox.capture(event)
@@ -783,6 +801,7 @@ impl Controller {
     ) -> Result<Trb, Error> {
         let index = self.submit;
         let expected = self.command.device_addr() + (index * TRB_BYTES) as u64;
+        self.management.begin(Destination::Command(expected))?;
         // Publish the Link first if the command can cause the controller
         // to advance immediately to the last slot.
         if index + 2 == ENTRIES {
@@ -826,7 +845,6 @@ impl Controller {
         watch: Option<u8>,
         target: WaitTarget,
     ) -> Result<Trb, Error> {
-        let mut completion = None;
         let mut disconnected = false;
         let waiting = wait_until(timer, || {
             if !self.port_unchanged(watch) {
@@ -857,12 +875,13 @@ impl Controller {
                     );
                 }
                 if kind != PORT_CHANGE && !retired_transfer && !stopped_transfer {
-                    completion = Some(event);
                     return true;
                 }
             }
-            self.layout.regs.r32(self.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
+            self.management.ready()
+                || self.layout.regs.r32(self.layout.op + 4) & ((1 << 12) | (1 << 2)) != 0
         });
+        let completion = self.management.finish();
         if disconnected {
             return Err(Error::Invalid);
         }
@@ -1504,6 +1523,7 @@ impl Controller {
         watch: Option<u8>,
         setup: Option<[u8; 4]>,
     ) -> Result<usize, Error> {
+        self.management.begin(Destination::Control(slot))?;
         fence(Ordering::Release);
         self.layout.regs.w32(
             self.layout.doorbell + u64::from(slot) * 4,
