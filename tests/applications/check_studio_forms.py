@@ -73,7 +73,13 @@ def verify_palette(guest, disk, out):
     x, y = active_application(screen, (420, 296), "palette")
 
     def resized(dx, dy):
-        screen.see(f"palette-{dx}", lambda im: pixel(im, x+297+dx, y+260+dy) == bytes.fromhex("596980"))
+        # Sample the straight top and bottom rims of the anchored native Done button.
+        cx = x + 296 + dx + 45
+        top = y + 259 + dy
+        screen.see(f"palette-{dx}", lambda im: (
+            pixel(im, cx, top) == bytes.fromhex("8599b0")
+            and pixel(im, cx, top + 25) == bytes.fromhex("536980")
+        ))
 
     resized(0, 0)
     screen.drag(x+422, y+298, x+482, y+338)
