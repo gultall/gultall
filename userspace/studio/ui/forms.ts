@@ -266,10 +266,10 @@ export class Form {
         }
         if (event.type==="paint" && g) {
             const {height,draw}=event;
-            for (const {control:c,bounds:b,clip} of placements) {
+            for (const {control:c,bounds:b,clip,enabled} of placements) {
                 if (!clip.width || !clip.height) continue;
                 // Keep drawing local, even for controls clipped on the leading edge.
-                c.dispatch({type:"paint",width:b.width,height:b.height,focused:this.focused===c,
+                c.dispatch({type:"paint",enabled,width:b.width,height:b.height,focused:this.focused===c,
                     draw:(op,color,x,y,w,h,cx,cy,cw,ch,data)=>{
                         const l=Math.max(b.x+cx,clip.x),t=Math.max(b.y+cy,clip.y);
                         return draw(op,color,b.x+x,b.y+y,op===1?w+b.x:w,op===1?h+b.y:h,

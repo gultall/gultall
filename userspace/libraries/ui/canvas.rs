@@ -194,9 +194,11 @@ unsafe extern "C" fn gultall_ui_v2_draw(id: u64, cmd: *const Draw) -> i64 {
 
 impl Target<'_, '_> {
     unsafe fn draw(&mut self, c: &Draw) -> Result<i64> {
-        if c.op > 9
+        if c.op > 10
             || (matches!(c.op, 5 | 6 | 8 | 9) && !(8..=64).contains(&c.w))
             || c.rgb > 0xffffff
+            || (c.op == 10
+                && (c.rgb & 0xf0 != 0 || (c.rgb >= 256 && !(8..=64).contains(&(c.rgb >> 8)))))
             || c.cw < 0
             || c.ch < 0
             || (c.op != 1 && (c.w < 0 || c.h < 0))
@@ -267,7 +269,7 @@ impl Target<'_, '_> {
             (b.width.min(stride.saturating_sub(b.x)) as i64).min(i64::from(c.cx) + i64::from(c.cw));
         let mut bottom = (b.height.min(p.size.1.saturating_sub(b.y)) as i64)
             .min(i64::from(c.cy) + i64::from(c.ch));
-        if matches!(c.op, 0 | 2) {
+        if matches!(c.op, 0 | 2 | 10) {
             left = left.max(x);
             top = top.max(y);
             right = right.min(x + w);
@@ -353,7 +355,23 @@ impl Target<'_, '_> {
             _ => {
                 let mut surface =
                     Surface::new(&mut p.pixels[index(left, top)..], width, height, stride)?;
-                if let Some(face) = face {
+                if c.op == 10 {
+                    let size = c.rgb >> 8;
+                    ui_font::Button {
+                        primary: c.rgb & 1 != 0,
+                        focused: c.rgb & 2 != 0,
+                        pressed: c.rgb & 4 != 0,
+                        disabled: c.rgb & 8 != 0,
+                    }
+                    .draw_clipped(
+                        &mut surface,
+                        p.font,
+                        (w as usize, h as usize),
+                        rect((left - x) as usize, (top - y) as usize, width, height),
+                        text,
+                        if size == 0 { 15 } else { size },
+                    )?;
+                } else if let Some(face) = face {
                     // Use the same integer advance for every scalar, even
                     // when a missing glyph has a different natural width.
                     let mut pen = x;

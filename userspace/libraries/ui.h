@@ -268,7 +268,12 @@ enum { PUI_FILL, PUI_LINE, PUI_IMAGE, PUI_DRAW_TEXT, PUI_MEASURE,
        PUI_DRAW_ICON,
        /* Fixed cells, width = size in px (8..64), height = 0. One cell
         * per UTF-8 scalar. CELL_WIDTH takes no data and returns pixels. */
-       PUI_CELL_TEXT, PUI_CELL_WIDTH };
+       PUI_CELL_TEXT, PUI_CELL_WIDTH,
+       /* UTF-8 label, full button rectangle. rgb = button state bits
+        * plus optional pixel font size (8..64) shifted left 8. */
+       PUI_DRAW_BUTTON };
+enum { PUI_BUTTON_PRIMARY=1, PUI_BUTTON_FOCUSED=2,
+       PUI_BUTTON_PRESSED=4, PUI_BUTTON_DISABLED=8 };
 typedef struct {
     uint32_t op, rgb;
     int32_t x, y, width, height;

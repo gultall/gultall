@@ -64,6 +64,7 @@ export function choose(shell:Shell,create:boolean) {
     if (recent.items.length) recent.selectedIndex=0;
     const browse=new Button(6,372,220,90,30,"Browse…");
     const accept=new Button(7,266,292,94,32,"Create");
+    accept.primary=true;
     const cancel=new Button(8,368,292,94,32,"Cancel");
     const template=new Button(9,18,101,444,64,"Blank Application");
     template.accessibleName="Blank Application";
