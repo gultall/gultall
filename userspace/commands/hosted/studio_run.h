@@ -3,6 +3,7 @@
 
 #include "launch.h"
 #include "qjs_app.h"
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -13,7 +14,7 @@ static int studio_build(void *opaque, const char *root, const atomic_bool *cance
                         char **data, size_t *length) {
     if (atomic_load(cancelled)) return ECANCELED;
     int fd[2];
-    if (pipe(fd)) return errno;
+    if (pipe2(fd, O_CLOEXEC)) return errno;
     posix_spawn_file_actions_t actions;
     int error = posix_spawn_file_actions_init(&actions);
     if (!error) {

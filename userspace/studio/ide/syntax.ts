@@ -42,15 +42,17 @@ export class SourceEditor extends Memo {
                 return parts;
             });
         }
-        let pos=0;
+        let pos=0,clipped=false;
         const draw=(end:number,color:number)=>{
-            if (end>pos) {
+            if (!clipped && end>pos) {
                 const left=x+g.measureText(text.slice(0,pos),this.fontSize);
                 if (left<this.bounds.width) g.text(left,y,text.slice(pos,end),color,this.fontSize);
+                else clipped=true;
                 pos=end;
             }
         };
         for (const s of this.lines[row]) {
+            if (clipped) break;
             draw(s.start,0xf2f5f9);
             draw(s.end,s.color);
         }
