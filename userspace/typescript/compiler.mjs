@@ -110,6 +110,10 @@ export function openSnapshot(inputs, declaration = false, {appPackage = false} =
     }
     const service = ts.createLanguageService({
         getCompilationSettings: () => ({...options, declaration}),
+        // Every graph change goes through request(edit). SDK libraries
+        // are immutable for the lifetime of this language service. Avoid
+        // rescanning the entire project for each query on the same edit.
+        getProjectVersion: () => String(revision),
         getScriptFileNames: () => [...files.keys()],
         getScriptVersion: path => String(files.get(path)?.version ?? 0),
         getScriptSnapshot(path) {
