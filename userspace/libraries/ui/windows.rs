@@ -360,6 +360,55 @@ extern "C" fn gultall_ui_v2_update_display() -> i64 {
     })
 }
 
+// Use the desktop's text representation, including the managed connection's
+// lifetime checks and deadline. No script runs while the session is borrowed.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gultall_ui_v2_clipboard(
+    input: Span<u8>,
+    output: *mut u8,
+    capacity: usize,
+) -> i64 {
+    use crate::clipboard_client::{self as transport, Action, Job, Response};
+    access(false, |session, _| {
+        let client = &session.peers.first().ok_or(-116)?.window.client;
+        let reading = input.data.is_null();
+        let action = if reading {
+            Action::FetchText(capacity)
+        } else {
+            // SAFETY: the caller supplies a readable span for this call.
+            let text = unsafe { input.utf8()? };
+            let mut item = Buffer::new();
+            transport::append_representation(
+                &mut item,
+                crate::clipboard_wire::TEXT,
+                text.as_bytes(),
+            )?;
+            Action::Publish(item)
+        };
+        let job = Job::start(
+            client.updates.as_ref().ok_or(-5)?.0,
+            client.event_sender(),
+            action,
+        )?;
+        match job.finish() {
+            Ok(Response::Committed) if !reading => Ok(0),
+            Ok(Response::Selected(s)) if reading => {
+                core::str::from_utf8(&s.data).map_err(|_| -84)?;
+                if s.data.len() > capacity || output.is_null() {
+                    return Err(-22);
+                }
+                // SAFETY: caller guarantees capacity writable bytes, distinct
+                // from the transfer's privately allocated representation.
+                unsafe { core::ptr::copy_nonoverlapping(s.data.as_ptr(), output, s.data.len()) };
+                Ok(s.data.len() as i64)
+            }
+            Err(-61 | -95) if reading => Ok(0),
+            Err(e) => Err(e),
+            _ => Err(-5),
+        }
+    })
+}
+
 fn canvas_control(handle: u64, id: u64, capture: Option<bool>) -> i64 {
     access(false, |session, _| {
         let peer = &session.peers[session.index(handle)?];

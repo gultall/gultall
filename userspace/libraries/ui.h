@@ -42,6 +42,10 @@ int64_t gultall_ui_v2_placement(uint64_t handle, uint32_t restore, uint32_t xywh
 int64_t gultall_ui_v2_preferences(gultall_ui_span_v1 home, gultall_ui_span_v1 name,
                                   gultall_ui_span_v1 json, uint8_t *output, size_t capacity);
 
+/* NULL input reads UTF-8 into capacity writable bytes and returns its byte count.
+ * Non-NULL input publishes a readable UTF-8 span. Requires an open v2 window. */
+int64_t gultall_ui_v2_clipboard(gultall_ui_span_v1 input, uint8_t *output, size_t capacity);
+
 typedef struct {
     const gultall_ui_span_v1 *data;
     size_t len;
