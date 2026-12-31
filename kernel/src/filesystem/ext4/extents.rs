@@ -96,6 +96,7 @@ struct Child {
 pub(super) struct AllocationResult {
     pub(super) block: u32,
     pub(super) clear: bool,
+    pub(super) newly_allocated: bool,
     pub(super) sectors: u32,
 }
 
@@ -143,10 +144,11 @@ pub(super) fn materialize(
             );
         }
     }
-    let (block, clear) = update.data.expect("leaf reserves the data block");
+    let (block, clear, newly_allocated) = update.data.expect("leaf reserves the data block");
     Ok(AllocationResult {
         block,
         clear,
+        newly_allocated,
         sectors: update.allocated * 8,
     })
 }
@@ -154,7 +156,7 @@ pub(super) fn materialize(
 struct TreeUpdate {
     preferred: u32,
     logical: u32,
-    data: Option<(u32, bool)>,
+    data: Option<(u32, bool, bool)>,
     allocated: u32,
     seed: u32,
 }
@@ -237,7 +239,7 @@ impl TreeUpdate {
             let prefix = self.logical - ext.logical;
             let block = ext.physical + prefix;
             reader.data_block(block)?;
-            self.data = Some((block, ext.unwritten));
+            self.data = Some((block, ext.unwritten, false));
             if !ext.unwritten {
                 return Ok(None);
             }
@@ -260,7 +262,7 @@ impl TreeUpdate {
             return Ok(Some(edit));
         }
         let block = self.reserve(tx)?;
-        self.data = Some((block, true));
+        self.data = Some((block, true, true));
         let mut single = self.single(block);
         let mut start = at;
         let mut remove = 0;

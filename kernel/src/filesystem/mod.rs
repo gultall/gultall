@@ -31,6 +31,7 @@ const QUARANTINE: u64 = 256;
 const HOSTED_CURSOR: u64 = 512;
 const CREATE_OR_OPEN: u64 = 1024;
 const SYNC: u64 = 2048;
+const BUFFERED_CREATE: u64 = 4096;
 static BOOT: AtomicPtr<Namespace> = AtomicPtr::new(core::ptr::null_mut());
 // The boot layout has one system root and one data mount.
 static SYSTEM_ROOT: AtomicPtr<crate::ext4::Volume> = AtomicPtr::new(core::ptr::null_mut());
@@ -1439,6 +1440,7 @@ fn open_descriptor(t: &Task, address: u64) -> Result<[u64; 9], i64> {
             | QUARANTINE
             | HOSTED_CURSOR
             | CREATE_OR_OPEN
+            | BUFFERED_CREATE
             | SYNC)
         != 0
     {
@@ -1446,6 +1448,7 @@ fn open_descriptor(t: &Task, address: u64) -> Result<[u64; 9], i64> {
     }
     Ok(d)
 }
+pub(crate) const REMOVE_BATCH_MAX: usize = 32;
 fn remove_descriptor(t: &Task, address: u64) -> Result<[u64; 7], i64> {
     let mut d = [0u64; 7];
     // SAFETY: private integer buffer, caller pinned throughout the snapshot.
@@ -1459,7 +1462,7 @@ fn remove_descriptor(t: &Task, address: u64) -> Result<[u64; 7], i64> {
     let version = d[1];
     let length = match version {
         1 => 40,
-        2 => 56,
+        2 | 4 => 56,
         3 => 48,
         _ => return Err(-95),
     };
@@ -1475,7 +1478,7 @@ fn remove_descriptor(t: &Task, address: u64) -> Result<[u64; 7], i64> {
     if (d[0], d[1]) != (length as u64, version) {
         return Err(-22);
     }
-    if d[2] & !1 != 0 {
+    if d[2] & !(if version == 4 { 2 } else { 1 }) != 0 {
         return Err(-95);
     }
     Ok(d)
@@ -1607,6 +1610,10 @@ fn kind_word(kind: Kind) -> u64 {
         Kind::Directory => 2,
         Kind::Device => 3,
         Kind::Symlink => 4,
+        Kind::CharacterNode => 5,
+        Kind::BlockNode => 6,
+        Kind::Fifo => 7,
+        Kind::Socket => 8,
     }
 }
 pub(crate) fn words_bytes(words: &[u64]) -> &[u8] {
@@ -2488,6 +2495,16 @@ pub fn syscall(t: &Task, number: u64, address: u64) -> Result<u64, i64> {
             let hosted = d[2] & HOSTED_CURSOR != 0;
             let create_or_open = d[2] & CREATE_OR_OPEN != 0;
             let sync = d[2] & SYNC != 0;
+            let buffered_create = d[2] & BUFFERED_CREATE != 0;
+            if buffered_create
+                && (d[1] != 1
+                    || d[2] & 1 == 0
+                    || d[2] & !(1 | BUFFERED_CREATE | QUARANTINE) != 0
+                    || d[5] & WRITE == 0
+                    || d[5] & CONTROL != 0)
+            {
+                return Err(-22);
+            }
             if sync && (d[1] != 1 || d[5] & WRITE == 0 || directory || d[5] & CONTROL != 0) {
                 return Err(-22);
             }
@@ -2648,6 +2665,7 @@ pub fn syscall(t: &Task, number: u64, address: u64) -> Result<u64, i64> {
                             policy: explicit,
                             open_rights: d[5],
                             stage,
+                            buffered_create,
                             quarantined: quarantine,
                             ..Creation::default()
                         },
@@ -2680,6 +2698,9 @@ pub fn syscall(t: &Task, number: u64, address: u64) -> Result<u64, i64> {
                 loc.authorize_open(&access, d[5]).map_err(errno)?;
                 if directory && kind != Kind::Directory {
                     return Err(-20);
+                }
+                if kind.special() && d[5] & !METADATA != 0 {
+                    return Err(-95);
                 }
                 if !directory && kind == Kind::Directory {
                     return Err(-21);
@@ -2783,6 +2804,35 @@ pub fn syscall(t: &Task, number: u64, address: u64) -> Result<u64, i64> {
         }
         34 => {
             let d = remove_descriptor(t, address)?;
+            if d[1] == 4 {
+                if !(1..=REMOVE_BATCH_MAX as u64).contains(&d[6]) {
+                    return Err(-22);
+                }
+                let count = d[6] as usize;
+                let mut handles = [0u64; REMOVE_BATCH_MAX];
+                // SAFETY: bounded private integer storage, copied once from
+                // the pinned caller before taking namespace locks.
+                unsafe {
+                    let bytes =
+                        core::slice::from_raw_parts_mut(handles.as_mut_ptr().cast(), count * 8);
+                    t.space.copy_user(d[5], bytes).map_err(copy_error)?;
+                }
+                let storage = path(t, d[3], d[4])?;
+                let parent = ctx
+                    .namespace
+                    .resolve(&access, &ctx.snapshot(), &storage.cursor())
+                    .map_err(errno)?;
+                let mut targets: [Location; REMOVE_BATCH_MAX] =
+                    core::array::from_fn(|_| parent.clone());
+                for (slot, &handle) in targets.iter_mut().zip(&handles[..count]) {
+                    *slot = opened(t, handle, 0)?.fs.as_ref().unwrap().location.clone();
+                }
+                live(t)?;
+                ctx.namespace
+                    .remove_batch(&access, &parent, &targets[..count], d[2] == 2)
+                    .map_err(errno)?;
+                return Ok(0);
+            }
             if d[1] == 3 && d[4] == 0 {
                 if d[3] != 0 {
                     return Err(-22);

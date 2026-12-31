@@ -119,6 +119,19 @@ pub enum Kind {
     Directory,
     Device,
     Symlink,
+    // Passive on-disk entries. Only Device refers to a live driver.
+    CharacterNode,
+    BlockNode,
+    Fifo,
+    Socket,
+}
+impl Kind {
+    pub(crate) fn special(self) -> bool {
+        matches!(
+            self,
+            Self::CharacterNode | Self::BlockNode | Self::Fifo | Self::Socket
+        )
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct FileTime {
@@ -190,6 +203,7 @@ pub(crate) struct Creation<'a> {
     pub(crate) policy: Option<Policy<'a>>,
     pub(crate) open_rights: u64,
     pub(crate) stage: bool,
+    pub(crate) buffered_create: bool,
     pub(crate) quarantined: bool,
     pub(crate) system_owner: bool,
 }
@@ -642,28 +656,17 @@ impl Retire for Membership {
         p.release(self.inode.take());
     }
 }
-enum NameEntry {
-    Visible(Option<Strong<Membership>>),
-    Unsupported(Name),
-}
-
-impl NameEntry {
-    fn name(&self) -> &Name {
-        match self {
-            Self::Visible(entry) => &membership(entry).name,
-            Self::Unsupported(name) => name,
-        }
-    }
-}
+// Both indexes cover exactly the same set of directory entries.
+type DirectoryLink = Option<Strong<Membership>>;
 
 struct PreparedEntry {
-    name: Owned<Node<NameEntry>>,
-    cookie: Owned<Node<Option<Strong<Membership>>>>,
+    name: Owned<Node<DirectoryLink>>,
+    cookie: Owned<Node<DirectoryLink>>,
 }
 
 impl PreparedEntry {
     fn new(entry: Strong<Membership>) -> FsResult<Self> {
-        let name = Node::prepare(NameEntry::Visible(Some(entry.clone())))?;
+        let name = Node::prepare(Some(entry.clone()))?;
         #[cfg(feature = "ext4-tests")]
         crate::ext4_tests::cookie_link()?;
         let cookie = Node::prepare(Some(entry))?;
@@ -721,13 +724,13 @@ impl Drop for DeviceUpdate {
     }
 }
 
-fn membership(entry: &Option<Strong<Membership>>) -> &Membership {
+fn membership(entry: &DirectoryLink) -> &Membership {
     entry.as_ref().unwrap()
 }
 
 pub(crate) struct Directory {
-    names: Index<NameEntry>,
-    cookies: Index<Option<Strong<Membership>>>,
+    names: Index<DirectoryLink>,
+    cookies: Index<DirectoryLink>,
     next_cookie: u64,
 }
 
@@ -740,20 +743,16 @@ impl Directory {
         }
     }
 
-    fn name<B: Bytes + ?Sized>(&self, name: &B) -> Option<&NameEntry> {
+    fn name<B: Bytes + ?Sized>(&self, name: &B) -> Option<&DirectoryLink> {
         self.names.find(|entry| {
             #[cfg(feature = "ext4-tests")]
             crate::ext4_tests::visit(crate::ext4_tests::Work::Name);
-            entry.name().compare(name).reverse()
+            membership(entry).name.compare(name).reverse()
         })
     }
 
     fn find<B: Bytes + ?Sized>(&self, name: &B) -> FsResult<Strong<Membership>> {
-        match self.name(name) {
-            Some(NameEntry::Visible(entry)) => Ok(entry.as_ref().unwrap().clone()),
-            Some(NameEntry::Unsupported(_)) => Err(FsError::Unsupported),
-            None => Err(FsError::NotFound),
-        }
+        self.name(name).cloned().flatten().ok_or(FsError::NotFound)
     }
 
     fn successor(&self, cookie: u64) -> Option<Strong<Membership>> {
@@ -770,11 +769,11 @@ impl Directory {
         self.next_cookie.checked_add(1).ok_or(FsError::Overflow)
     }
 
-    fn insert_name(&mut self, name: Owned<Node<NameEntry>>) {
+    fn insert_name(&mut self, name: Owned<Node<DirectoryLink>>) {
         self.names.insert(name, |a, b| {
             #[cfg(feature = "ext4-tests")]
             crate::ext4_tests::visit(crate::ext4_tests::Work::Insert);
-            a.name().compare_name(b.name())
+            membership(a).name.compare_name(&membership(b).name)
         });
     }
 
@@ -795,17 +794,13 @@ impl Directory {
     }
 
     /// Import one entry into a private, unpublished index.
-    pub(crate) fn stage_disk(&mut self, name: &[u8], inode: Option<Strong<Inode>>) -> FsResult<()> {
+    pub(crate) fn stage_disk(&mut self, name: &[u8], inode: Strong<Inode>) -> FsResult<()> {
         if self.name(name).is_some() {
             return Err(FsError::Io);
         }
-        if let Some(inode) = inode {
-            let next = self.next_cookie()?;
-            let entry = new_membership(name, inode)?;
-            self.commit(PreparedEntry::new(entry)?, next);
-        } else {
-            self.insert_name(Node::prepare(NameEntry::Unsupported(Name::new(name)?))?);
-        }
+        let next = self.next_cookie()?;
+        let entry = new_membership(name, inode)?;
+        self.commit(PreparedEntry::new(entry)?, next);
         Ok(())
     }
 
@@ -814,7 +809,7 @@ impl Directory {
         PreparedEntry {
             name: self
                 .names
-                .remove(|candidate| entry.name.compare_name(candidate.name())),
+                .remove(|candidate| entry.name.compare_name(&membership(candidate).name)),
             cookie: self.cookies.remove(|candidate| {
                 cookie.cmp(&membership(candidate).cookie.load(Ordering::Relaxed))
             }),
@@ -822,11 +817,8 @@ impl Directory {
     }
 
     pub(crate) fn retire(&mut self, pending: &mut Pending) {
-        self.names.drain(|mut link| {
-            if let NameEntry::Visible(entry) = &mut link.value {
-                pending.release(entry.take());
-            }
-        });
+        self.names
+            .drain(|mut link| pending.release(link.value.take()));
         self.cookies
             .drain(|mut link| pending.release(link.value.take()));
     }
@@ -2927,6 +2919,7 @@ impl Namespace {
                         acl: Some(acl),
                         quarantined: creation.quarantined,
                         linux_uid,
+                        buffered_create: creation.buffered_create,
                     },
                     prepare,
                 )
@@ -2937,6 +2930,7 @@ impl Namespace {
                 kind,
                 crate::ext4::CreateAttrs {
                     quarantined: creation.quarantined,
+                    buffered_create: creation.buffered_create,
                     ..Default::default()
                 },
                 prepare,
@@ -3057,7 +3051,7 @@ impl Namespace {
             let name = &membership(&node.entry.as_ref().unwrap().cookie.value).name;
             if dir
                 .names
-                .find(|entry| name.compare_name(entry.name()))
+                .find(|entry| name.compare_name(&membership(entry).name))
                 .is_some()
                 && !remove.clone().any(|old| name.compare(old.bytes()).is_eq())
             {
@@ -3164,6 +3158,136 @@ impl Namespace {
             false,
         )
     }
+    /// Validate a bounded set of pinned entries before publishing one transaction.
+    pub(crate) fn remove_batch(
+        &self,
+        ctx: &AccessContext,
+        root: &Location,
+        targets: &[Location],
+        postorder: bool,
+    ) -> FsResult<()> {
+        use crate::filesystem::REMOVE_BATCH_MAX;
+        self.belongs(root)?;
+        let volume = root
+            .inode()
+            .instance()
+            .volume()
+            .ok_or(FsError::Unsupported)?;
+        if root.read_only() && !root.writable_data() {
+            return Err(FsError::ReadOnly);
+        }
+        let _writer = volume.namespace_lock()?;
+        let mut entries = [crate::ext4::Removal::default(); REMOVE_BATCH_MAX];
+        // Each target can contribute at most its parent and itself.
+        let mut dirs = [(0usize, root); 2 * REMOVE_BATCH_MAX];
+        let mut count = 0;
+        for (i, target) in targets.iter().enumerate() {
+            if target.root || target.mount().id != root.mount().id {
+                return Err(FsError::Stale);
+            }
+            let parent = target.parent.as_ref().ok_or(FsError::Invalid)?;
+            let directory = target.kind() == Kind::Directory;
+            if !postorder && (directory || !parent.same(root)) {
+                return Err(FsError::Stale);
+            }
+            let mut at = parent;
+            let mut depth = 0;
+            while !at.same(root) {
+                if at.root || !at.attached() {
+                    return Err(FsError::Stale);
+                }
+                at = at.parent.as_ref().ok_or(FsError::Stale)?;
+                ctx.check(at, Access::Traverse)?;
+                depth += 1;
+            }
+            if !root.attached() {
+                return Err(FsError::Stale);
+            }
+            let Name::Small(name) = &target.entry().name else {
+                return Err(FsError::Unsupported);
+            };
+            let name = name.as_slice();
+            name_valid(name)?;
+            ctx.check_path(parent, Access::Mutate)?;
+            ctx.check_name(parent, name)?;
+            let number = target.inode().ext4_number()?;
+            // Two hard links to one inode need separate transactions.
+            if entries[..i].iter().any(|e| e.number == number) {
+                return Err(FsError::Unsupported);
+            }
+            entries[i] = crate::ext4::Removal {
+                parent: parent.inode().ext4_number()?,
+                name,
+                number,
+                directory,
+            };
+            for (depth, dir) in [(depth, parent), (depth + 1, target)] {
+                if dir.kind() == Kind::Directory && !dirs[..count].iter().any(|(_, d)| d.same(dir))
+                {
+                    dirs[count] = (depth, dir);
+                    count += 1;
+                }
+            }
+        }
+        // The namespace writer stabilizes ancestry. Take directory locks
+        // parent-first, with a consistent order among unrelated directories.
+        let dirs = &mut dirs[..count];
+        dirs.sort_unstable_by_key(|(depth, dir)| (*depth, dir.entry().id));
+        let mut locks: [Option<DirectoryGuard<'_>>; 2 * REMOVE_BATCH_MAX] =
+            core::array::from_fn(|_| None);
+        for (slot, (_, dir)) in locks.iter_mut().zip(dirs.iter()) {
+            *slot = Some(Self::directory(dir)?);
+        }
+        let index = |place: &Location| dirs.iter().position(|(_, dir)| dir.same(place)).unwrap();
+        for (i, (target, request)) in targets.iter().zip(&entries).enumerate() {
+            let parent = target.parent.as_ref().unwrap();
+            let entry = locks[index(parent)].as_ref().unwrap().find(request.name)?;
+            if entry.id != target.entry().id
+                || entry.inode().identity() != target.inode().identity()
+            {
+                return Err(FsError::Stale);
+            }
+            parent.check_sticky(ctx, entry.inode())?;
+            if request.directory {
+                // Every live name must have appeared earlier in this batch.
+                let names = &locks[index(target)].as_ref().unwrap().names;
+                let mut next = names.successor(|_| Cmp::Less);
+                while let Some(child) = next {
+                    let child = membership(child);
+                    if !targets[..i].iter().any(|t| t.entry().id == child.id) {
+                        return Err(FsError::NotEmpty);
+                    }
+                    next = names.successor(|candidate| {
+                        child.name.compare_name(&membership(candidate).name)
+                    });
+                }
+            } else if target.kind() == Kind::Device {
+                return Err(FsError::Unsupported);
+            }
+        }
+        let _revision = {
+            let topology = self.topology.lock()?;
+            if targets
+                .iter()
+                .any(|t| topology.protects_entry(root.mount().id, t.entry().id))
+            {
+                return Err(FsError::Busy);
+            }
+            root.inode().instance().revision.change()
+        };
+        volume.remove_entries(&entries[..targets.len()])?;
+        // Targets keep memberships alive until after the locks are released.
+        for target in targets {
+            let parent = target.parent.as_ref().unwrap();
+            let entry = target.entry();
+            entry.attached.store(false, Ordering::Release);
+            drop(locks[index(parent)].as_mut().unwrap().unlink(entry));
+            entry.inode().notify_directory_change();
+            parent.inode().changed_directory();
+        }
+        Ok(())
+    }
+
     /// Remove a pinned entry from its original containing directory inode,
     /// without re-resolving any pathname. Protects replacement entries by
     /// matching both the entry membership identity and `(instance, inode)`.

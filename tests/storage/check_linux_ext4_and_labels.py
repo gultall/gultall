@@ -14,6 +14,7 @@ from tests.hardware.check_usb_boot_usb_root import PROMPT
 from tests.storage.check_nvme import boot, dialog, digest
 from tests.storage.check_gpt import expect
 from tests.storage.check_removable_hotplug import insert
+from tests.storage.check_removable_recovery_mount import installed_recovery
 
 
 # Minimal valid Linux POSIX ACL v2 (user::rw-, group::r--, other::r--).
@@ -34,6 +35,10 @@ def make_linux_ext4_disk(output: Path) -> Path:
         check=True,
     )
     files = {
+        # Cross several full journal descriptors and leave a short tail
+        # for unmount to drain. Vary each block to catch misordered writes.
+        "stream": b"".join(i.to_bytes(4, "little") * 1024 for i in range(1, 1025)) + b"tail",
+        "copied": b"old",
         "public": b"public-ok\n",
         "private": b"secret-1000\n",
         "posix_acl": b"acl-protected\n",
@@ -55,6 +60,7 @@ def make_linux_ext4_disk(output: Path) -> Path:
         script_lines.append(f"write {src} /{name}")
     acl_hex = "".join(f"\\x{byte:02x}" for byte in POSIX_ACL_V2)
     script_lines.extend([
+        "set_inode_field /copied mode 0100666",
         "set_inode_field /public mode 0100644",
         "set_inode_field /public uid 0",
         "set_inode_field /private mode 0100600",
@@ -127,6 +133,35 @@ def prepare_output_dir(output: Path) -> Path:
         raise FileExistsError(f"refusing to overwrite existing output path: {output}")
     output.mkdir(parents=True, exist_ok=False)
     return output.resolve()
+
+
+def writeback(image: Path, output: Path, accel: str) -> None:
+    output = prepare_output_dir(output)
+    system = installed_recovery(image.resolve(), output)
+    disk = make_linux_ext4_disk(output)
+    with boot(output, "writeback", system, (), accel) as guest:
+        guest.wait(PROMPT)
+        part = insert(guest, disk, "linux")
+        expect(guest, f"disk mount {part} /mnt/linux", "Mounted /mnt/linux")
+
+        # Include unmount in the budget so deferring writeback alone
+        # cannot pass. The old 32-block queue needs over 250 flushes.
+        def flushes():
+            return sum(d["stats"]["flush_operations"] for d in guest.qmp("query-blockstats"))
+
+        before_copy = flushes()
+        result = expect(guest, "cp /mnt/linux/stream /mnt/linux/copied")
+        assert "error " not in result, result
+        expect(guest, f"disk unmount {part}", f"Unmounted {part}")
+        copy_flushes = flushes() - before_copy
+        assert 0 < copy_flushes < 180, copy_flushes
+        print(f"Removable ext4 copy and unmount used {copy_flushes} flushes", flush=True)
+
+    with disk.open("rb") as stream:
+        partition = disk_layout.read_layout(stream).parts[0]
+    volume = disk_layout.extract_partition(disk, partition, output / "after.ext4")
+    subprocess.run(["e2fsck", "-fn", volume], check=True)
+    assert debugfs_cat(volume, "/copied") == (output / "staging" / "stream").read_bytes()
 
 
 def run(image: Path, output: Path, accel: str) -> None:
@@ -257,8 +292,10 @@ def main() -> None:
     parser.add_argument("--image", type=Path, default=gultall.BUILD / "gultall-system.img")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
+    parser.add_argument("--writeback", action="store_true", help="test removable ext4 copy and clean unmount in recovery")
     args = parser.parse_args()
-    run(args.image, args.output, args.accel)
+    check = writeback if args.writeback else run
+    check(args.image, args.output, args.accel)
 
 
 if __name__ == "__main__":

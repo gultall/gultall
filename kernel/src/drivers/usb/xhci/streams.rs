@@ -183,8 +183,8 @@ impl Management<'_> {
     }
 }
 
-pub(in crate::usb) struct Request<'a> {
-    pub(in crate::usb) cdb: &'a [u8],
+pub(in crate::usb) struct Request<'c, 'a> {
+    pub(in crate::usb) cdb: &'c [u8],
     pub(in crate::usb) data: bot::Data<'a>,
 }
 
@@ -238,7 +238,7 @@ impl Pipe<'_> {
 
     pub(in crate::usb) fn uas_batch(
         &mut self,
-        requests: &mut [Request<'_>],
+        requests: &mut [Request<'_, '_>],
     ) -> Result<(), bot::CommandError> {
         let super::super::class::Binding::Uas(interface) = self.binding else {
             unreachable!("streamed batch requires a UAS binding");
@@ -255,7 +255,7 @@ impl Pipe<'_> {
     fn exchange_uas(
         &mut self,
         interface: uas::Interface,
-        requests: &mut [Request<'_>],
+        requests: &mut [Request<'_, '_>],
     ) -> Result<(bot::Status, Option<bot::Sense>), Error> {
         if requests.is_empty() || requests.len() > uas::DEPTH {
             return Err(Error::Invalid);
@@ -298,6 +298,8 @@ impl Pipe<'_> {
                 uas::STATUS_BYTES,
             ));
             match &request.data {
+                #[cfg(not(feature = "qualification"))]
+                bot::Data::ReadPages(_) | bot::Data::WritePages(_) => return Err(Error::Invalid),
                 bot::Data::None => {}
                 bot::Data::In(bytes) | bot::Data::InShort(bytes, _) => {
                     transfers[2] = Some(resources.submit(2, index, data, bytes.len()));

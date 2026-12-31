@@ -492,7 +492,7 @@ impl Session {
         let (mode, opcode, len) = match kind {
             Kind::File => (REGULAR | 0o644, MKNOD, 16),
             Kind::Directory => (0o755, MKDIR, 8),
-            Kind::Device | Kind::Symlink => return Err(FsError::Unsupported),
+            _ => return Err(FsError::Unsupported),
         };
         args[..4].copy_from_slice(&mode.to_le_bytes());
         // The daemon can publish the name before preparing its inode reply.

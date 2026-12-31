@@ -374,11 +374,73 @@ impl Volume {
         }
     }
 
+    // Extend a private reclamation plan through adjacent retired orphans.
+    // Never step over a live handle or an unfinished truncate.
+    fn extend_reclaim(
+        &self,
+        reader: &mut Reader<'_>,
+        tx: &mut Transaction<'_>,
+        mut next: u32,
+    ) -> FsResult<u32> {
+        let orphans = &self.runtime.as_ref().unwrap().orphans;
+        for _ in 1..32 {
+            if next == 0 || orphans.is_live(next) {
+                break;
+            }
+            require((self.first_normal_inode..=self.inodes).contains(&next))?;
+            let mut inode = reader.open_inode(next)?;
+            if inode.links != 0 {
+                break;
+            }
+            inode.validate_removal(self.block_bytes)?;
+            self.free_orphan(reader, tx, &inode)?;
+            if inode.extents {
+                extents::trim(reader, tx, &mut inode, 0)?;
+            }
+            next = inode.orphan_next;
+        }
+        Ok(next)
+    }
+
+    fn free_orphan(
+        &self,
+        reader: &mut Reader<'_>,
+        tx: &mut Transaction<'_>,
+        inode: &Inode,
+    ) -> FsResult<()> {
+        reader.validate_acl(inode)?;
+        if inode.external_xattr != 0 {
+            tx.release_blocks(inode.external_xattr, 1)?;
+        }
+        tx.release_inode(inode.number, inode.file_type == 2)
+    }
+
     fn reclaim(&self, guard: &gate::Guard<'_>, mode: Reclaim<'_>) -> FsResult<bool> {
-        let commit = |tx: Transaction<'_>| match mode {
-            Reclaim::Resize(_, admitted) => tx.commit_admitted(admitted),
-            _ => tx.commit(guard),
+        let batch = matches!(mode, Reclaim::Retired);
+        let plan = match self.plan_reclaim(mode, batch) {
+            // Only retry a private plan, never a failed commit.
+            Err(FsError::TransactionTooLarge) if batch => self.plan_reclaim(mode, false)?,
+            other => other?,
         };
+        let Some((tx, again)) = plan else {
+            return Ok(false);
+        };
+        match mode {
+            Reclaim::Resize(_, admitted) => tx.commit_admitted(admitted)?,
+            _ => tx.commit(guard)?,
+        }
+        #[cfg(feature = "ext4-tests")]
+        crate::log!("M24 ext4 orphan reclaimed\n");
+        Ok(again)
+    }
+
+    // The continuation flag is true for background scans and partial trims.
+    // A completed resize must stop here because it has removed its intent.
+    fn plan_reclaim(
+        &self,
+        mode: Reclaim<'_>,
+        batch: bool,
+    ) -> FsResult<Option<(Transaction<'_>, bool)>> {
         let runtime = self.runtime.as_ref().unwrap();
         let mut tx = Transaction::new(self)?;
         let mut number = tx.last_orphan();
@@ -390,7 +452,7 @@ impl Volume {
                 return if matches!(mode, Reclaim::Resize(..)) {
                     Err(FsError::Io)
                 } else {
-                    Ok(false)
+                    Ok(None)
                 };
             }
             require(
@@ -398,12 +460,8 @@ impl Volume {
             )?;
             visited += 1;
             let inode = reader.open_inode(number)?;
-            if inode.file_type == 7 {
-                require(inode.links == 0)?;
-                inode.link_inline(self.block_bytes)?;
-            } else {
-                require(inode.extents && matches!(inode.file_type, 1 | 2))?;
-            }
+            require(inode.links == 0 || matches!(inode.file_type, 1 | 2))?;
+            inode.validate_removal(self.block_bytes)?;
             let selected = match mode {
                 Reclaim::Boot => true,
                 Reclaim::Retired => !runtime.orphans.is_live(number),
@@ -423,31 +481,26 @@ impl Volume {
             inode.size.div_ceil(self.block_bytes as u64)
         };
         if !resizing || inode.links != 0 {
-            if let Some(parent) = previous {
-                self.stage_orphan_fields(
-                    &mut reader,
-                    &mut tx,
-                    &parent,
-                    parent.links,
-                    inode.orphan_next,
-                )?;
+            let next = if batch && inode.links == 0 {
+                self.extend_reclaim(&mut reader, &mut tx, inode.orphan_next)?
             } else {
-                tx.set_last_orphan(inode.orphan_next)?;
+                inode.orphan_next
+            };
+            if let Some(parent) = previous {
+                self.stage_orphan_fields(&mut reader, &mut tx, &parent, parent.links, next)?;
+            } else {
+                tx.set_last_orphan(next)?;
             }
         }
         if inode.links == 0 && !resizing {
-            reader.validate_acl(&inode)?;
-            if inode.external_xattr != 0 {
-                tx.release_blocks(inode.external_xattr, 1)?;
-            }
-            tx.release_inode(number, inode.file_type == 2)?;
+            self.free_orphan(&mut reader, &mut tx, &inode)?;
         } else {
             self.stage_inode(&mut reader, &mut tx, &inode, 0)?;
             if inode.links != 0 {
                 self.stage_orphan_fields(&mut reader, &mut tx, &inode, inode.links, 0)?;
             }
         }
-        // A fast symlink puts bytes in i_block, so it has no tree to trim.
+        // Fast symlinks and special nodes have no extent tree to trim.
         let trim = if inode.extents {
             extents::trim(&mut reader, &mut tx, &mut inode, keep)
         } else {
@@ -455,25 +508,21 @@ impl Volume {
         };
         let released = match trim {
             Ok(released) => released,
-            Err(FsError::TransactionTooLarge) => {
+            Err(FsError::TransactionTooLarge) if !batch => {
                 tx = Transaction::new(self)?;
                 inode = reader.open_inode(number)?;
                 let last = extents::last_group_run(&mut reader, &inode)?.ok_or(FsError::Io)?;
                 let released = extents::trim(&mut reader, &mut tx, &mut inode, last.max(keep))?;
                 require(released > 0)?;
                 self.stage_inode(&mut reader, &mut tx, &inode, -released)?;
-                commit(tx)?;
-                return Ok(true);
+                return Ok(Some((tx, true)));
             }
             Err(error) => return Err(error),
         };
         if resizing || inode.links != 0 {
             self.stage_inode(&mut reader, &mut tx, &inode, -released)?;
         }
-        commit(tx)?;
-        #[cfg(feature = "ext4-tests")]
-        crate::log!("M24 ext4 orphan reclaimed\n");
-        Ok(!resizing)
+        Ok(Some((tx, !resizing)))
     }
 
     pub(super) fn stage_orphan_fields(
@@ -582,7 +631,13 @@ fn reap(volume: &Volume) {
                 .park_until(now.saturating_add(20_000_000));
         }
         let wait_ns = if !runtime.writes.lock().is_empty() {
-            20_000_000
+            // Let sequential copies fill a descriptor even when the
+            // source and destination share a slow USB controller.
+            if volume.removable_data {
+                500_000_000
+            } else {
+                20_000_000
+            }
         } else if !runtime.mapped.lock().is_empty()
             || runtime
                 .rolling

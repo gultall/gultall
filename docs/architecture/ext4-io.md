@@ -40,19 +40,35 @@ rules.
 
 Native ext4 I/O stages up to sixteen data blocks in a transaction and
 reduces the batch if journal capacity, free space or allocation requires it.
-The writeback queue holds up to 32 journal images per volume. It contains
-the data, inode and allocation metadata together, so other opens see the
-accepted size and bytes and new writers see reserved blocks. A full queue
-checkpoints before admitting more data. The volume worker allows 20 ms for
-short writes to join a batch before checkpointing. The worker keeps its
-volume alive independently of the original writer.
+The writeback queue holds data, inode and allocation metadata together.
+Other opens see accepted sizes and bytes, and new writers see reserved
+blocks. System volumes queue up to 32 journal images and allow 20 ms for
+successive writes to join a batch. Removable data mounts can fill one
+JBD2 descriptor (at most 254 images with 4 KiB blocks). Their worker
+allows 500 ms to combine writes so a slow device can spread the cost of
+each cache flush across more data. A full queue commits before admitting
+more data. Explicit synchronization and clean unmount drain pending
+writes without waiting for the timer. The worker keeps its volume alive
+independently of the original writer.
+
+On cached removable ext4, recursive copies can opt into
+`FS_BUFFERED_CREATE`. The writer gate protects allocation and publication
+of each new file against the same dirty images as its data. Several creates
+can share a commit. File Manager syncs the volume at tree completion.
+
+For newly allocated file blocks on these mounts, writeback first drains
+older journal records that might replay into reused blocks. It writes the
+new data to its home addresses in physical order and flushes the device
+before committing the metadata that makes those addresses reachable.
+Overwrites of allocated blocks, unwritten extent conversions and metadata
+remain journaled. System volumes retain full data journaling.
 
 Call 68, `fsync`, publishes the mounted volume's accepted writes to the
 rolling JBD2 journal so crash recovery can replay them. Call 27's `FS_SYNC`
 flag requests a durable journal commit before returning each positive write
 prefix on a regular file. Native stage and temporary opens, account-owner
 audit cells and internal installer, crash and runas storage writes retain
-synchronous completion. Namespace updates and truncation commit after
+synchronous completion. Other namespace updates and truncation commit after
 earlier accepted writes; `Volume::power_flush` (manual unmount, shutdown
 and installer sealing) drains all committed journal records to their home
 blocks, clears the recovery flag when orphan rules permit it, and flushes

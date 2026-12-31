@@ -16,7 +16,11 @@ int payload_main(const gultall_startup *s) {
             gultall_fs_metadata m = info.base;
             text(v[i]);
             text(": ");
-            text(m.kind==1?"file":m.kind==2?"directory":"device");
+            static const char *const types[] = {
+                "unknown", "file", "directory", "device", "symlink",
+                "character device", "block device", "fifo", "socket"
+            };
+            text(m.kind < sizeof types / sizeof types[0] ? types[m.kind] : "unknown");
             if (info.flags & GULTALL_FS_EXECUTABLE_HINT) text(" executable");
             text(" bytes=");
             number(m.bytes);

@@ -570,6 +570,10 @@ int pd_read_entries(int fd, void *buffer, size_t capacity, size_t *count) {
     case GULTALL_FS_DIRECTORY_KIND: entry.d_type = DT_DIR; break;
     case GULTALL_FS_DEVICE_KIND: entry.d_type = DT_CHR; break;
     case GULTALL_FS_SYMLINK_KIND: entry.d_type = DT_LNK; break;
+    case GULTALL_FS_CHARACTER_NODE_KIND: entry.d_type = DT_CHR; break;
+    case GULTALL_FS_BLOCK_NODE_KIND: entry.d_type = DT_BLK; break;
+    case GULTALL_FS_FIFO_KIND: entry.d_type = DT_FIFO; break;
+    case GULTALL_FS_SOCKET_KIND: entry.d_type = DT_SOCK; break;
     default: entry.d_type = DT_UNKNOWN; break;
     }
     memcpy(buffer, &entry, entry.d_reclen);
@@ -592,6 +596,10 @@ static int stat_handle(uint64_t handle, struct stat *result) {
     case GULTALL_FS_DIRECTORY_KIND: kind = S_IFDIR; break;
     case GULTALL_FS_DEVICE_KIND: kind = S_IFCHR; break;
     case GULTALL_FS_SYMLINK_KIND: kind = S_IFLNK; break;
+    case GULTALL_FS_CHARACTER_NODE_KIND: kind = S_IFCHR; break;
+    case GULTALL_FS_BLOCK_NODE_KIND: kind = S_IFBLK; break;
+    case GULTALL_FS_FIFO_KIND: kind = S_IFIFO; break;
+    case GULTALL_FS_SOCKET_KIND: kind = S_IFSOCK; break;
     default: return EIO;
     }
     *result = (struct stat){

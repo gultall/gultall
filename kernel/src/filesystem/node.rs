@@ -531,7 +531,7 @@ impl Inode {
         {
             return Err(FsError::ReadOnly);
         }
-        if matches!(kind, Kind::Device | Kind::Symlink)
+        if !matches!(kind, Kind::File | Kind::Directory)
             || (matches!(instance.backend, Backend::Devices | Backend::Reports)
                 && kind != Kind::Directory)
         {
@@ -549,7 +549,7 @@ impl Inode {
             data: Sleeping::new(match kind {
                 Kind::Directory => Data::Directory(Some(Directory::new())),
                 Kind::File => Data::File(Pages::new()),
-                Kind::Device | Kind::Symlink => unreachable!(),
+                _ => unreachable!(),
             }),
         })?)
     }
@@ -561,6 +561,10 @@ impl Inode {
         let (kind, data) = match inode.file_type {
             1 => (Kind::File, Data::DiskFile),
             2 => (Kind::Directory, Data::Directory(None)),
+            3 => (Kind::CharacterNode, Data::DiskFile),
+            4 => (Kind::BlockNode, Data::DiskFile),
+            5 => (Kind::Fifo, Data::DiskFile),
+            6 => (Kind::Socket, Data::DiskFile),
             7 => (Kind::Symlink, Data::DiskFile),
             _ => return Err(FsError::Unsupported),
         };
@@ -816,11 +820,7 @@ impl Inode {
                 .volume()
                 .unwrap()
                 .directory(&disk.inode, disk.parent, |name, child| {
-                    let node = if matches!(child.file_type, 1 | 2 | 7) {
-                        Some(Self::ext4(instance, child, disk.inode.number)?)
-                    } else {
-                        None
-                    };
+                    let node = Self::ext4(instance, child, disk.inode.number)?;
                     directory.stage_disk(name, node)
                 })?;
             *slot = Some(directory);

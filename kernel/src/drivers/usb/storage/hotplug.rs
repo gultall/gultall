@@ -251,6 +251,10 @@ impl Attachment {
     }
 }
 
+// Bound one BOT command to 64 KiB. Reuse the slot's existing DMA
+// pages, preserving the transfer deadline and port checks on every TD.
+const BOT_PAGES: usize = 16;
+
 impl Device for Attachment {
     fn media(&self) -> Media {
         Media::Removable
@@ -277,6 +281,94 @@ impl Device for Attachment {
         self.io("write", |pipe, disk| write_blocks(pipe, disk, first, src))
             .map_err(IoError::write_error)?;
         self.statistics.complete(true, src.len());
+        Ok(())
+    }
+
+    fn read_batch(&self, mut first: u64, dest: &mut [&mut [u8]]) -> Result<(), BlockError> {
+        for chunk in dest.chunks_mut(BOT_PAGES) {
+            let size = chunk.iter().try_fold(0usize, |n, b| {
+                n.checked_add(b.len()).ok_or(BlockError::Overflow)
+            })?;
+            self.geometry.sector(first, size)?;
+            if chunk.iter().any(|b| b.len() != super::PAGE as usize) {
+                for b in chunk {
+                    self.read(first, b)?;
+                    first += b.len() as u64 / u64::from(self.geometry.logical_size);
+                }
+                continue;
+            }
+            self.io("read", |pipe, disk| {
+                if bot::Bulk::streamed(pipe) {
+                    let mut pos = first;
+                    for b in chunk {
+                        read_blocks(pipe, disk, pos, b)?;
+                        pos += b.len() as u64 / u64::from(self.geometry.logical_size);
+                    }
+                    return Ok(());
+                }
+                let cdb = disk.cdb(0x28, first, size)?;
+                disk.run(pipe, &cdb, bot::Data::ReadPages(&mut &mut *chunk))?;
+                Ok(())
+            })
+            .map_err(IoError::cause)?;
+            self.statistics.complete(false, size);
+            first += size as u64 / u64::from(self.geometry.logical_size);
+        }
+        Ok(())
+    }
+
+    fn write_batch(&self, mut first: u64, src: &[&mut [u8]]) -> Result<(), WriteError> {
+        let mut submitted = false;
+        for chunk in src.chunks(BOT_PAGES) {
+            let classify = |e: WriteError| {
+                if submitted {
+                    WriteError::MayHaveWritten(e.cause())
+                } else {
+                    e
+                }
+            };
+            if chunk.iter().any(|b| b.len() != super::PAGE as usize) {
+                for b in chunk {
+                    self.write(first, b).map_err(|e| {
+                        if submitted {
+                            WriteError::MayHaveWritten(e.cause())
+                        } else {
+                            e
+                        }
+                    })?;
+                    submitted = true;
+                    first += b.len() as u64 / u64::from(self.geometry.logical_size);
+                }
+                continue;
+            }
+            let size = chunk.len() * super::PAGE as usize;
+            self.geometry
+                .sector(first, size)
+                .map_err(|e| classify(WriteError::NotSubmitted(e)))?;
+            self.io("write", |pipe, disk| {
+                if bot::Bulk::streamed(pipe) {
+                    let mut pos = first;
+                    for (i, b) in chunk.iter().enumerate() {
+                        write_blocks(pipe, disk, pos, b).map_err(|e| {
+                            if i == 0 {
+                                e
+                            } else {
+                                IoError::Local(WriteError::MayHaveWritten(e.cause()))
+                            }
+                        })?;
+                        pos += b.len() as u64 / u64::from(self.geometry.logical_size);
+                    }
+                    return Ok(());
+                }
+                let cdb = disk.cdb(0x2a, first, size)?;
+                disk.run(pipe, &cdb, bot::Data::WritePages(chunk))?;
+                Ok(())
+            })
+            .map_err(|e| classify(e.write_error()))?;
+            submitted = true;
+            self.statistics.complete(true, size);
+            first += size as u64 / u64::from(self.geometry.logical_size);
+        }
         Ok(())
     }
 
@@ -547,6 +639,9 @@ impl Worker {
             .as_ref()
             .filter(|mounted| mounted.port.number == number)
         {
+            if !connected || changed {
+                online.forget_subtree(path);
+            }
             if mounted.hub.is_some() && (!connected || changed) {
                 storage.stop_failed_host(online.live_mut(), Error::Invalid);
                 retired = root.take();
@@ -671,6 +766,7 @@ impl Worker {
             // A mounted child keeps its address and identity for the
             // boot lifetime. Losing it requires fencing the host.
             if !status.same_device() {
+                host.forget_subtree(path);
                 return Err(HubFault::Controller(Error::Invalid));
             }
             host.clear_hub_changes(parent, child, status, Some(timer))

@@ -12,6 +12,7 @@ pub(crate) enum NewEntry<'a> {
 
 #[derive(Default)]
 pub(crate) struct CreateAttrs<'a> {
+    pub(crate) buffered_create: bool,
     pub(crate) acl: Option<gultall_core::acl::Acl<'a>>,
     pub(crate) quarantined: bool,
     pub(crate) linux_uid: Option<u32>,
@@ -22,6 +23,14 @@ use super::*;
 const DIRENT_HEADER: usize = 8;
 const DIRENT_TAIL: usize = 12;
 const INDEXED_DIRECTORY: u32 = 0x1000;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Removal<'a> {
+    pub parent: u32,
+    pub name: &'a [u8],
+    pub number: u32,
+    pub directory: bool,
+}
 
 pub(crate) struct RenameSource<'a> {
     pub parent: u32,
@@ -180,17 +189,48 @@ impl Volume {
         number: u32,
         directory: bool,
     ) -> FsResult<()> {
-        validate_name(name)?;
+        self.remove_entries(&[Removal {
+            parent,
+            name,
+            number,
+            directory,
+        }])
+    }
+
+    // Caller holds the namespace writer and supplies distinct child inodes.
+    pub(crate) fn remove_entries(&self, entries: &[Removal<'_>]) -> FsResult<()> {
         let guard = self.write_checkpoint()?;
         let mut tx = Transaction::new(self)?;
         let mut reader = Reader::new(self)?;
-        let parent = reader.inode(parent)?;
-        let child = reader.inode(number)?;
-        writable_directory(&parent)?;
-        require((child.file_type == 2) == directory)?;
-        self.linearize_directory(&mut reader, &mut tx, &parent)?;
-        self.unlink_record(&mut reader, &mut tx, &parent, name, number)?;
-        self.drop_link(&mut reader, &mut tx, &parent, &child)?;
+        let mut current: Option<Inode> = None;
+        for &Removal {
+            parent,
+            name,
+            number,
+            directory,
+        } in entries
+        {
+            validate_name(name)?;
+            if current.as_ref().is_none_or(|dir| dir.number != parent) {
+                let dir = reader.inode(parent)?;
+                writable_directory(&dir)?;
+                self.linearize_directory(&mut reader, &mut tx, &dir)?;
+                current = Some(dir);
+            }
+            let parent = current.as_ref().unwrap();
+            let mut child = reader.inode(number)?;
+            require((child.file_type == 2) == directory)?;
+            if directory {
+                // Earlier removals of subdirectories decrement this count.
+                let group = reader.group((number - 1) / self.inodes_per_group)?;
+                let (block, at) = self.inode_address(group, number);
+                if let Some(image) = tx.staged(block) {
+                    child.links = word(image, at + 26);
+                }
+            }
+            self.unlink_record(&mut reader, &mut tx, parent, name, number)?;
+            self.drop_link(&mut reader, &mut tx, parent, &child)?;
+        }
         tx.commit(&guard)
     }
 
@@ -211,11 +251,7 @@ impl Volume {
             return self.change_links(reader, tx, child, -1);
         }
         reader.validate_acl(child)?;
-        if child.file_type == 7 {
-            child.link_inline(self.block_bytes)?;
-        } else if !child.extents {
-            return Err(FsError::Unsupported);
-        }
+        child.validate_removal(self.block_bytes)?;
         let head = tx.last_orphan();
         self.stage_orphan_fields(reader, tx, child, 0, head)?;
         tx.set_last_orphan(child.number)
@@ -271,6 +307,7 @@ impl Volume {
             acl,
             quarantined,
             linux_uid,
+            buffered_create,
         } = attrs;
         validate_name(name)?;
         let directory = matches!(entry, NewEntry::Directory(..) | NewEntry::PrivateHome(..));
@@ -306,7 +343,16 @@ impl Volume {
         } else {
             owner
         };
-        let guard = self.write_checkpoint()?;
+        let runtime = self.writable_runtime()?;
+        let buffered = buffered_create
+            && self.removable_data
+            && self.cache.is_some()
+            && matches!(entry, NewEntry::File(_));
+        let guard = if buffered {
+            runtime.checkpoint.write()?
+        } else {
+            self.write_checkpoint()?
+        };
         let mut tx = Transaction::new(self)?;
         let mut reader = Reader::new(self)?;
         let mut parent = reader.inode(parent)?;
@@ -368,8 +414,23 @@ impl Volume {
         }
         tx.edit(table, false)?[offset..offset + INODE_BYTES].copy_from_slice(&raw);
         self.insert_entry(&mut reader, &mut tx, &mut parent, name, number, file_type)?;
+        // The writer gate keeps the plan valid while any older batch drains.
+        // Never expose the new dentry until preparation and admission succeed.
+        if buffered && !tx.fits(&runtime.writes.lock()) {
+            self.flush_pending(runtime, &guard)?;
+        }
         let result = prepare(child)?;
-        tx.commit(&guard)?;
+        if buffered {
+            let idle = runtime.writes.lock().is_empty();
+            if !tx.enqueue(&runtime.writes) {
+                return Err(FsError::TransactionTooLarge);
+            }
+            if idle {
+                runtime.orphans.schedule();
+            }
+        } else {
+            tx.commit(&guard)?;
+        }
         Ok(result)
     }
 

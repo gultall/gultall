@@ -52,6 +52,7 @@ fn bitmap_checksum(volume: &Volume, bytes: &[u8]) -> u32 {
 }
 
 struct Image {
+    ordered: bool,
     block: u32,
     bytes: Allocation,
     next: Option<Owned<Image>>,
@@ -66,6 +67,43 @@ pub(super) struct PendingWrites {
 }
 
 impl PendingWrites {
+    pub(super) fn has_ordered(&self) -> bool {
+        core::iter::successors(self.images.as_deref(), |i| i.next.as_deref()).any(|i| i.ordered)
+    }
+
+    // Each image belongs to a block newly allocated in this unpublished
+    // batch. No home write here may change previously reachable file data.
+    fn write_ordered(&mut self, volume: &Volume) -> FsResult<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let mut cursor = self.images.as_deref_mut();
+        while let Some(first) = cursor.as_ref().map(|i| i.block) {
+            let mut pages: [&mut [u8]; 16] = core::array::from_fn(|_| &mut [][..]);
+            let mut count = 0;
+            for page in &mut pages {
+                if cursor
+                    .as_ref()
+                    .is_none_or(|i| i.block != first + count as u32)
+                {
+                    break;
+                }
+                let image = cursor.take().unwrap();
+                if let Some(cache) = &volume.cache {
+                    cache.invalidate(image.block);
+                }
+                *page = image.bytes.as_mut_slice();
+                cursor = image.next.as_deref_mut();
+                count += 1;
+            }
+            volume
+                .disk
+                .write_batch(u64::from(first) * volume.sectors_per_block, &pages[..count])
+                .map_err(|e| disk_error(e.cause()))?;
+        }
+        volume.disk.flush().map_err(disk_error)
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.count == 0
     }
@@ -259,7 +297,6 @@ impl<'a> Transaction<'a> {
     /// On overflow return the plan unpublished. Its caller drains the current
     /// batch before preparing a fresh plan against the next journal sequence.
     pub(super) fn enqueue(&mut self, pending: &Lock<PendingWrites>) -> bool {
-        const DIRTY_BLOCKS: usize = 32;
         if self.find(self.volume.first).is_some() {
             let sb = &mut self.edit(self.volume.first, false).unwrap()[SUPERBLOCK..2 * SUPERBLOCK];
             let recovery = dword(sb, 0x60) & RECOVER != 0;
@@ -267,10 +304,7 @@ impl<'a> Transaction<'a> {
         }
         let mut retired = PendingWrites::default();
         let mut pending = pending.lock();
-        let extra = core::iter::successors(self.images.as_deref(), |image| image.next.as_deref())
-            .filter(|image| !pending.contains(image.block))
-            .count();
-        if pending.count + extra > self.capacity.min(DIRTY_BLOCKS) {
+        if !self.fits(&pending) {
             return false;
         }
         while let Some(mut image) = self.images.take() {
@@ -278,6 +312,32 @@ impl<'a> Transaction<'a> {
             pending.merge(image, &mut retired);
         }
         true
+    }
+
+    pub(super) fn fits(&self, pending: &PendingWrites) -> bool {
+        // A removable disk may spend hundreds of milliseconds on each
+        // barrier. Amortize those barriers over one descriptor, bounded
+        // by the same image count as the rolling journal (under 1 MiB).
+        let limit = if self.volume.removable_data {
+            self.capacity
+        } else {
+            self.capacity.min(32)
+        };
+        let extra = core::iter::successors(self.images.as_deref(), |image| image.next.as_deref())
+            .filter(|image| !pending.contains(image.block))
+            .count();
+        pending.count + extra <= limit
+    }
+
+    pub(super) fn order_data(&mut self, block: u32) {
+        let mut cursor = self.images.as_deref_mut();
+        while let Some(image) = cursor {
+            if image.block == block {
+                image.ordered = true;
+                return;
+            }
+            cursor = image.next.as_deref_mut();
+        }
     }
 
     fn find(&self, block: u32) -> Option<&Image> {
@@ -296,7 +356,11 @@ impl<'a> Transaction<'a> {
     }
 
     pub(super) fn last_orphan(&self) -> u32 {
-        dword(&self.superblock.as_slice()[SUPERBLOCK..], LAST_ORPHAN)
+        // Multiple unlinks in this transaction each prepend to the same list.
+        let image = self
+            .staged(self.volume.first)
+            .unwrap_or(self.superblock.as_slice());
+        dword(&image[SUPERBLOCK..], LAST_ORPHAN)
     }
 
     pub(super) fn set_last_orphan(&mut self, number: u32) -> FsResult<()> {
@@ -321,6 +385,7 @@ impl<'a> Transaction<'a> {
                 self.volume.read_block(block, bytes.as_mut_slice())?;
             }
             let mut node = Owned::new(Image {
+                ordered: false,
                 block,
                 bytes,
                 next: None,
@@ -610,9 +675,39 @@ impl<'a> Transaction<'a> {
             self.images = pending.images.take();
             self.count = core::mem::take(&mut pending.count);
         }
+        // Partition without allocation. Keep both lists until publication
+        // so a pre-commit failure can restore the complete dirty overlay.
+        let mut data = PendingWrites::default();
+        let mut cursor = &mut self.images;
+        while let Some(image) = cursor.as_ref() {
+            if image.ordered {
+                let mut node = cursor.take().unwrap();
+                *cursor = node.next.take();
+                // Each write plan was built by prepending changed pages.
+                // Restore physical order across plans for multi-page I/O.
+                let mut at = &mut data.images;
+                while at.as_ref().is_some_and(|i| i.block < node.block) {
+                    at = &mut at.as_mut().unwrap().next;
+                }
+                node.next = at.take();
+                *at = Some(node);
+                data.count += 1;
+                self.count -= 1;
+            } else {
+                cursor = &mut cursor.as_mut().unwrap().next;
+            }
+        }
         let mut may_have_written = false;
-        let result = self.commit_images(&mut may_have_written);
+        let result = data
+            .write_ordered(self.volume)
+            .and_then(|()| self.commit_images(&mut may_have_written));
         if let Err(error) = result {
+            while let Some(mut image) = data.images.take() {
+                data.images = image.next.take();
+                image.next = self.images.take();
+                self.images = Some(image);
+                self.count += 1;
+            }
             let mut pending = pending.lock();
             pending.images = self.images.take();
             pending.count = self.count;

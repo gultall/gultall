@@ -682,7 +682,7 @@ and memory clobbers apply unchanged. Descriptors are little-endian u64 words,
 8-byte fields in the order below (unaligned descriptors are supported). Every
 input descriptor starts with `size, version, flags` at byte offsets 0, 8, 16.
 `size` must equal the exact size below. File open supports versions 1 through 6.
-fs_stat supports versions 1 through 6. fs_remove, fs_enumerate, and fs_getcwd
+fs_stat supports versions 1 through 6. fs_remove supports versions 1 through 4. fs_enumerate and fs_getcwd
 support versions 1 through 3. fs_rename supports versions 1 and 2. The remaining
 calls in this table use version 1. Unknown versions or flag
 bits return EOPNOTSUPP. No pointer or reserved feature is implicitly trusted.
@@ -738,7 +738,7 @@ Image and script loading require read and execute together.
 | 31 | fs_stat | handle, metadata or content revision output address (v1–3, v5–6) or generation output address and previous generation (v4) | 40 (v1–3, v5–6), 48 (v4) | 0 |
 | 32 | fs_enumerate | handle, cookie, name output address, name capacity, entry output address (v1–3; v3 uses shared cursor with cookie 0) | 64 | 1 for entry, 0 at end |
 | 33 | fs_truncate | handle, new byte size | 40 | 0 |
-| 34 | fs_remove | path address, path byte count; expected instance and expected inode (v2), or pinned open handle (v3) | 40 (v1), 56 (v2), 48 (v3) | 0 |
+| 34 | fs_remove | path address, path byte count; expected instance and expected inode (v2), pinned open handle (v3), or parent path with handle array address and count (v4) | 40 (v1), 56 (v2 and v4), 48 (v3) | 0 |
 | 35 | fs_chdir | path address, path byte count | 40 | 0 |
 | 36 | fs_getcwd | buffer address, capacity, directory handle (v2), or path address and byte count (v3) | 40 (v1), 48 (v2), 56 (v3) | path byte count |
 | 46 | fs_rename | old path address, old path byte count, new path address, new path byte count; expected source and destination instance and inode (v2) | 56 (v1), 88 (v2) | 0 |
@@ -772,6 +772,22 @@ other flags, CONTROL or a console authority handle with EINVAL. It returns ENOTD
 (-12) if backing or handle funding fails. It creates an empty regular file
 with the requested rights and no directory entry. Only handles, stream
 bindings and operations that retain it keep the file alive.
+fs_remove version 4 unlinks 1–32 pinned entries in one native ext4 journal
+transaction. Its 56-byte descriptor contains a counted directory path, a pointer
+to an array of u64 open handles and a handle count. With flags zero all entries
+must be regular files, symlinks or passive special entries directly in that directory. Flag 2
+(`FS_REMOVE_POSTORDER`) permits descendants on that mount, including directories.
+A directory may only follow all its remaining children. Unlisted names, including
+unsupported entries, cause ENOTEMPTY. The kernel never expands the list.
+
+The kernel snapshots the array, pins each target and verifies attached ancestry,
+traversal and mutation permissions, sticky rules, entry identities and mount
+protections. It locks directories parent-first under the ext4 namespace writer.
+An invalid count returns EINVAL. Other backends and repeated inode numbers
+(including hard links) return EOPNOTSUPP. If the plan exceeds journal capacity,
+E2BIG leaves the group untouched. Callers may retry smaller groups on EOPNOTSUPP
+or E2BIG. Open handles continue to pin unlinked files.
+
 fs_remove flag 1 (`FS_REMOVE_DIRECTORY`) removes an empty directory; zero unlinks
 a file or symbolic link. Version 1 takes the 40-byte path descriptor. Version 2
 takes a 56-byte descriptor appending `expected_instance` and `expected_inode`
@@ -897,6 +913,13 @@ requests from non-bootstrap callers and paths outside the protected
 namespace return EACCES (-13). Nonregular objects return EINVAL. The open
 pins the verified file for ordinary reads through call 29.
 
+Flag 4096 (`FS_BUFFERED_CREATE`) permits a v1 exclusive regular-file create
+to join the removable ext4 writeback queue. It requires `FS_CREATE` and
+write rights. Only `FS_QUARANTINE` may accompany these flags. Control rights
+and invalid combinations return EINVAL. Other mounts use ordinary create
+semantics. The entry is visible immediately. Call fsync on the volume to
+check durability before reporting success.
+
 Flag 128 (`FS_STAGE`) requires a writable journaled ext4 parent directory for
 exclusive regular-file creation (`FS_CREATE`). Flag validation runs before
 privilege and filesystem checks: missing `FS_CREATE` or any combination with
@@ -1010,7 +1033,11 @@ writes through an ext4 file binding.
 
 Version 1 of fs_stat writes 32 bytes: `instance, inode, kind, byte_size` at
 offsets 0/8/16/24.
-Kind is 1 for file, 2 for directory, 3 for device, and 4 for symbolic link.
+Kind is 1 for file, 2 for directory, 3 for live device, 4 for symbolic link,
+5 for character device node, 6 for block device node, 7 for FIFO and 8 for
+Unix socket. Kinds 5–8 are passive ext4 entries. They support metadata
+handles and unlink, including conditional and batched removal. Opening them
+for data I/O is unsupported. Device numbers never select a Gultall driver.
 Directory/device size is 0. Stat uses a handle to the resolved object.
 Enumeration reports the symbolic link's own kind and inode. Identity is the pair
 (instance,inode). fs_enumerate writes one **complete** counted name (no NUL) and
@@ -1132,8 +1159,8 @@ before cancellation is retained, then retirement releases installed handles.
 
 Ext4 reports the VFS instance ID and on-disk inode number. Separate hard-link
 names have independent cookies and share the same `(instance, inode)` identity.
-Enumeration skips unsupported inode kinds. Direct lookup of these names
-returns EOPNOTSUPP. Reads of legacy indirect files and traversal into legacy
+Enumeration includes passive special entries. Reads of legacy indirect files
+and traversal into legacy
 indirect directories return EOPNOTSUPP. The M23 profile returns EROFS for
 mutation, including opens with WRITE or TRUNCATE rights. The M24 journaled
 profile permits WRITE and TRUNCATE opens, sparse growth, allocation into holes,
@@ -1353,7 +1380,7 @@ contracts. [M25b contract](host-sharing.md)
 | ENOTEMPTY | -39 | rmdir or rename replacement targets a nonempty directory |
 | ELOOP | -40 | path lookup needs more than 40 ext4 symbolic link expansions |
 | EOVERFLOW | -75 | I/O interval/count overflow (29/30), path/output count exceeds isize::MAX, namespace membership identity or directory cookie exhausted during creation (27/28/48), ramfs inode identity exhausted during creation (27/28), virtio-fs enumeration cookie space exhausted (32), getcwd length arithmetic overflow, kernel log cursor overtaken by eviction, fs_stat v4 directory change generation exhausted (31), or ext4 content revision exhausted on fs_stat v6 (31) |
-| EOPNOTSUPP | -95 | unknown descriptor version, unsupported flags, symbolic link creation outside ext4, direct lookup of a private ext4 name, legacy indirect access, or mutation of an immutable or append-only ext4 file |
+| EOPNOTSUPP | -95 | unknown descriptor version, unsupported flags, symbolic link creation outside ext4, data I/O on a passive ext4 entry, legacy indirect access, or mutation of an immutable or append-only ext4 file |
 | ECANCELED | -125 | process cancellation observed during preparation or sleeping VM/VFS lock acquisition; later I/O returns progress instead |
 
 Path calls (27/28/34/35/36 v3/46/48/55/72) can return resolution/preparation errors in the table;

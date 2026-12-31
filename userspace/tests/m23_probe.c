@@ -103,7 +103,10 @@ static void basic(int reversed) {
     link = OPEN("/mount/disk/kinds/long", 0, 1);
     CHECK(link > 0);
     close_file(link);
-    CHECK(OPEN("/mount/disk/kinds/b-fifo", 0, 1) == -95);
+    int64_t fifo = OPEN("/mount/disk/kinds/b-fifo", 0, GULTALL_FS_METADATA);
+    CHECK(fifo > 0 && metadata(fifo).kind == GULTALL_FS_FIFO_KIND);
+    close_file(fifo);
+    CHECK(OPEN("/mount/disk/kinds/b-fifo", 0, GULTALL_FS_READ) == -95);
     CHECK(OPEN("/mount/disk/kinds/b-missing", 0, 1) == -2);
     link = OPEN("/mount/disk/chain/01", 0, 1);
     CHECK(link > 0);
@@ -116,6 +119,8 @@ static void basic(int reversed) {
     int64_t kinds = OPEN("/mount/disk/kinds", 2, 4);
     CHECK(kinds > 0);
     CHECK(next(kinds, 2, out, sizeof(out), &e) == 1 && out[0] == 'a');
+    CHECK(next(kinds, e.next_cookie, out, sizeof(out), &e) == 1 &&
+          e.name_bytes == 6 && equal(out, "b-fifo", 6) && e.kind == GULTALL_FS_FIFO_KIND);
     CHECK(next(kinds, e.next_cookie, out, sizeof(out), &e) == 1 && out[0] == 'b' &&
           e.kind == GULTALL_FS_SYMLINK_KIND);
     CHECK(next(kinds, e.next_cookie, out, sizeof(out), &e) == 1 && out[0] == 'c');

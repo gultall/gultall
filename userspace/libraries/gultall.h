@@ -1084,12 +1084,21 @@ static inline int64_t gultall_fs_access(const char *path, uint64_t bytes, uint64
 /* Call 27 v1 regular-file open. Complete native ext4 writes durably.
  * Requires WRITE and rejects DIRECTORY and CONTROL. */
 #define GULTALL_FS_SYNC 2048
+// Exclusive writable v1 file creation. The name may be buffered until fsync.
+#define GULTALL_FS_BUFFERED_CREATE 4096
 #define GULTALL_FS_IO_CURSOR 4
 #define GULTALL_FS_REMOVE_DIRECTORY 1
+/* Version 4 accepts pinned descendants in child-before-parent order. */
+#define GULTALL_FS_REMOVE_POSTORDER 2
 #define GULTALL_FS_FILE_KIND 1
 #define GULTALL_FS_DIRECTORY_KIND 2
 #define GULTALL_FS_DEVICE_KIND 3
 #define GULTALL_FS_SYMLINK_KIND 4
+// Inert ext4 entries support metadata only and never bind a device or stream.
+#define GULTALL_FS_CHARACTER_NODE_KIND 5
+#define GULTALL_FS_BLOCK_NODE_KIND 6
+#define GULTALL_FS_FIFO_KIND 7
+#define GULTALL_FS_SOCKET_KIND 8
 typedef struct { uint64_t size, version, flags, path, path_bytes, rights; } gultall_fs_open_desc;
 /* Call 27 v4, FS_REGULAR | FS_NOFOLLOW, rights restricted to READ and METADATA. */
 typedef struct { gultall_fs_open_desc base; uint64_t directory; } gultall_fs_open_child_desc;
@@ -1108,6 +1117,11 @@ _Static_assert(sizeof(gultall_fs_remove_expected_desc) == 56, "filesystem ABI");
 typedef struct {
     uint64_t size, version, flags, path, path_bytes, handle;
 } gultall_fs_remove_handle_desc;
+#define GULTALL_FS_REMOVE_BATCH_MAX 32
+typedef struct {
+    uint64_t size, version, flags, parent, parent_bytes, handles, count;
+} gultall_fs_remove_batch_desc;
+_Static_assert(sizeof(gultall_fs_remove_batch_desc) == 56, "filesystem ABI");
 _Static_assert(sizeof(gultall_fs_remove_handle_desc) == 48, "filesystem ABI");
 typedef struct { uint64_t size, version, flags, handle, buffer, bytes, offset; } gultall_fs_io_desc;
 _Static_assert(sizeof(gultall_fs_io_desc) == 56, "filesystem ABI");
@@ -1357,7 +1371,7 @@ static inline int64_t gultall_fs_stat(uint64_t descriptor) { return gultall_raw(
  * output ranges and copying either. EFAULT and ERANGE leave both untouched. At EOF both
  * ranges must still be writable. Version 2 appends flags to the 32-byte
  * result. Ext4 links report GULTALL_FS_SYMLINK_KIND
- * and their own inode. Unsupported inode kinds are skipped. On
+ * and their own inode. Device nodes, FIFOs and sockets are metadata-only. On
  * virtio-fs, cookies greater than 2 are local to the open description and
  * are published only after both outputs are delivered. */
 static inline int64_t gultall_fs_enumerate(uint64_t descriptor) { return gultall_raw(32, descriptor, 0, 0); }

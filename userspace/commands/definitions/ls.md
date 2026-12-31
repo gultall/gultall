@@ -7,7 +7,9 @@ directory listing starts with its path.
 
 Use `ls -l` for the file type, permission bits, size in bytes, local
 modification time and name. The leading character is `-` for a file,
-`d` for a directory, `c` for a device or `l` for a symbolic link.
+`d` for a directory, `c` for a live device or character device node,
+`b` for a block device node, `p` for a named pipe, `s` for a Unix socket
+or `l` for a symbolic link.
 A link includes its target after `->`. A trailing slash follows a link
 to a directory. A dash in the time column means the time is unavailable.
 

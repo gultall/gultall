@@ -151,7 +151,7 @@ static void show_entry(const listing_style *style, uint64_t kind, uint64_t flags
 }
 
 static void details(const gultall_fs_metadata_v5 *info) {
-    const char kinds[] = "?-dcl";
+    const char kinds[] = "?-dclcbps";
     uint64_t kind = info->base.base.base.kind;
     char mode[] = "----------";
     mode[0] = kind < sizeof kinds - 1 ? kinds[kind] : '?';

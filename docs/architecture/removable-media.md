@@ -20,6 +20,18 @@ automatically mounted at `/mnt/usb2p1`. Native ext4 retains its on-disk ACLs.
 A successful explicit unmount removes the auto-created mount point and the
 daemon tries it again only after a new attachment.
 
+Use `dmesg` to check USB discovery and session mount results. The
+publication message includes the number of partitions exposed in
+`/dev`. A count of zero means the disk was detected but the scan found
+no usable partition entries or bare volume. If the primary and backup
+GPT headers pass their checksum checks but disagree on disk identity,
+`dmesg` reports the device path and both disk GUIDs. Gultall leaves the
+partitions unpublished and does not rewrite either header.
+Session mount messages
+identify the partition by device name. The daemon reports unrecognized
+filesystems separately on the console. Use `disk list` to see current
+mount paths.
+
 The kernel publishes attachment identities, verifies mount authority,
 enforces access checks, and handles device loss. Upon session retirement it
 revokes access, then flushes and detaches the session's mounts once open
@@ -53,3 +65,11 @@ Unclaimed devices release their slots.
 Build with `GULTALL_REMOVABLE_FS_TESTS=1` and use
 `tests/storage/check_removable_followup.py` for simulated worker exit, rename rollback,
 partition authority, and unplug during write in QEMU.
+
+## USB bulk-only batches
+
+A removable bulk-only disk groups consecutive 4 KiB pages into one READ(10)
+or WRITE(10) command per group of up to 16 pages. The data phase reuses
+the existing DMA page for each transfer. The command wrapper, status and
+residue cover the whole group. Streamed and non-page transfers retain
+individual commands.

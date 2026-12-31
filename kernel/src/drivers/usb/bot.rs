@@ -38,11 +38,33 @@ pub(super) trait Bulk {
     fn trace_command(&self, tag: u32, cdb: &[u8], bytes: u32, result: &str);
 }
 
+#[cfg(not(feature = "qualification"))]
+pub(super) trait PageInput {
+    fn size(&self) -> usize;
+    fn receive(&mut self, pipe: &mut dyn Bulk) -> Result<(), Error>;
+}
+#[cfg(not(feature = "qualification"))]
+impl PageInput for &mut [&mut [u8]] {
+    fn size(&self) -> usize {
+        self.iter().map(|p| p.len()).sum()
+    }
+    fn receive(&mut self, pipe: &mut dyn Bulk) -> Result<(), Error> {
+        for page in self.iter_mut() {
+            pipe.receive(page)?;
+        }
+        Ok(())
+    }
+}
+
 pub(super) enum Data<'a> {
     None,
     In(&'a mut [u8]),
     InShort(&'a mut [u8], &'a mut usize),
     Out(&'a [u8]),
+    #[cfg(not(feature = "qualification"))]
+    ReadPages(&'a mut dyn PageInput),
+    #[cfg(not(feature = "qualification"))]
+    WritePages(&'a [&'a mut [u8]]),
 }
 
 impl Data<'_> {
@@ -51,6 +73,10 @@ impl Data<'_> {
             Self::None => 0,
             Self::In(bytes) | Self::InShort(bytes, _) => bytes.len(),
             Self::Out(bytes) => bytes.len(),
+            #[cfg(not(feature = "qualification"))]
+            Self::ReadPages(pages) => pages.size(),
+            #[cfg(not(feature = "qualification"))]
+            Self::WritePages(pages) => pages.iter().map(|p| p.len()).sum(),
         }
     }
 }
@@ -135,10 +161,11 @@ pub(super) fn bot_command(
     if cdb.is_empty() || cdb.len() > 16 {
         return Err(Error::Invalid);
     }
-    let direction = if matches!(data, Data::In(_) | Data::InShort(..)) {
-        0x80
-    } else {
-        0
+    let direction = match data {
+        Data::In(_) | Data::InShort(..) => 0x80,
+        #[cfg(not(feature = "qualification"))]
+        Data::ReadPages(_) => 0x80,
+        _ => 0,
     };
     let length = u32::try_from(data.len()).map_err(|_| Error::Invalid)?;
     let mut wrapper = [0; 31];
@@ -183,6 +210,16 @@ fn exchange(
             expected_residue = length.checked_sub(actual).ok_or(Error::Invalid)?;
         }
         Data::Out(bytes) => pipe.send(bytes)?,
+        // One CBW and one CSW. Each intermediate page is a whole
+        // number of USB packets, so no short packet ends the data phase.
+        #[cfg(not(feature = "qualification"))]
+        Data::ReadPages(pages) => pages.receive(pipe)?,
+        #[cfg(not(feature = "qualification"))]
+        Data::WritePages(pages) => {
+            for page in pages {
+                pipe.send(page)?;
+            }
+        }
     }
     let mut status = [0; 13];
     pipe.phase("status");
@@ -332,7 +369,7 @@ impl Disk {
         self.geometry
     }
 
-    fn run(
+    pub(super) fn run(
         &mut self,
         pipe: &mut impl Bulk,
         cdb: &[u8],

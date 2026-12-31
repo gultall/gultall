@@ -25,7 +25,7 @@ mod shared;
 
 #[path = "namespace.rs"]
 mod namespace;
-pub(crate) use namespace::{CreateAttrs, NewEntry, RenameSource, RenameTarget};
+pub(crate) use namespace::{CreateAttrs, NewEntry, Removal, RenameSource, RenameTarget};
 #[path = "acl.rs"]
 mod acl;
 #[path = "orphans.rs"]
@@ -252,6 +252,7 @@ impl PowerFlush<'_> {
 
 pub(crate) struct Volume {
     disk: Span,
+    removable_data: bool,
     sectors_per_block: u64,
     pub block_bytes: usize,
     blocks: u32,
@@ -719,6 +720,10 @@ impl Volume {
         require(descriptor_blocks < blocks - first)?;
         let mut volume = Self {
             executable_paging: true,
+            #[cfg(not(feature = "qualification"))]
+            removable_data: matches!(mode, MountMode::RemovableData),
+            #[cfg(feature = "qualification")]
+            removable_data: false,
             disk,
             sectors_per_block,
             block_bytes,
@@ -1367,6 +1372,11 @@ impl Volume {
         if runtime.writes.lock().is_empty() {
             return Ok(());
         }
+        // Finish older log records before writing newly allocated blocks
+        // home. Replay must never overwrite them with an earlier incarnation.
+        if runtime.writes.lock().has_ordered() {
+            self.checkpoint_committed(guard, true)?;
+        }
         let tx = Transaction::on_disk(self).inspect_err(|error| {
             if !matches!(error, FsError::NoMemory | FsError::Cancelled) {
                 guard.fail();
@@ -1647,6 +1657,9 @@ impl Volume {
             let logical = (at / self.block_bytes as u64) as u32;
             let data = extents::materialize(&mut reader, &mut tx, &mut current, logical)?;
             input.copy_into(&mut tx.edit(data.block, data.clear)?[within..within + len]);
+            if self.removable_data && data.newly_allocated {
+                tx.order_data(data.block);
+            }
             sectors += i64::from(data.sectors);
             at += len as u64;
             remaining -= len;
@@ -2759,17 +2772,39 @@ impl Inode {
         self.links == 1
     }
 
+    // Check the layout both before unlink and during crash recovery.
+    // In particular, i_block in a device inode can encode a device number.
+    // Never interpret it as a block pointer or an extent tree.
+    fn validate_removal(&self, block_bytes: usize) -> FsResult<()> {
+        match self.file_type {
+            1 | 2 if self.extents => Ok(()),
+            3..=6
+                if !self.extents
+                    && self.size == 0
+                    && self.sectors == self.xattr_sectors(block_bytes) =>
+            {
+                Ok(())
+            }
+            7 => self.link_inline(block_bytes).map(drop),
+            _ => Err(FsError::Unsupported),
+        }
+    }
+
+    fn xattr_sectors(&self, block_bytes: usize) -> u64 {
+        if self.external_xattr != 0 {
+            (block_bytes / 512) as u64
+        } else {
+            0
+        }
+    }
+
     // Fast symlinks have no data sectors. An external xattr block, when
     // present, counts toward i_blocks even for a fast symlink.
     fn link_inline(&self, block_bytes: usize) -> FsResult<bool> {
         require(self.file_type == 7 && (1..block_bytes as u64).contains(&self.size))?;
-        let xattr_sectors = if self.external_xattr != 0 {
-            block_bytes / 512
-        } else {
-            0
-        };
-        require(self.sectors >= xattr_sectors as u64)?;
-        if self.sectors == xattr_sectors as u64 {
+        let xattr_sectors = self.xattr_sectors(block_bytes);
+        require(self.sectors >= xattr_sectors)?;
+        if self.sectors == xattr_sectors {
             require(!self.extents && self.size < INODE_DATA_BYTES as u64)?;
             Ok(true)
         } else if self.extents {

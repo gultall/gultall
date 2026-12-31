@@ -1056,9 +1056,16 @@ pub const FS_STAGE: u64 = 128;
 /// read-only ext4 with `EROFS` (-30) before publishing a name.
 pub const FS_QUARANTINE: u64 = 256;
 pub const FS_REMOVE_DIRECTORY: u64 = 1;
+/// Version 4 accepts pinned descendants in child-before-parent order.
+pub const FS_REMOVE_POSTORDER: u64 = 2;
 pub const FS_FILE_KIND: u64 = 1;
 pub const FS_DIRECTORY_KIND: u64 = 2;
 pub const FS_SYMLINK_KIND: u64 = 4;
+// Inert ext4 entries support metadata only and never bind a device or stream.
+pub const FS_CHARACTER_NODE_KIND: u64 = 5;
+pub const FS_BLOCK_NODE_KIND: u64 = 6;
+pub const FS_FIFO_KIND: u64 = 7;
+pub const FS_SOCKET_KIND: u64 = 8;
 /// Fixed-width filesystem layout, version 1; see the syscall reference.
 /// Open and create pin a file's effective private-home binding at acquisition.
 /// Metadata and I/O enforce that binding for the caller, including after transfer.
@@ -1276,7 +1283,20 @@ pub struct FsRemoveHandleDesc {
     pub handle: u64,
 }
 const _: () = assert!(core::mem::size_of::<FsRemoveHandleDesc>() == 48);
-/// Fixed-width filesystem layout, version 1; see the syscall reference.
+/// Version 4 unlinks a bounded array of native ext4 sibling handles.
+#[repr(C)]
+pub struct FsRemoveBatchDesc {
+    pub size: u64,
+    pub version: u64,
+    pub flags: u64,
+    pub parent: u64,
+    pub parent_bytes: u64,
+    pub handles: u64,
+    pub count: u64,
+}
+const _: () = assert!(core::mem::size_of::<FsRemoveBatchDesc>() == 56);
+pub const FS_REMOVE_BATCH_MAX: usize = 32;
+/// Fixed-width filesystem layout, version 1.
 #[repr(C)]
 pub struct FsIoDesc {
     pub size: u64,
@@ -1369,6 +1389,8 @@ pub const FS_CREATE_OR_OPEN: u64 = 1024;
 /// Call 27 v1 regular-file open. Complete native ext4 writes durably.
 /// Requires WRITE and rejects DIRECTORY and CONTROL.
 pub const FS_SYNC: u64 = 2048;
+// Exclusive writable v1 file creation. The name may be buffered until fsync.
+pub const FS_BUFFERED_CREATE: u64 = 4096;
 /// Call 29/30 flag for transferring through a shared open cursor.
 pub const FS_IO_CURSOR: u64 = 4;
 
@@ -1656,7 +1678,7 @@ pub unsafe fn fs_stat(descriptor: u64) -> i64 {
 /// Ext4 stages the result before validating both resident writable ranges.
 /// EFAULT and ERANGE leave both untouched. EOF still validates both outputs.
 /// Ext4 symbolic links report FS_SYMLINK_KIND and their own inode.
-/// Enumeration skips unsupported inode kinds. Virtio-fs stages output like
+/// Device nodes, FIFOs and sockets are metadata-only. Virtio-fs stages output like
 /// ext4. Cookies greater than 2 are local to their open description and are
 /// published only after both outputs are delivered.
 pub unsafe fn fs_enumerate(descriptor: u64) -> i64 {
