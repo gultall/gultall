@@ -6,18 +6,16 @@ use super::{
     model::{self, Listing},
     trash,
 };
+pub(super) use crate::fileops::work::{ChoiceOnConflict, Conflict};
 use crate::{
     buffer::Buffer,
-    desktop::{self, Handle, Mapping, Result, header, join, send, thread_with_stack},
+    desktop::Result,
+    fileops::work::{Context, Operation, Outcome, Request},
 };
-use core::{
-    cell::UnsafeCell,
-    ptr::NonNull,
-    sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-};
-use gultall_syscall as p;
+pub(super) type Job = crate::fileops::work::Job<Task>;
 
 pub(super) enum Task {
+    Operation(Operation),
     Listing {
         index: core::cell::Cell<Option<super::archive::Index>>,
         path: Buffer<u8>,
@@ -25,7 +23,6 @@ pub(super) enum Task {
         displayed: bool,
         order: model::Order,
     },
-    Extract(super::archive::Extraction),
     Watch(u64, u64),
     TreeListing(Buffer<u8>, bool),
     Registry(Option<Buffer<u8>>, bool),
@@ -36,10 +33,6 @@ pub(super) enum Task {
     Global(Buffer<u8>),
     Local(Buffer<u8>, Buffer<u8>),
     TrashList,
-    TrashItem(Buffer<u8>, u64),
-    TrashRestore(trash::Entry, Option<Buffer<u8>>),
-    TrashDelete(Buffer<trash::Entry>),
-    Delete(Buffer<(Buffer<u8>, u64)>),
     DesktopLink(
         Buffer<u8>,
         Buffer<u8>,
@@ -47,14 +40,6 @@ pub(super) enum Task {
         crate::desktop_geometry::Point,
         crate::desktop_geometry::Point,
     ),
-    Transfer {
-        source: Buffer<u8>,
-        destination: Buffer<u8>,
-        kind: u64,
-        moving: bool,
-        guard: Option<model::TransferGuard>,
-        default: Option<ChoiceOnConflict>,
-    },
 }
 
 pub(super) enum Output {
@@ -71,10 +56,21 @@ pub(super) enum Output {
     TrashList(Listing, Buffer<trash::Entry>),
 }
 
-impl Task {
-    fn run(&self, shared: &Shared) -> Result<Output> {
+impl Request for Task {
+    type Output = Output;
+    fn prepare(&self, meter: &crate::fileops::meter::Meter) {
+        if let Task::Operation(op) = self {
+            op.prepare(meter);
+        }
+    }
+    fn run(&self, shared: &Context) -> Result<Output> {
         let stop = &shared.stop;
         match self {
+            Self::Operation(op) => op.run(shared).map(|result| match result {
+                Outcome::Transfer => Output::Transfer,
+                Outcome::Extracted(ok) => Output::Extracted(ok),
+                Outcome::TrashUnavailable(code) => Output::TrashUnavailable(code),
+            }),
             Self::Listing {
                 index,
                 path,
@@ -102,16 +98,6 @@ impl Task {
                         None,
                     ))
                 }),
-            Self::Extract(request) => request
-                .run(
-                    stop,
-                    &shared.decoder,
-                    &Conflicts {
-                        shared,
-                        default: core::cell::Cell::new(None),
-                    },
-                )
-                .map(Output::Extracted),
             Self::Watch(directory, since) => {
                 super::watch::generation(*directory, *since).map(|_| Output::DirectoryChanged)
             }
@@ -152,288 +138,11 @@ impl Task {
             Self::TrashList => {
                 trash::list(stop).map(|(listing, entries)| Output::TrashList(listing, entries))
             }
-            Self::TrashItem(path, kind) => {
-                trash::move_item(path, *kind, stop).map(|outcome| match outcome {
-                    trash::Move::Moved => Output::Transfer,
-                    trash::Move::Unavailable(error) => Output::TrashUnavailable(error),
-                })
-            }
-            Self::TrashRestore(entry, directory) => {
-                trash::restore(entry, directory.as_deref(), stop).map(|()| Output::Transfer)
-            }
-            Self::TrashDelete(entries) => {
-                let mut failure = None;
-                for entry in entries.iter() {
-                    model::checkpoint(stop)?;
-                    if let Err(error) = trash::delete(entry, stop) {
-                        failure.get_or_insert(error);
-                    }
-                }
-                failure.map_or(Ok(Output::Transfer), Err)
-            }
-            Self::Delete(targets) => {
-                let mut failure = None;
-                for (path, kind) in targets.iter() {
-                    model::checkpoint(stop)?;
-                    if let Err(error) = trash::delete_tree(path, *kind, stop) {
-                        failure.get_or_insert(error);
-                    }
-                }
-                failure.map_or(Ok(Output::Transfer), Err)
-            }
             Self::DesktopLink(home, source, name, point, extent) => {
                 model::checkpoint(stop)?;
                 crate::desktop_items::add_link(home, source, name, *point, *extent)
                     .map(|()| Output::Transfer)
             }
-            Self::Transfer {
-                source,
-                destination,
-                kind,
-                moving,
-                guard,
-                default,
-            } => {
-                let conflicts = Conflicts {
-                    shared,
-                    default: core::cell::Cell::new(*default),
-                };
-                model::transfer(
-                    source,
-                    destination,
-                    *kind,
-                    *moving,
-                    guard.as_ref(),
-                    stop,
-                    &conflicts,
-                )?;
-                Ok(Output::Transfer)
-            }
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ChoiceOnConflict {
-    Skip,
-    Overwrite,
-}
-
-pub(super) struct Conflict {
-    pub direct: bool,
-    pub source: Buffer<u8>,
-    pub target: Buffer<u8>,
-}
-
-const IDLE: u32 = 0;
-const ASK: u32 = 1;
-const CANCEL: u32 = 2;
-const SKIP: u32 = 3;
-const OVERWRITE: u32 = 4;
-const REPEAT: u32 = 8;
-
-/// Only the worker calls choose. It retains its place in a recursive copy
-/// and its handles across each owner-modal prompt without holding UI locks.
-pub(super) struct Conflicts<'a> {
-    shared: &'a Shared,
-    default: core::cell::Cell<Option<ChoiceOnConflict>>,
-}
-
-impl Conflicts<'_> {
-    pub fn progress(&self, verifying: bool, files: u64, bytes: u64) {
-        self.shared.verifying.store(verifying, Ordering::Relaxed);
-        self.shared.files.store(files, Ordering::Relaxed);
-        self.shared.bytes.store(bytes, Ordering::Relaxed);
-        let _ = send(self.shared.wake, &header(0x100, 0, 0), None);
-    }
-
-    pub fn choose(&self, source: &[u8], target: &[u8], direct: bool) -> Result<ChoiceOnConflict> {
-        if let Some(choice) = self.default.get() {
-            return Ok(choice);
-        }
-        let conflict = Conflict {
-            direct,
-            source: crate::launcher_descriptor::bytes(&[source])?,
-            target: crate::launcher_descriptor::bytes(&[target])?,
-        };
-        let shared = self.shared;
-        // SAFETY: only the worker writes before publishing ASK. It cannot
-        // reuse this slot until the UI releases its answer after taking it.
-        unsafe { *shared.conflict.get() = Some(conflict) };
-        let state = &shared.decision;
-        state
-            .compare_exchange(IDLE, ASK, Ordering::AcqRel, Ordering::Acquire)
-            .map_err(|_| -125)?;
-        let _ = send(shared.wake, &header(0x100, 0, 0), None);
-        loop {
-            let answer = state.load(Ordering::Acquire);
-            let choice = match answer & !REPEAT {
-                ASK => match p::futex_wait(state, ASK, None) {
-                    0 | -11 => continue,
-                    error => return Err(error),
-                },
-                SKIP => ChoiceOnConflict::Skip,
-                OVERWRITE => ChoiceOnConflict::Overwrite,
-                _ => return Err(-125),
-            };
-            state
-                .compare_exchange(answer, IDLE, Ordering::AcqRel, Ordering::Acquire)
-                .map_err(|_| -125)?;
-            if answer & REPEAT != 0 {
-                self.default.set(Some(choice));
-            }
-            return Ok(choice);
-        }
-    }
-}
-
-struct Shared {
-    decision: AtomicU32,
-    conflict: UnsafeCell<Option<Conflict>>,
-    task: Task,
-    wake: u64,
-    finished: AtomicBool,
-    stop: AtomicBool,
-    decoder: AtomicU64,
-    verifying: AtomicBool,
-    bytes: AtomicU64,
-    files: AtomicU64,
-    output: UnsafeCell<Option<Result<Output>>>,
-}
-
-pub(super) struct Job {
-    ptr: NonNull<Shared>,
-    completion: Handle,
-    _store: Mapping,
-}
-
-impl Job {
-    pub fn start(task: Task, wake: u64) -> Result<Self> {
-        let store = Mapping::new(size_of::<Shared>())?;
-        let ptr = store.ptr.cast::<Shared>();
-        // SAFETY: the mapping is aligned and exclusively owns an initialized
-        // Shared before spawn makes it available to the worker.
-        unsafe {
-            ptr.as_ptr().write(Shared {
-                decision: AtomicU32::new(IDLE),
-                conflict: UnsafeCell::new(None),
-                task,
-                wake,
-                finished: AtomicBool::new(false),
-                stop: AtomicBool::new(false),
-                decoder: AtomicU64::new(0),
-                verifying: AtomicBool::new(false),
-                bytes: AtomicU64::new(0),
-                files: AtomicU64::new(0),
-                output: UnsafeCell::new(None),
-            });
-        }
-        match thread_with_stack(worker_entry, ptr.as_ptr() as u64, 128 * 1024) {
-            Ok(completion) => Ok(Self {
-                ptr,
-                completion,
-                _store: store,
-            }),
-            Err(error) => {
-                // SAFETY: thread creation failed; only this scope owns Shared.
-                unsafe { ptr.as_ptr().drop_in_place() };
-                Err(error)
-            }
-        }
-    }
-
-    fn shared(&self) -> &Shared {
-        // SAFETY: initialized in start and retained until after the join.
-        unsafe { self.ptr.as_ref() }
-    }
-
-    pub fn progress(&self) -> (bool, u64, u64) {
-        let shared = self.shared();
-        (
-            shared.verifying.load(Ordering::Relaxed),
-            shared.files.load(Ordering::Relaxed),
-            shared.bytes.load(Ordering::Relaxed),
-        )
-    }
-
-    pub fn cancel(&self) {
-        // Pair with the registration handshake in Reader::start. Either
-        // cancel observes the decoder or the worker sees stop before it
-        // instructs the helper to begin reading the archive.
-        self.shared().stop.store(true, Ordering::SeqCst);
-        let pid = self.shared().decoder.swap(0, Ordering::SeqCst);
-        if pid != 0 {
-            // Exit can race this request. Closing the helper's pipe wakes
-            // the worker even while libarchive is skipping a large member.
-            let _ = p::process_terminate(pid);
-        }
-        let state = &self.shared().decision;
-        if state.swap(CANCEL, Ordering::AcqRel) == ASK {
-            p::futex_wake(state, 1);
-        }
-    }
-
-    pub fn conflict(&mut self) -> Option<Conflict> {
-        let shared = self.shared();
-        if shared.decision.load(Ordering::Acquire) != ASK {
-            return None;
-        }
-        // SAFETY: the UI exclusively takes a published request. Worker
-        // waits for the reply and cancellation joins it before freeing Shared.
-        unsafe { &mut *shared.conflict.get() }.take()
-    }
-
-    pub fn answer(&self, choice: Option<ChoiceOnConflict>, repeat: bool) {
-        let answer = match choice {
-            None => CANCEL,
-            Some(ChoiceOnConflict::Skip) => SKIP,
-            Some(ChoiceOnConflict::Overwrite) => OVERWRITE,
-        } | if repeat { REPEAT } else { 0 };
-        let state = &self.shared().decision;
-        if state
-            .compare_exchange(ASK, answer, Ordering::Release, Ordering::Relaxed)
-            .is_ok()
-        {
-            p::futex_wake(state, 1);
-        }
-    }
-
-    pub fn take(&mut self) -> Option<Result<Output>> {
-        let shared = self.shared();
-        if !shared.finished.load(Ordering::Acquire) {
-            return None;
-        }
-        // SAFETY: the worker published once and no longer accesses the slot.
-        // The window owns the only mutable Job reference.
-        unsafe { &mut *shared.output.get() }.take()
-    }
-}
-
-impl Drop for Job {
-    fn drop(&mut self) {
-        self.cancel();
-        if join(&self.completion).is_err() {
-            p::exit_status(1);
-        }
-        // SAFETY: the worker has retired and Shared is exclusively owned.
-        unsafe { self.ptr.as_ptr().drop_in_place() };
-    }
-}
-
-desktop::entry!(worker_entry, worker_main);
-extern "C" fn worker_main(raw: u64) -> ! {
-    // SAFETY: the owner initialized Shared and joins before releasing it.
-    let shared = unsafe { &*(raw as *const Shared) };
-    let mut result = shared.task.run(shared);
-    shared.decoder.store(0, Ordering::SeqCst);
-    // A cancellation can surface as a short pipe read or coincide with EOF.
-    if matches!(shared.task, Task::Extract(_)) && shared.stop.load(Ordering::SeqCst) {
-        result = Err(-125);
-    }
-    // SAFETY: only this worker accesses the slot before publishing finished.
-    unsafe { *shared.output.get() = Some(result) };
-    shared.finished.store(true, Ordering::Release);
-    // A saturated queue already contains events that wake the window.
-    let _ = send(shared.wake, &header(0x100, 0, 0), None);
-    desktop::thread_exit()
 }

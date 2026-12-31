@@ -21,6 +21,21 @@ build tools and test helpers available to the selected scenario.
 - `just test kernel` runs the QEMU kernel matrix. A workflow with the same
   name as a scenario runs its standard sequence without arguments.
   Pass scenario options to run the underlying Python check directly.
+- `PYTHONPATH=tools:. python3 tests/applications/check_usb_file_moves.py build/gultall-system.img`
+  moves a mixed folder between two disposable ext4 USB disks under TCG.
+  It checks interrupted and completed images with e2fsck and verifies the
+  copied bytes and skipped entries with debugfs.
+- `just test file-progress` uses QEMU software emulation and a copy of the
+  live system image to check launch forwarding, a sibling browser during a
+  modal conflict, Skip and Skip All inside a mixed folder, overlapping batches in one and two browsers, recursive
+  deletion progress, replacement of a confirmed target, taskbar restore,
+  completion while hidden and cancellation during Rename. A second boot checks
+  relative paths, progress during an early dialog and simultaneous writes
+  to one destination. Run `just build` first.
+- `just test linux-ext4-and-labels --writeback --accel tcg --output build/removable-writeback`
+  boots a disposable recovery system, copies 4 MiB plus a short tail on a
+  simulated Linux-formatted USB volume and counts flushes through unmount.
+  It then checks the filesystem and compares the saved bytes with the source.
 - `just test archives` exercises File Manager on a copy of the live image.
   Add `--volume fat32` or `--volume exfat` for a hotplugged USB disk, or
   `--volume share` for a temporary export using virtiofsd. The slower

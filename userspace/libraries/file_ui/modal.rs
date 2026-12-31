@@ -196,6 +196,18 @@ pub(crate) fn run_with<D: Dialog>(
     font: &mut Font,
     activate: impl FnMut(&mut D, D::Action, &mut dyn FnMut() -> Result<()>) -> Result<bool>,
 ) -> Result<()> {
+    run_with_background(parent, body, font, || true, activate)
+}
+
+/// Service an additional top-level window while the parent is blocked.
+/// Returning false dismisses the prompt without accepting an action.
+pub(crate) fn run_with_background<D: Dialog>(
+    parent: &Client<impl WindowEvents>,
+    body: &mut D,
+    font: &mut Font,
+    mut background: impl FnMut() -> bool,
+    activate: impl FnMut(&mut D, D::Action, &mut dyn FnMut() -> Result<()>) -> Result<bool>,
+) -> Result<()> {
     let size = body.size();
     let client = Client::connect_owned(
         parent,
@@ -211,7 +223,7 @@ pub(crate) fn run_with<D: Dialog>(
             if parent.state.borrow().closed() {
                 return Ok(false);
             }
-            result.map(|()| true)
+            result.map(|()| background())
         },
         activate,
     )

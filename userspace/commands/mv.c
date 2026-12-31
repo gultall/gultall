@@ -90,14 +90,20 @@ static int copy_then_remove(const char *source, const char *target) {
     if (result == 0) {
         gultall_fs_metadata copy, current;
         failed = target;
-        result = metadata(output, &copy);
+        result = gultall_fsync(output);
+        if (result == 0) result = metadata(output, &copy);
         if (result == 0) result = entry_metadata(target, &current);
         if (result == 0 && !same_file(&copy, &current)) result = -116;
         if (result == 0) {
             failed = source;
             result = entry_metadata(source, &current);
             if (result == 0 && !same_file(&original, &current)) result = -116;
-            if (result == 0) result = path_call(34, source, 0);
+            if (result == 0) {
+                gultall_fs_remove_expected_desc remove = {
+                    sizeof remove, 2, 0, PTR(source), user_strlen(source), original.instance, original.inode
+                };
+                result = gultall_fs_remove(PTR(&remove));
+            }
         }
     }
     if (output >= 0) gultall_handle_close(output);

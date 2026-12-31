@@ -1,5 +1,5 @@
-//! Shared managed-surface transport. One UI continuation serializes requests
-//! across its connections using the process reply watchdog.
+//! Shared managed-surface transport. Each connection serializes its own
+//! requests. Independent UI threads share one process reply watchdog.
 #[path = "desktop_client/revocation_probe.rs"]
 mod revocation_probe;
 
@@ -73,32 +73,51 @@ struct Attempt {
     reply: u64,
     deadline: u64,
     expired: bool,
+}
+
+// Only in-flight round trips occupy slots. Exhaustion fails before sending.
+struct Timers {
+    pending: [Attempt; 64],
     timer_failed: bool,
     stopping: bool,
 }
 
-struct Timer {
-    lock: AtomicU64,
-    state: UnsafeCell<Attempt>,
+impl Timers {
+    const fn new() -> Self {
+        Self {
+            pending: [const {
+                Attempt {
+                    reply: 0,
+                    deadline: 0,
+                    expired: false,
+                }
+            }; 64],
+            timer_failed: false,
+            stopping: false,
+        }
+    }
+
+    fn find(&mut self, reply: u64) -> Option<&mut Attempt> {
+        self.pending.iter_mut().find(|a| a.reply == reply)
+    }
 }
 
-// SAFETY: all state accesses use the native mutex installed before the timer
-// thread starts. Only the main continuation creates and owns endpoints.
+struct Timer {
+    lock: AtomicU64,
+    state: UnsafeCell<Timers>,
+}
+
+// SAFETY: the native mutex protects all state including retirement before
+// closing a handle. Each client has a single owner and a private reply FIFO.
 unsafe impl Sync for Timer {}
 
 static TIMER: Timer = Timer {
     lock: AtomicU64::new(0),
-    state: UnsafeCell::new(Attempt {
-        reply: 0,
-        deadline: 0,
-        expired: false,
-        timer_failed: false,
-        stopping: false,
-    }),
+    state: UnsafeCell::new(Timers::new()),
 };
 
 impl Timer {
-    fn with<T>(&self, f: impl FnOnce(&mut Attempt) -> T) -> T {
+    fn with<T>(&self, f: impl FnOnce(&mut Timers) -> T) -> T {
         let lock = self.lock.load(Ordering::Acquire);
         // SAFETY: lock is a live native mutex owned by the process.
         assert_eq!(unsafe { p::mutex_lock(lock) }, 0);
@@ -110,35 +129,37 @@ impl Timer {
     }
 
     fn arm(&self, endpoint: u64) -> Result<u64> {
-        self.with(|a| {
-            if a.timer_failed {
+        self.with(|timers| {
+            if timers.timer_failed {
                 return Err(-5);
             }
-            if a.expired {
-                return Err(-110);
+            if let Some(old) = timers.find(endpoint) {
+                return Err(if old.expired { -110 } else { -16 });
             }
+            let a = timers.find(0).ok_or(-11)?;
             a.reply = endpoint;
             a.deadline = p::monotonic_time().saturating_add(REPLY_DEADLINE);
             Ok(a.deadline)
         })
     }
 
-    fn accept(&self) -> Result<()> {
-        self.with(|a| {
+    fn accept(&self, endpoint: u64) -> Result<()> {
+        self.with(|timers| {
+            let a = timers.find(endpoint).ok_or(-5)?;
             if a.expired || p::monotonic_time() >= a.deadline {
                 a.expire();
                 return Err(-110);
             }
-            a.deadline = 0;
+            *a = Attempt::default();
             Ok(())
         })
     }
 
-    fn retire(&self) {
-        self.with(|a| {
-            a.reply = 0;
-            a.deadline = 0;
-            a.expired = false;
+    fn retire(&self, endpoint: u64) {
+        self.with(|timers| {
+            if let Some(a) = timers.find(endpoint) {
+                *a = Attempt::default();
+            }
         });
     }
 }
@@ -162,20 +183,27 @@ extern "C" fn watchdog(_: u64) -> ! {
                 return None;
             }
             let now = p::monotonic_time();
-            if a.deadline != 0 && now >= a.deadline {
-                a.expire();
+            let mut next = now.saturating_add(TICK);
+            for attempt in &mut a.pending {
+                if attempt.deadline != 0 {
+                    if now >= attempt.deadline {
+                        attempt.expire();
+                    } else {
+                        next = next.min(attempt.deadline);
+                    }
+                }
             }
-            Some(if a.deadline == 0 {
-                now.saturating_add(TICK)
-            } else {
-                a.deadline
-            })
+            Some(next)
         });
         let Some(until) = until else { thread_exit() };
         if sleep_until(until).is_err() {
             TIMER.with(|a| {
                 a.timer_failed = true;
-                a.expire();
+                for attempt in &mut a.pending {
+                    if attempt.reply != 0 {
+                        attempt.expire();
+                    }
+                }
             });
             thread_exit();
         }
@@ -198,7 +226,7 @@ impl Watchdog {
         // SAFETY: private, initialized descriptor is read synchronously.
         let timer_lock = Handle::new(unsafe { p::mutex_create(&descriptor as *const _ as u64) })?;
         TIMER.lock.store(timer_lock.0, Ordering::Release);
-        TIMER.with(|state| *state = Attempt::default());
+        TIMER.with(|state| *state = Timers::new());
         let worker = thread(watchdog_entry, 0)?;
         Ok(Self {
             worker,
@@ -538,16 +566,18 @@ impl<E: WindowEvents> Client<E> {
         self.with_event_packet(|message| {
             loop {
                 let (n, attachment) = receive(self.reply.0, message, true).map_err(|error| {
-                    ReplyError::Lost(if TIMER.with(|attempt| attempt.expired) {
-                        -110
-                    } else {
-                        error
-                    })
+                    ReplyError::Lost(
+                        if TIMER.with(|t| t.find(self.reply.0).is_some_and(|a| a.expired)) {
+                            -110
+                        } else {
+                            error
+                        },
+                    )
                 })?;
                 match decode(&message[..n]) {
                     Some((HEARTBEAT, 0, 0)) if attachment.is_none() => continue,
                     Some((REPLY, code, op)) if op == expected => {
-                        if let Err(error) = TIMER.accept() {
+                        if let Err(error) = TIMER.accept(self.reply.0) {
                             if expected == CONNECT
                                 && code == 0
                                 && let Some(handle) = attachment
@@ -1130,7 +1160,7 @@ impl<E: WindowEvents> Client<E> {
         self.with_event_packet(|message| {
             TIMER.arm(self.reply.0)?;
             let (n, _) = receive(self.reply.0, message, false)?;
-            TIMER.accept()?;
+            TIMER.accept(self.reply.0)?;
             self.accept_event(&message[..n])
         })
     }
@@ -1159,7 +1189,7 @@ impl<E: WindowEvents> Drop for Client<E> {
     fn drop(&mut self) {
         // The lock synchronizes with any outstanding watchdog shutdown before
         // these owned handles close. The closed reply FIFO can still hold grants.
-        TIMER.retire();
+        TIMER.retire(self.reply.0);
         shutdown(self.reply.0);
         if let Some(updates) = &self.updates {
             shutdown(updates.0);

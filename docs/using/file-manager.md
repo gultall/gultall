@@ -17,13 +17,27 @@ its own File Manager window.
 
 Right-click the desired entry for its actions. **Copy To** and **Move To**
 take a destination folder. Ctrl+L selects the address, Ctrl+N opens another
-window, F2 renames the selection, Delete requests permanent removal, F5
-refreshes, Ctrl+H toggles hidden names, and the Menu key opens the selected
-row's context menu. Removal requires an explicit confirmation. It accepts
-files and empty folders. Copy includes hidden files and merges matching folders.
-Unsupported types such as symbolic links can leave partial results. Folder
-moves do not merge existing directories. Cross-volume directory moves
-report EXDEV.
+window, and F2 renames the selection. Delete moves an item to Trash.
+Shift+Delete asks for confirmation before permanently removing the
+selection, including the contents of selected folders. File Manager holds
+each selected item open during confirmation and counting. If another item
+takes its place, File Manager reports that the entry changed and leaves the
+replacement alone. Volumes without conditional removal support, including
+some host shares, report an unsupported operation.
+
+On ext4 volumes, File Manager lists Unix sockets, named pipes, character
+devices and block devices. Opening them does nothing. You can delete them
+individually or as part of a folder. Copying them is unsupported.
+
+F5 refreshes,
+Ctrl+H toggles hidden names, and the Menu key opens the selected row's
+context menu. Copy includes hidden files and merges matching folders.
+The estimate omits unsupported entries such as sockets and symbolic links. Same-volume
+moves use rename. Across volumes, File Manager merges matching folders and
+syncs each copied file before checking its identity and removing the source.
+It removes empty source folders after their children. Skip and Skip All leave
+unsupported entries and their containing folders at the source. A canceled
+move can leave part of the tree on each disk.
 
 ## Open documents
 
@@ -53,7 +67,7 @@ paths. Some compression methods are unsupported. File Manager keeps an
 index of member names in memory and reuses it while you browse an unchanged
 archive on filesystems that report content revisions.
 
-The address bar shows progress. Press Esc to cancel. Completed files and
+The address bar shows progress. Press Esc in File Manager to cancel. Completed files and
 directories remain in place if you cancel or a later file fails.
 
 - **ext4** publishes each file atomically. File Manager decodes into a
@@ -71,16 +85,51 @@ Copy To, Move To, Paste and drag share the same conflict dialog. If a
 regular file already exists, review both paths and choose **Skip**
 (the default) to keep both files and continue, **Overwrite** to replace
 the destination contents, or **Cancel** to stop the rest of this transfer.
-Escape and closing the dialog cancel. Completed items remain in place.
+If another job in the same File Manager process is still writing the file,
+an approved overwrite waits for it to finish. You can cancel while waiting.
+Jobs writing different files can run at the same time.
+Escape and closing the conflict dialog cancel. Completed items remain in place.
 **Apply this choice to all remaining conflicts** repeats Skip or Overwrite
 for the current operation, including files inside copied folders. The next
 operation starts with a fresh choice. Tab cycles through the three buttons
 and checkbox. Space toggles the focused checkbox.
 
-The status bar displays Copying or Moving while the worker runs. A separate
-progress dialog could show the current file and bytes transferred on slow
-media. A reliable overall percentage would need a size scan and a policy
-for skipped files and changing trees.
+When a copy or move fails on an item, File Manager shows the reason and
+both paths. **Skip** continues past that item, including its contents if
+it is a folder. **Skip All** skips further errors in the same batch.
+It leaves overwrite choices unchanged. **Abort**, Escape and closing the
+dialog stop the batch. Completed changes and partial files may remain.
+Skipping a failed move leaves the source in place.
+
+### File operation progress
+
+Copies, moves, extraction, deletion and Trash operations lasting about
+two seconds appear in one progress window shared across File Manager.
+You can keep browsing, switch tabs and start another operation in the
+same window while work runs. A multi-item paste stays together as one
+batch. When several batches are active, **Next job**
+cycles through them. The title shows the selected job and its position.
+**Cancel** stops that job and its queued items even when a dialog is open
+in the originating browser. Other jobs continue.
+
+The title and taskbar button show a percentage when the total is known.
+The compact view estimates time left once it has enough information.
+Select **More Details** for the current name, remaining items and size,
+and speed when available. A folder copy counts files and folders.
+
+Permanent deletion first counts the files and folders in the selection,
+including when emptying Trash. The bar advances as entries are removed.
+On native ext4, File Manager can remove up to 32 entries together,
+even across subfolders. A folder is removed only after its contents. Cancel lets the current group finish. Entries already
+removed stay deleted. Details show the current name, remaining count and deletion rate in
+items per second. If a total is unavailable, a moving bar indicates
+activity and the details show completed items.
+
+Close or press Esc in the progress window to hide it. Click its taskbar
+button to bring it back. Closing the originating File Manager during
+a transfer minimizes it until its operations finish. Use **Cancel** to
+stop the batch. Completed changes remain and an interrupted write can
+leave a partial file. The progress window goes away when work ends.
 
 The worker keeps source and destination identities pinned during a prompt.
 It waits on a private futex for the window's decision. Cancellation wakes
@@ -200,9 +249,9 @@ can change on save. Independently edited whole manifests follow ordinary
 last-writer behavior.
 
 Each File Manager owns directory snapshots, navigation history, selection,
-and caches. One foreground worker per window loads directories or carries
-out a requested transfer. An independent worker reads and decodes artwork
-for visible rows after names are displayed. Icons are limited to 4 MiB
+and caches. Directory loading is independent of file operations. Each
+batch owns its worker, queue, conflict choices and progress. A separate worker
+reads and decodes artwork for visible rows after names are displayed. Icons are limited to 4 MiB
 encoded and 2048 pixels per side before canvas allocation and retained as
 32-pixel List and 48-pixel Icons thumbnails. Directory listings and history grow fallibly. Global
 thumbnails and failed lookups are shared across rows in the same window.
@@ -218,9 +267,14 @@ leave ordinary file artwork in place. A directory notification invalidates
 thumbnails even when a replacement reuses a name and inode. Refresh reloads
 previews after in-place edits. No document handler starts during browsing.
 
-Workers transfer an owned result with release/acquire publication. Window
-closure requests cancellation, joins the worker, and releases its mapping
-after the current admitted VFS call returns. There is no compositor or
+Workers transfer an owned result with release/acquire publication.
+The worker estimates totals separately from the checked copy and publishes
+a bounded snapshot of the current item and counters. A failed estimate
+does not prevent a transfer. The progress window uses the managed
+`WINDOW_MINIMIZE` request (58, zero arguments and empty body) to minimize
+its own top-level window. Owned dialogs cannot minimize their parent.
+At teardown the application cancels outstanding work, joins each worker
+and releases its mapping after the current admitted VFS call returns. There is no compositor or
 kernel execution lock around these operations.
 
 Call 27 adds the compatible `FS_REGULAR | FS_NOFOLLOW` combination for

@@ -5,9 +5,7 @@ use super::{
     layout::{LINE_HEIGHT, LINES},
 };
 use crate::{
-    desktop::{
-        IDLE_DEADLINE, Mapping, PixelRect, Result, STALE_CONFIGURE, frame_damage, path_chars,
-    },
+    desktop::{IDLE_DEADLINE, PixelRect, Result, STALE_CONFIGURE, path_chars},
     desktop_client::{Client, UploadError, Watchdog},
     file_ui::{BLUE, FACE, INK, INSET, Line, MUTED, Paint, contains, rect},
     path_field::Field,
@@ -444,7 +442,7 @@ pub(super) fn kind_name(kind: u64) -> &'static str {
         p::FS_FILE_KIND => "File",
         p::FS_SYMLINK_KIND => "Symbolic link",
         p::FS_DEVICE_KIND => "Device",
-        _ => "Other",
+        _ => crate::fs::special_kind_name(kind).unwrap_or("Other"),
     }
 }
 
@@ -981,10 +979,12 @@ fn draw_toolbar(window: &Window, paint: &mut Paint<'_>) -> Result<()> {
         address.height - 2,
     );
     if !window.page.editing
-        && let Some((job, super::Foreground::Extract)) = &window.page.work
+        && let Some(job) = window.extraction()
     {
         let mut line = Line::new();
-        let (verifying, files, bytes) = job.progress();
+        let report = job.progress();
+        let (verifying, files, bytes) =
+            (report.verifying, report.counts.items, report.counts.bytes);
         let action = if verifying { "Verifying" } else { "Extracting" };
         let _ = write!(
             line,
@@ -1350,9 +1350,7 @@ fn draw(window: &Window, paint: &mut Paint<'_>) -> Result<()> {
     }
     if !window.compact_icons() {
         draw_status(window, paint)?;
-    } else if window.page.editing
-        || window.address_list.is_some()
-        || matches!(window.page.work, Some((_, super::Foreground::Extract)))
+    } else if window.page.editing || window.address_list.is_some() || window.extraction().is_some()
     {
         draw_toolbar(window, paint)?;
     }
@@ -1454,6 +1452,17 @@ fn draw_status(window: &Window, paint: &mut Paint<'_>) -> Result<()> {
         paint.text(status, message, INK)?;
     } else if let Some(note) = window.page.note {
         paint.text(status, note, INK)?;
+    } else if let Some(batch) = window.batches.first() {
+        if window.batches.len() > 1 {
+            let _ = write!(line, "{} operations in progress", window.batches.len());
+        } else {
+            let _ = write!(
+                line,
+                "{}...",
+                super::operation(&batch.pending).unwrap_or("Working")
+            );
+        }
+        paint.text(status, line.text(), INK)?;
     } else if window.page.selection.len() > 1 {
         let _ = write!(line, "{} items selected", window.page.selection.len());
         paint.text(status, line.text(), INK)?;
@@ -1471,39 +1480,14 @@ fn draw_status(window: &Window, paint: &mut Paint<'_>) -> Result<()> {
     Ok(())
 }
 
-struct Frame {
-    size: (usize, usize),
-    serial: Option<u64>,
-    next: Mapping,
-    previous: Mapping,
-    valid: bool,
-}
-
+use super::progress::Frame;
 impl Frame {
-    fn new(size: (usize, usize), serial: Option<u64>) -> Result<Self> {
-        let bytes = size.0 * size.1 * size_of::<u32>();
-        Ok(Self {
-            size,
-            serial,
-            next: Mapping::new(bytes)?,
-            previous: Mapping::new(bytes)?,
-            valid: false,
-        })
-    }
-
     fn present(
         &mut self,
         client: &Client<Window>,
         font: &mut Font,
     ) -> core::result::Result<(), UploadError> {
-        let (width, height) = self.size;
-        let count = width * height;
-        let next = pixels(&mut self.next, count);
-        let mut paint = Paint {
-            pixels: next,
-            size: self.size,
-            font,
-        };
+        let mut paint = self.paint(font);
         let preview = {
             let mut state = client.state.borrow_mut();
             prepare_band(&mut state, |ch| {
@@ -1513,31 +1497,15 @@ impl Frame {
             draw(&state, &mut paint).map_err(UploadError::Local)?;
             state
                 .textbox
-                .draw(next, self.size, font)
+                .draw(paint.pixels, paint.size, paint.font)
                 .map_err(UploadError::Local)?;
             state.drag.preview_revision()
         };
-        if self.valid {
-            if let Some(area) = frame_damage(pixels(&mut self.previous, count), next, width) {
-                client.publish_patch(area, |i| {
-                    next[(area.y + i / area.width) * width + area.x + i % area.width]
-                })?;
-            }
-        } else {
-            client.publish_image(width, height, |i| next[i])?;
-            self.valid = true;
-        }
-        core::mem::swap(&mut self.next, &mut self.previous);
+        self.publish(client)?;
         client.state.borrow_mut().drag.presented(preview);
         Ok(())
     }
 }
-
-fn pixels(mapping: &mut Mapping, count: usize) -> &mut [u32] {
-    // SAFETY: Frame owns an aligned private mapping for exactly this extent.
-    unsafe { core::slice::from_raw_parts_mut(mapping.ptr.as_ptr().cast(), count) }
-}
-
 fn take_error(window: &mut Window) -> Option<&'static str> {
     if let Some((message, true)) = window.device_status {
         window.device_status = None;
@@ -1566,7 +1534,13 @@ fn take_error(window: &mut Window) -> Option<&'static str> {
     Some(message)
 }
 
-pub(super) fn run(client: &Client<Window>, watchdog: &Watchdog, font: &mut Font) -> Result<()> {
+pub(super) fn run(
+    client: &Client<Window>,
+    watchdog: &Watchdog,
+    font: &mut Font,
+    channel: &super::progress::Channel,
+) -> Result<()> {
+    let mut closing = false;
     let mut next_keepalive = 0;
     let mut next_trash_watch = 0;
     let mut frame = None;
@@ -1585,8 +1559,7 @@ pub(super) fn run(client: &Client<Window>, watchdog: &Watchdog, font: &mut Font)
         super::textbox::step(client, &mut textbox);
         super::clipboard_step(client, font, &mut clipboard)?;
         super::folder_prompt(client, font);
-        let serial = client.configure_serial();
-        let (size, dirty, menu) = {
+        {
             let mut state = client.state.borrow_mut();
             if state.closed {
                 return Ok(());
@@ -1594,7 +1567,15 @@ pub(super) fn run(client: &Client<Window>, watchdog: &Watchdog, font: &mut Font)
             // A failed mutation starts a refresh. Keep its error across
             // frame uploads even when the listing completes immediately.
             pending_error = pending_error.or_else(|| take_error(&mut state));
-            state.collect();
+            state.collect(channel);
+        }
+        monitor(client, channel, &mut closing);
+        let serial = client.configure_serial();
+        let (size, dirty, menu) = {
+            let mut state = client.state.borrow_mut();
+            if state.closed {
+                return Ok(());
+            }
             state.band_tick(now);
             pending_error = pending_error.or_else(|| take_error(&mut state));
             state.watch_directory(now);
@@ -1620,7 +1601,7 @@ pub(super) fn run(client: &Client<Window>, watchdog: &Watchdog, font: &mut Font)
         }
         let new_frame = frame
             .as_ref()
-            .is_none_or(|frame: &Frame| frame.size != size || frame.serial != serial);
+            .is_none_or(|frame: &Frame| !frame.matches(size, serial));
         if dirty || new_frame {
             if new_frame {
                 drop(frame.take());
@@ -1659,12 +1640,60 @@ pub(super) fn run(client: &Client<Window>, watchdog: &Watchdog, font: &mut Font)
             crate::ui_dialogs::error_message(client, font, "File Manager", detail)?;
             continue;
         }
-        if super::dialogs::pending(client, font) {
+        if super::dialogs::pending(client, font, channel) {
             continue;
         }
         if super::trash_prompt(client, font)? {
             continue;
         }
-        client.wait_event()?;
+        if !client.state.borrow().batches.is_empty() {
+            if !client.poll_event()? {
+                crate::desktop::sleep(20_000_000)?;
+            }
+        } else {
+            client.wait_event()?;
+        }
+    }
+}
+pub(super) fn publish(
+    state: &mut Window,
+    channel: &super::progress::Channel,
+    paused: Option<usize>,
+) {
+    let now = p::monotonic_time();
+    for (i, batch) in state.batches.iter_mut().enumerate() {
+        if Some(i) == paused {
+            continue;
+        }
+        if let Some(action) = super::operation(&batch.pending)
+            && !batch
+                .progress
+                .update(channel, action, now, !batch.queue.is_empty())
+        {
+            batch.queue.clear();
+            batch.job.cancel();
+        }
+    }
+}
+
+fn monitor(parent: &Client<Window>, channel: &super::progress::Channel, closing: &mut bool) {
+    let mut state = parent.state.borrow_mut();
+    if state.batches.is_empty() {
+        if (*closing || state.minimize_pending)
+            && state.transfer_error.is_none()
+            && state.trash_dialog.is_none()
+            && state.error.is_none()
+        {
+            state.closed = true;
+        }
+        state.minimize_pending = false;
+        return;
+    }
+    publish(&mut state, channel, None);
+    let close = core::mem::take(&mut state.minimize_pending);
+    drop(state);
+    if close {
+        *closing = true;
+        let _ = parent.request(crate::desktop::WINDOW_MINIMIZE, 0, 0);
     }
 }

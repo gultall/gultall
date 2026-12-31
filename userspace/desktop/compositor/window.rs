@@ -1057,6 +1057,19 @@ impl Windows {
         self.focus(Some(root));
     }
 
+    pub fn minimize_self(&mut self, index: usize) -> Result<(), i64> {
+        let window = self
+            .windows
+            .get(index)
+            .and_then(Option::as_ref)
+            .ok_or(-22)?;
+        if window.owner.is_some() || window.root.index != index {
+            return Err(-22);
+        }
+        self.minimize(index);
+        Ok(())
+    }
+
     fn minimize(&mut self, index: usize) {
         let Some(key) = self.window_key(index).filter(|&key| self.live(key)) else {
             return;
@@ -2409,6 +2422,19 @@ mod tests {
     }
 
     #[test]
+    fn self_minimize_retains_the_task_and_can_be_restored() {
+        let mut w = desktop();
+        let key = w.window_key(1).unwrap();
+        w.minimize_self(1).unwrap();
+        assert!(!w.visible(1));
+        assert!(w.visible(0));
+        assert!(w.live(key));
+        w.activate(1);
+        assert!(w.visible(1));
+        assert_eq!(w.minimize_self(2), Err(-22));
+    }
+
+    #[test]
     fn owned_modal_is_clamped_and_blocks_parent_without_blocking_other_windows() {
         let mut w = with_slots(3);
         let title = Title::new(b"Test").unwrap();
@@ -2419,6 +2445,7 @@ mod tests {
         let owner = w.window_key(0).unwrap();
         w.create_with_options(2, title, 470, 216, 0, Some(owner));
 
+        assert_eq!(w.minimize_self(2), Err(-22));
         let bounds = w.windows[2].as_ref().unwrap().chrome.bounds;
         assert_eq!(bounds.right(), 800);
         assert_eq!(bounds.bottom(), 570);

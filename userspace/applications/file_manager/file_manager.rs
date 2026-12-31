@@ -6,11 +6,15 @@ mod app_menu;
 #[path = "../appearance/settings.rs"]
 #[allow(dead_code)]
 mod appearance_settings;
-mod archive;
+#[path = "../../libraries/fileops/mod.rs"]
+mod fileops;
+use fileops::{QueuedTransfer, Transfer, archive, model, trash, work::Operation};
 #[path = "../../libraries/buffer.rs"]
 mod buffer;
 #[path = "../../libraries/checkbox.rs"]
 mod checkbox;
+#[path = "../../libraries/fileops/progress.rs"]
+mod progress;
 #[path = "../../libraries/ui/window_tabs.rs"]
 mod tabs;
 use buffer as storage;
@@ -66,6 +70,7 @@ mod layout;
 mod previews;
 #[path = "../../libraries/program_icon.rs"]
 mod program_icon;
+
 #[path = "../../libraries/system_report.rs"]
 #[allow(dead_code)]
 mod system_report;
@@ -75,8 +80,7 @@ mod thumbnail;
 #[path = "defaults.rs"]
 mod defaults;
 use defaults::Defaults;
-#[path = "model.rs"]
-mod model;
+
 #[path = "names.rs"]
 mod names;
 #[path = "../../libraries/path_field.rs"]
@@ -87,8 +91,7 @@ mod permissions;
 mod properties;
 #[path = "../../libraries/scrollbar.rs"]
 mod scrollbar;
-#[path = "trash.rs"]
-mod trash;
+
 #[path = "tree.rs"]
 mod tree;
 #[path = "../../libraries/ui_dialogs.rs"]
@@ -424,6 +427,7 @@ enum Foreground {
     TrashMove(Buffer<u8>, u64),
     TrashRestoreOriginal(trash::Entry),
     TrashRestoreAlternate(trash::Entry, Buffer<u8>),
+    Delete,
     Mutation,
 }
 
@@ -432,23 +436,6 @@ enum TrashDialog {
     Delete(Buffer<trash::Entry>, bool),
     Unavailable(Buffer<u8>, u64, i64),
     Uncertain(trash::Entry, Option<Buffer<u8>>),
-}
-
-struct Transfer {
-    source: Buffer<u8>,
-    destination: Buffer<u8>,
-    kind: u64,
-    moving: bool,
-    claimed: bool,
-}
-
-struct QueuedTransfer {
-    guard: Option<model::TransferGuard>,
-    source: Buffer<u8>,
-    destination: Buffer<u8>,
-    expected_kind: Option<u64>,
-    moving: bool,
-    claimed: bool,
 }
 
 enum ClipboardRequest {
@@ -520,13 +507,23 @@ struct FolderTab {
     note: Option<&'static str>,
     size_at_suspend: (usize, usize),
 }
+// File operations own absolute paths and outlive navigation and tab changes.
+// Only listing and other page-specific work occupies FolderTab::work.
+struct Batch {
+    job: Job,
+    pending: Foreground,
+    queue: fileops::Queue,
+    progress: progress::Monitor,
+    epoch: u64,
+}
+
 struct Window {
     previews: previews::Pool,
     page: FolderTab,
     pages: tabs::Pages<FolderTab>,
     size: (usize, usize),
     env: p::Environment,
-    session: Handle,
+    session: Session,
     home: Buffer<u8>,
     address_list: Option<AddressList>,
     menu: app_menu::MenuBar,
@@ -559,10 +556,12 @@ struct Window {
     clipboard: Option<ClipboardRequest>,
     folder_popup_sequence: u64,
     textbox: textbox::Input,
-    transfer_queue: Buffer<QueuedTransfer>,
-    conflict_default: Option<work::ChoiceOnConflict>,
+
+    batches: Buffer<Batch>,
+    failed_queue: Option<fileops::Queue>,
     transfer_error: Option<TransferError>,
     closed: bool,
+    minimize_pending: bool,
     dirty: bool,
     band: Option<band::Band>,
     drag: drag::Drag,
@@ -634,7 +633,6 @@ impl Window {
         }) || self.drag.in_progress()
             || self.transfer_error.is_some()
             || self.trash_dialog.is_some()
-            || !self.transfer_queue.is_empty()
             || self.desktop_operation
         {
             return Err(-16);
@@ -687,7 +685,7 @@ impl Window {
                 if let Some(next) = self.pages.remove_active() {
                     self.page = next;
                 } else {
-                    self.closed = true;
+                    self.request_close();
                     return Ok(());
                 }
             }
@@ -723,7 +721,7 @@ impl Window {
         Ok(())
     }
 
-    fn new(env: p::Environment, session: Handle) -> Result<Self> {
+    fn new(env: p::Environment, session: Session) -> Result<Self> {
         let home = env
             .get(b"HOME")?
             .filter(|path| path.starts_with(b"/"))
@@ -772,10 +770,12 @@ impl Window {
             clipboard: None,
             folder_popup_sequence: 0,
             textbox: textbox::Input::default(),
-            transfer_queue: Buffer::new(),
-            conflict_default: None,
+
+            batches: Buffer::new(),
+            failed_queue: None,
             transfer_error: None,
             closed: false,
+            minimize_pending: false,
             dirty: true,
             band: None,
             drag: drag::Drag::default(),
@@ -828,7 +828,6 @@ impl Window {
         if !matches!(mode, History::Refresh) {
             self.navigation_epoch = self.navigation_epoch.wrapping_add(1);
             self.page.editing = false;
-            self.transfer_queue.clear();
         }
         self.dirty = true;
         Ok(())
@@ -855,16 +854,29 @@ impl Window {
     }
 
     fn start_mutation(&mut self, task: Task, pending: Foreground) -> Result<()> {
-        if let Some((_, active)) = &self.page.work {
-            if !matches!(active, Foreground::TrashWatch) {
-                return Err(-16);
+        if operation(&pending).is_some() {
+            self.batches.reserve_additional(1)?;
+            let mut progress = progress::Monitor::default();
+            let job = progress.start(task, self.wake)?;
+            self.batches.push(Batch {
+                job,
+                pending,
+                queue: fileops::Queue::new(Buffer::new()),
+                progress,
+                epoch: self.navigation_epoch,
+            });
+        } else {
+            if let Some((_, active)) = &self.page.work {
+                if !matches!(active, Foreground::TrashWatch) {
+                    return Err(-16);
+                }
+                drop(self.page.work.take());
             }
-            drop(self.page.work.take());
+            self.page.work = Some((Job::start(task, self.wake)?, pending));
         }
-        self.page.work = Some((Job::start(task, self.wake)?, pending));
         self.error = None;
         self.device_status = None;
-        self.page.note = Some("Working...");
+        self.page.note = self.page.work.is_some().then_some("Working...");
         self.dirty = true;
         Ok(())
     }
@@ -1095,9 +1107,69 @@ impl Window {
         self.request_icon()
     }
 
-    fn collect(&mut self) {
+    fn extraction(&self) -> Option<&Job> {
+        self.batches
+            .iter()
+            .rev()
+            .find(|batch| {
+                batch.epoch == self.navigation_epoch && matches!(batch.pending, Foreground::Extract)
+            })
+            .map(|batch| &batch.job)
+    }
+
+    fn completed(&mut self, channel: &progress::Channel) -> Option<(Foreground, Result<Output>)> {
         if let Some(outcome) = self.page.work.as_mut().and_then(|(job, _)| job.take()) {
-            let (_, pending) = self.page.work.take().unwrap();
+            let (_, pending) = self.page.work.take()?;
+            return Some((pending, outcome));
+        }
+        // Serialize presentation of failures, never the workers themselves.
+        if self.transfer_error.is_some() || self.trash_dialog.is_some() || self.error.is_some() {
+            return None;
+        }
+        let (index, outcome) = self
+            .batches
+            .iter_mut()
+            .enumerate()
+            .find_map(|(i, b)| b.job.take().map(|result| (i, result)))?;
+        let Batch {
+            job,
+            pending,
+            mut queue,
+            mut progress,
+            epoch,
+        } = self.batches.swap_remove(index);
+        if matches!(pending, Foreground::Transfer(_)) {
+            if progress.cancelled() {
+                queue.clear();
+            }
+            queue.completed(outcome.is_ok().then(|| job.progress().counts));
+            if outcome.is_ok() && !queue.is_empty() {
+                drop(job);
+                self.advance_transfer_queue(queue, &mut progress, epoch);
+                // On success the next worker took the monitor. On a launch
+                // failure retire its row before reporting the error.
+                progress.finish(channel);
+                return None;
+            }
+            if outcome.is_err() && !matches!(outcome, Err(-125)) {
+                self.failed_queue = Some(queue);
+            }
+        }
+        progress.finish(channel);
+        Some((pending, outcome))
+    }
+
+    fn refresh_after_operation(&mut self) -> Option<i64> {
+        // A directory watch will pick up changes missed during navigation.
+        if self.page.work.is_none() && !self.page.editing {
+            self.refresh().err()
+        } else {
+            None
+        }
+    }
+
+    fn collect(&mut self, channel: &progress::Channel) {
+        if let Some((pending, outcome)) = self.completed(channel) {
             if matches!(pending, Foreground::TrashWatch) {
                 if let Ok(Output::TrashList(listing, entries)) = outcome
                     && self.pressed.is_none()
@@ -1132,8 +1204,12 @@ impl Window {
                 }
                 return;
             }
-            self.page.note = None;
-            self.error = if let Some((path, mode)) = self.page.next_directory.take() {
+            if self.page.work.is_none() {
+                self.page.note = None;
+            }
+            self.error = if matches!(pending, Foreground::List(_))
+                && let Some((path, mode)) = self.page.next_directory.take()
+            {
                 self.navigate(path, mode).err()
             } else {
                 match (pending, outcome) {
@@ -1172,12 +1248,7 @@ impl Window {
                         None
                     }
                     (Foreground::Transfer(_), Ok(Output::Transfer)) => {
-                        if !self.transfer_queue.is_empty() {
-                            self.advance_transfer_queue();
-                            None
-                        } else {
-                            self.refresh().err()
-                        }
+                        self.refresh_after_operation()
                     }
                     (Foreground::TrashList, Ok(Output::TrashList(listing, entries))) => {
                         self.page.listing = listing;
@@ -1190,6 +1261,7 @@ impl Window {
                         Foreground::TrashMove(..)
                         | Foreground::TrashRestoreOriginal(_)
                         | Foreground::TrashRestoreAlternate(..)
+                        | Foreground::Delete
                         | Foreground::Mutation,
                         Ok(Output::Transfer),
                     ) => {
@@ -1197,7 +1269,7 @@ impl Window {
                             self.closed = true;
                             None
                         } else {
-                            self.refresh().err()
+                            self.refresh_after_operation()
                         }
                     }
                     (Foreground::TrashMove(path, kind), Ok(Output::TrashUnavailable(error))) => {
@@ -1216,14 +1288,17 @@ impl Window {
                         self.trash_dialog = Some(TrashDialog::Uncertain(entry, Some(destination)));
                         None
                     }
-                    (Foreground::Mutation | Foreground::TrashRestoreAlternate(..), Err(error)) => {
-                        let _ = self.refresh();
+                    (Foreground::Delete, Err(-125)) => self.refresh_after_operation(),
+                    (
+                        Foreground::Delete
+                        | Foreground::Mutation
+                        | Foreground::TrashRestoreAlternate(..),
+                        Err(error),
+                    ) => {
+                        let _ = self.refresh_after_operation();
                         Some(error)
                     }
-                    (Foreground::Transfer(_), Err(-125)) => {
-                        self.transfer_queue.clear();
-                        self.refresh().err()
-                    }
+                    (Foreground::Transfer(_), Err(-125)) => self.refresh_after_operation(),
                     (Foreground::Transfer(transfer), Err(code)) => {
                         let partial =
                             code != -18 && (code != -17 || transfer.kind == p::FS_DIRECTORY_KIND);
@@ -1422,58 +1497,30 @@ impl Window {
             .or(self.page.selected);
     }
 
-    fn start_transfer_queue(&mut self, mut queue: Buffer<QueuedTransfer>) {
-        queue.reverse();
-        self.conflict_default = None;
-        self.transfer_queue = queue;
-        self.advance_transfer_queue();
+    fn start_transfer_queue(&mut self, queue: Buffer<QueuedTransfer>) {
+        self.advance_transfer_queue(
+            fileops::Queue::new(queue),
+            &mut Default::default(),
+            self.navigation_epoch,
+        );
     }
-
     fn resume_transfer_queue(&mut self) {
-        if !self.transfer_queue.is_empty() {
-            self.advance_transfer_queue();
-        } else if self.page.work.is_none() {
-            let _ = self.refresh();
+        if let Some(queue) = self.failed_queue.take()
+            && !queue.is_empty()
+        {
+            self.advance_transfer_queue(queue, &mut Default::default(), self.navigation_epoch);
+        } else {
+            let _ = self.refresh_after_operation();
         }
     }
-
-    fn pop_transfer_queue(&mut self) -> Option<QueuedTransfer> {
-        self.transfer_queue.pop()
-    }
-
-    fn advance_transfer_queue(&mut self) {
-        let Some(item) = self.pop_transfer_queue() else {
-            return;
-        };
-        let mut transfer = Transfer {
-            source: item.source,
-            destination: item.destination,
-            kind: item.expected_kind.unwrap_or_default(),
-            moving: item.moving,
-            claimed: item.claimed,
-        };
-        let checked = model::kind(&transfer.source).and_then(|actual| {
-            if item.expected_kind.is_some_and(|kind| kind != actual) {
-                return Err(-116);
-            }
-            if !matches!(actual, p::FS_DIRECTORY_KIND | p::FS_FILE_KIND) {
-                return Err(-95);
-            }
-            Ok(actual)
-        });
-        match checked {
-            Ok(actual) => {
-                transfer.kind = actual;
-                self.dispatch_transfer_checked(transfer, item.guard);
-            }
-            Err(code) => {
-                self.transfer_error = Some(TransferError {
-                    transfer,
-                    code,
-                    partial: false,
-                });
-                self.dirty = true;
-            }
+    fn advance_transfer_queue(
+        &mut self,
+        mut queue: fileops::Queue,
+        progress: &mut progress::Monitor,
+        epoch: u64,
+    ) {
+        if let Some((transfer, request)) = queue.next() {
+            self.dispatch_transfer_checked(transfer, request, queue, progress, epoch);
         }
     }
 
@@ -1729,6 +1776,9 @@ impl Window {
     }
 
     fn activate_path(&mut self, path: Buffer<u8>, kind: u64) -> Result<()> {
+        if fs::special_kind_name(kind).is_some() {
+            return Ok(());
+        }
         if kind != p::FS_DIRECTORY_KIND {
             let mut browse = false;
             let chooser = file_actions::open_using(
@@ -1793,7 +1843,7 @@ impl Window {
                 .copy()?;
             return match action {
                 Action::RestoreTrash => self.start_mutation(
-                    Task::TrashRestore(entry.copy()?, None),
+                    Task::Operation(Operation::TrashRestore(entry.copy()?, None)),
                     Foreground::TrashRestoreOriginal(entry),
                 ),
                 Action::DeleteTrash => {
@@ -1862,7 +1912,7 @@ impl Window {
             Action::Move => self.ask(Edit::Move, path, kind),
             Action::Rename => self.ask(Edit::Rename, path, kind),
             Action::Trash => self.start_mutation(
-                Task::TrashItem(bytes(&[&path])?, kind),
+                Task::Operation(Operation::TrashItem(bytes(&[&path])?, kind)),
                 Foreground::TrashMove(path, kind),
             ),
             Action::Delete => self.ask_delete(path, kind),
@@ -1930,53 +1980,55 @@ impl Window {
                 }
                 self.refresh()?;
             }
-            Edit::Delete => {
-                let mut targets = core::mem::replace(&mut prompt.delete_targets, Buffer::new());
-                if targets.is_empty() {
-                    append(&mut targets, (bytes(&[&prompt.source])?, prompt.kind))?;
-                }
-                self.start_mutation(Task::Delete(targets), Foreground::Mutation)?;
-            }
+            Edit::Delete => unreachable!(),
         }
         Ok(())
     }
 
     fn dispatch_transfer(&mut self, transfer: Transfer) {
-        self.conflict_default = None;
-        self.dispatch_transfer_checked(transfer, None);
+        let mut queue = fileops::Queue::new(Buffer::new());
+        let request = queue.request(&transfer, None);
+        self.dispatch_transfer_checked(
+            transfer,
+            request,
+            queue,
+            &mut Default::default(),
+            self.navigation_epoch,
+        );
     }
 
     fn dispatch_transfer_checked(
         &mut self,
         transfer: Transfer,
-        guard: Option<model::TransferGuard>,
+        request: Result<Operation>,
+        queue: fileops::Queue,
+        progress: &mut progress::Monitor,
+        epoch: u64,
     ) {
-        let job = (|| -> Result<Job> {
-            if self.page.work.is_some() {
-                return Err(-16);
-            }
-            Job::start(
-                Task::Transfer {
-                    source: bytes(&[&transfer.source])?,
-                    destination: bytes(&[&transfer.destination])?,
-                    kind: transfer.kind,
-                    moving: transfer.moving,
-                    default: self.conflict_default,
-                    guard,
-                },
-                self.wake,
-            )
-        })();
+        let job = request.and_then(|op| {
+            self.batches.reserve_additional(1)?;
+            progress.start(Task::Operation(op), self.wake)
+        });
         match job {
             Ok(job) => {
-                self.page.note = Some(if transfer.moving {
-                    "Moving..."
-                } else {
-                    "Copying..."
+                if self.page.work.is_none() {
+                    self.page.note = None;
+                }
+                self.batches.push(Batch {
+                    job,
+                    pending: Foreground::Transfer(transfer),
+                    queue,
+                    progress: core::mem::take(progress),
+                    epoch,
                 });
-                self.page.work = Some((job, Foreground::Transfer(transfer)));
+            }
+            Err(-125) => {
+                self.error = self.refresh_after_operation();
+                self.dirty = true;
+                return;
             }
             Err(code) => {
+                self.failed_queue = Some(queue);
                 self.transfer_error = Some(TransferError {
                     transfer,
                     code,
@@ -2055,9 +2107,33 @@ impl Window {
             destination: bytes(&[destination])?,
             selected,
         };
-        self.start_mutation(Task::Extract(request), Foreground::Extract)?;
-        self.page.note = Some("Extracting...");
+        self.start_mutation(
+            Task::Operation(Operation::Extract(request)),
+            Foreground::Extract,
+        )?;
         Ok(())
+    }
+
+    fn request_close(&mut self) {
+        // Do not tell the reply dispatcher to abort a live transfer if
+        // Close arrives in the middle of a compositor round trip.
+        if !self.batches.is_empty() {
+            self.minimize_pending = true;
+        } else {
+            self.closed = true;
+        }
+    }
+
+    fn new_browser(&self, path: &[u8], trash: bool) -> Result<()> {
+        if let Some(inbox) = self.session.1 {
+            return application::enqueue(inbox, path, trash);
+        }
+        file_actions::launch(
+            b"/bin/file-manager",
+            if trash { b"--trash" } else { path },
+            self.session.0,
+            &self.env,
+        )
     }
 
     fn button(&mut self, button: Button) -> Result<()> {
@@ -2105,12 +2181,7 @@ impl Window {
             Button::Up => self.navigate(bytes(&[parent(self.directory())])?, History::New),
             Button::NewTab => self.tab_action(tabs::Action::New),
             Button::CloseTab => self.tab_action(tabs::Action::Close(self.pages.active)),
-            Button::NewWindow => file_actions::launch(
-                b"/bin/file-manager",
-                self.directory(),
-                self.session.0,
-                &self.env,
-            ),
+            Button::NewWindow => self.new_browser(self.directory(), self.page.trash.is_some()),
             Button::Extract(all) => {
                 let location = self.page.listing.archive.ok_or(-22)?;
                 if !all && self.page.selection.is_empty() {
@@ -2164,7 +2235,7 @@ impl Window {
                 self.navigate(path, History::Existing(index))
             }
             Button::CloseWindow => {
-                self.closed = true;
+                self.request_close();
                 Ok(())
             }
             Button::Go => self.navigate(
@@ -2207,7 +2278,10 @@ impl Window {
                     entries.push(row.copy()?);
                 }
                 if self.modifiers & 3 != 0 {
-                    self.start_mutation(Task::TrashDelete(entries), Foreground::Mutation)?;
+                    self.start_mutation(
+                        Task::Operation(Operation::TrashDelete(entries)),
+                        Foreground::Delete,
+                    )?;
                 } else {
                     self.trash_dialog = Some(TrashDialog::Delete(entries, true));
                 }
@@ -2234,13 +2308,14 @@ impl Window {
         let ctrl = self.modifiers & 12 != 0;
         let alt = self.modifiers & 48 != 0;
         if code == 1
-            && let Some((job, Foreground::Extract)) = &self.page.work
+            && !self.page.editing
+            && let Some(job) = self.extraction()
         {
             job.cancel();
             return Ok(());
         }
         if self.page.trash.is_some() && alt && code == 62 {
-            self.closed = true;
+            self.request_close();
             return Ok(());
         }
         if self.page.trash.is_some()
@@ -2514,14 +2589,10 @@ impl WindowEvents for Window {
     fn event(&mut self, op: u64, a: u64, b: u64) -> Result<()> {
         self.pages.bar.observe(op, a, b);
         if op == WINDOW_INVOKE_ACTION {
-            let target = match a {
-                1 => self.home.as_ref(),
-                2 => b"--trash".as_slice(),
-                _ => return Err(-22),
-            };
-            if let Err(error) =
-                file_actions::launch(b"/bin/file-manager", target, self.session.0, &self.env)
-            {
+            if !matches!(a, 1 | 2) {
+                return Err(-22);
+            }
+            if let Err(error) = self.new_browser(&self.home, a == 2) {
                 self.error = Some(error);
                 self.dirty = true;
             }
@@ -2670,7 +2741,7 @@ impl WindowEvents for Window {
             return Ok(());
         }
         match op {
-            WINDOW_CLOSE => self.closed = true,
+            WINDOW_CLOSE => self.request_close(),
             WINDOW_MENU_DISMISS => self.address_list = None,
             WINDOW_CONFIGURE
                 if a > 0 && b > 0 && a.checked_mul(b).is_some_and(|n| n <= 4 * 1024 * 1024) =>
@@ -2833,7 +2904,7 @@ fn trash_prompt(client: &Client<Window>, font: &mut gultall_text::Font) -> Resul
                 let path = bytes(&[selected.path()])?;
                 let target = model::child(&path, entry.name())?;
                 client.state.borrow_mut().start_mutation(
-                    Task::TrashRestore(entry.copy()?, Some(path)),
+                    Task::Operation(Operation::TrashRestore(entry.copy()?, Some(path))),
                     Foreground::TrashRestoreAlternate(entry, target),
                 )
             } else {
@@ -2852,10 +2923,10 @@ fn trash_prompt(client: &Client<Window>, font: &mut gultall_text::Font) -> Resul
             let lines = [detail];
             let dialog = Message::new(title, &lines, Icon::Warning, Buttons::YesNo, Choice::No)?;
             if ui_dialogs::message(client, font, dialog)? == Some(Choice::Yes) {
-                client
-                    .state
-                    .borrow_mut()
-                    .start_mutation(Task::TrashDelete(entries), Foreground::Mutation)?;
+                client.state.borrow_mut().start_mutation(
+                    Task::Operation(Operation::TrashDelete(entries)),
+                    Foreground::Delete,
+                )?;
             }
             Ok(())
         }
@@ -3096,23 +3167,54 @@ fn clipboard_step(
     Ok(())
 }
 
-fn run(startup: &p::Startup) -> Result<()> {
-    let session = application_directory(startup)?;
+mod application;
+fn operation(fg: &Foreground) -> Option<&'static str> {
+    match fg {
+        Foreground::Transfer(t) => Some(if t.moving { "Moving" } else { "Copying" }),
+        Foreground::Extract => Some("Extracting"),
+        Foreground::TrashMove(..) => Some("Moving to Trash"),
+        Foreground::TrashRestoreOriginal(..) | Foreground::TrashRestoreAlternate(..) => {
+            Some("Restoring")
+        }
+        Foreground::Delete => Some("Deleting"),
+        _ => None,
+    }
+}
+
+// Borrowed from the application, which joins every browser before exit.
+#[derive(Clone, Copy)]
+struct Session(u64, Option<u64>);
+
+fn browse(
+    startup: &p::Startup,
+    session: Session,
+    watchdog: &Watchdog,
+    channel: &progress::Channel,
+    location: Option<(&[u8], bool)>,
+    start_cwd: &[u8],
+) -> Result<()> {
     let mut env = p::Environment::new();
-    // SAFETY: this native entry borrows startup through the window thread join.
+    // SAFETY: the entry continuation retains startup until every browser exits.
     unsafe { env.from_startup(startup) }?;
     let session_id = session.0;
-    let start_cwd = model::cwd()?;
     let mut window = Window::new(env, session)?;
-    // SAFETY: validated native startup, with counts checked by payload_main.
-    let flag = unsafe { argument(startup, 1) };
+    // SAFETY: local command arguments are validated at entry. Forwarded
+    // locations never select a command (in particular --activate or delete).
+    let flag = if let Some((_, trash)) = location {
+        trash.then_some(b"--trash".as_slice())
+    } else {
+        // SAFETY: the entry continuation retains the validated arguments.
+        unsafe { argument(startup, 1) }
+    };
     let properties = flag == Some(b"--properties");
     let in_trash = flag == Some(b"--trash");
     let activate = flag == Some(b"--activate");
     let desktop_operation = matches!(flag, Some(b"--desktop-trash" | b"--desktop-delete"));
     window.desktop_operation = desktop_operation;
     window.desktop_activation = activate;
-    let operand = if properties || activate || desktop_operation || flag == Some(b"--") {
+    let operand = if let Some((path, _)) = location {
+        Some(path)
+    } else if properties || activate || desktop_operation || flag == Some(b"--") {
         // SAFETY: same retained native startup. Missing arguments return None.
         unsafe { argument(startup, 2) }
     } else if in_trash {
@@ -3121,7 +3223,7 @@ fn run(startup: &p::Startup) -> Result<()> {
         flag
     };
     let initial = if let Some(path) = operand {
-        let path = model::absolute(path, &start_cwd, &window.home)?;
+        let path = model::absolute(path, start_cwd, &window.home)?;
         if properties {
             let directory = bytes(&[parent(&path)])?;
             let kind = model::kind(&path)
@@ -3160,7 +3262,7 @@ fn run(startup: &p::Startup) -> Result<()> {
         window.page.layout.enabled = false;
         window.page.trash = Some(Buffer::new());
     }
-    let watchdog = Watchdog::start()?;
+
     let client = Client::connect_desktop_drop(session_id, window)?;
     let (title, icon) = if in_trash {
         (b"Trash".as_slice(), TRASH_ICON)
@@ -3179,7 +3281,7 @@ fn run(startup: &p::Startup) -> Result<()> {
         let kind = model::kind(&initial)?;
         if flag == Some(b"--desktop-trash") {
             state.start_mutation(
-                Task::TrashItem(bytes(&[&initial])?, kind),
+                Task::Operation(Operation::TrashItem(bytes(&[&initial])?, kind)),
                 Foreground::TrashMove(initial, kind),
             )?;
         } else {
@@ -3196,13 +3298,14 @@ fn run(startup: &p::Startup) -> Result<()> {
     }
     // SAFETY: startup remains available during the entire event loop.
     let mut font = unsafe { ui_font::from_startup(startup, 2 * 1024 * 1024, 512 * 1024) }?;
-    let result = view::run(&client, &watchdog, &mut font);
+    let result = view::run(&client, watchdog, &mut font, channel);
     if let Some(updates) = &client.updates {
         shutdown(updates.0);
     }
     let mut state = client.state.borrow_mut();
     state.page.directory_watch.stop();
     drop(state.page.work.take());
+    state.batches.clear();
     state.previews.reset();
     drop(state.page.icon_work.take());
     state.page.tree.stop();
@@ -3218,7 +3321,7 @@ fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
 entry!(manager_entry, manager_main);
 extern "C" fn manager_main(raw: u64) -> ! {
     // SAFETY: payload_main joins this thread before the startup can retire.
-    let result = run(unsafe { &*(raw as *const p::Startup) });
+    let result = application::run(unsafe { &*(raw as *const p::Startup) });
     if let Err(error) = result {
         use core::fmt::Write;
         let mut line = file_ui::Line::new();
@@ -3239,7 +3342,11 @@ extern "C" fn payload_main(startup: &p::Startup) -> i32 {
     );
     if !matches!(startup.argc, 1..=3)
         || (startup.argc == 3) != requires_path
-        || startup.grant_count > 1
+        || if flag == Some(b"--host") {
+            startup.grant_count != 2
+        } else {
+            startup.grant_count > 1
+        }
     {
         return 2;
     }
@@ -3293,7 +3400,7 @@ mod tests {
             pages: Default::default(),
             size: SIZE,
             env: p::Environment::new(),
-            session: Handle(0),
+            session: Session(0, None),
             address_list: None,
             menu: app_menu::MenuBar::new(),
             devices: gultall_ui::RemovableDevices::empty(),
@@ -3326,10 +3433,12 @@ mod tests {
             clipboard: None,
             folder_popup_sequence: 0,
             textbox: textbox::Input::default(),
-            transfer_queue: Buffer::new(),
-            conflict_default: None,
+
+            batches: Buffer::new(),
+            failed_queue: None,
             transfer_error: None,
             closed: false,
+            minimize_pending: false,
             dirty: false,
             band: None,
             drag: drag::Drag::default(),

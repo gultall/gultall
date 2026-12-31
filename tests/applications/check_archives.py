@@ -22,6 +22,7 @@ from tests.boot.check_installer import layout
 from tests.desktop.check_launcher import replace_partition
 from tests.desktop.check_launcher_helper import launcher
 from tests.desktop.check_locking import boot, data_snapshot
+from tests.kernel.check_graphics import pixel, read_ppm
 from tests.storage.check_host_sharing import backend, wait_for
 from tests.storage.check_removable_followup import format_volume
 
@@ -203,11 +204,26 @@ def check(out, disk, guest, mode):
         verify_large(guest, disk, out)
         return
 
+    # The root and both archive levels have two rows. Wait for the
+    # folder/file change before sending input to the new listing.
+    def first_icon(label, color, timeout=15):
+        x, y = manager.row_point(0)
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            image = read_ppm(guest.capture(label, display=1))
+            if pixel(image, manager.x + x - 78, manager.y + y) == color:
+                return
+            time.sleep(.25)
+        raise AssertionError(f"Timed out waiting for the {label} listing")
+
+    folder_icon = bytes.fromhex("e8b74e")
+    file_icon = bytes.fromhex("e2edf7")
+    manager.wait_rows("archive-sources", 2)
     manager.double(0)
-    snap("inside")
+    first_icon("inside", folder_icon)
     manager.row(0)
     screen.key("ret")
-    snap("nested")
+    first_icon("nested", file_icon)
     manager.row(0)
     extract("one", False)
     data = verify("one/second", PAYLOAD)
@@ -223,13 +239,13 @@ def check(out, disk, guest, mode):
     verify("old/first", b"keep")
     dialog("skipped")
     screen.key("ret")
-    for _ in range(2):
-        screen.chord("alt", "up")
-        time.sleep(.7)
-    snap("back")
+    screen.chord("alt", "up")
+    first_icon("archive-root", folder_icon)
+    screen.chord("alt", "up")
+    first_icon("back", file_icon)
     # The second row must open as an archive via the compound extension.
     manager.double(1)
-    snap("tar")
+    first_icon("tar", folder_icon)
     extract("tarout")
     verify("tarout/docs/notes", PAYLOAD)
     address("/bad.zip")
@@ -296,10 +312,17 @@ def check(out, disk, guest, mode):
     verify("two/café/été.txt", b"holiday")
     verify("two/abc", b"ascii")
     address("/skip.tar.gz")
-    time.sleep(15)
+    # Indexing must skip 2 GiB of compressed zeros before replacing the
+    # two rows from unicode.zip. Start the cancellation timer only afterward.
+    first_icon("skip-indexed", file_icon, timeout=180)
     manager.wait_rows("skip-ready", 2)
     manager.row(1)
     extract("one", False)
+    # A slow guest can still be starting the decoder after the picker
+    # closes. Establish that extraction reached the member we want to keep.
+    verify("one/small", b"1")
+    # Progress can now be foreground. Esc belongs to the browser.
+    screen.click(manager.x + 70, manager.y - 12)
     start = time.monotonic()
     screen.key("esc")
     dialog("cancelled-skip")
@@ -308,6 +331,7 @@ def check(out, disk, guest, mode):
     data = verify("one/small", b"1")
     assert read_file(data, "/home/user/one/ignored", missing_ok=True) is None
     address("/ok.zip")
+    first_icon("reopened", folder_icon)
     manager.wait_rows("after-cancel", 2)
     assert "PANIC" not in guest.text()
 

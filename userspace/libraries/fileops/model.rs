@@ -1,5 +1,6 @@
 //! Counted paths, directory snapshots, and ordinary VFS transfers.
 use super::work::{ChoiceOnConflict, Conflicts};
+use super::writer::Writer;
 use crate::{
     buffer::Buffer,
     desktop::{Handle, Result, status},
@@ -13,22 +14,22 @@ use core::{
 };
 use gultall_syscall as p;
 
-pub(super) fn component(name: &[u8]) -> bool {
+pub(crate) fn component(name: &[u8]) -> bool {
     !matches!(name, b"" | b"." | b"..")
         && name.len() <= 255
         && !name.contains(&b'/')
         && !name.contains(&0)
 }
 
-pub(super) fn child(dir: &[u8], name: &[u8]) -> Result<Buffer<u8>> {
+pub(crate) fn child(dir: &[u8], name: &[u8]) -> Result<Buffer<u8>> {
     bytes(&[dir, if dir.ends_with(b"/") { b"" } else { b"/" }, name])
 }
 
-pub(super) fn cwd() -> Result<Buffer<u8>> {
+pub(crate) fn cwd() -> Result<Buffer<u8>> {
     fs::current_directory()
 }
 
-pub(super) fn absolute(input: &[u8], base: &[u8], home: &[u8]) -> Result<Buffer<u8>> {
+pub(crate) fn absolute(input: &[u8], base: &[u8], home: &[u8]) -> Result<Buffer<u8>> {
     let path = match input {
         b"" => return Err(-22),
         b"~" => bytes(&[home])?,
@@ -44,7 +45,7 @@ pub(super) fn absolute(input: &[u8], base: &[u8], home: &[u8]) -> Result<Buffer<
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Key {
+pub(crate) enum Key {
     #[default]
     Name,
     Size,
@@ -52,7 +53,7 @@ pub(super) enum Key {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct Order {
+pub(crate) struct Order {
     pub folders: bool,
     pub key: Key,
     pub descending: bool,
@@ -67,14 +68,14 @@ impl Default for Order {
     }
 }
 
-pub(super) struct Row {
+pub(crate) struct Row {
     name: Range<usize>,
     pub kind: u64,
     pub inode: Option<u64>,
     metadata: Option<i128>,
 }
 
-pub(super) struct Listing {
+pub(crate) struct Listing {
     pub index: Option<super::archive::Index>,
     pub archive: Option<super::archive::Location>,
     names: Buffer<u8>,
@@ -290,7 +291,7 @@ fn entry(path: &[u8], flags: u64) -> p::FsPathDesc {
     }
 }
 
-pub(super) fn mkdir(path: &[u8]) -> Result<()> {
+pub(crate) fn mkdir(path: &[u8]) -> Result<()> {
     let d = entry(path, 0);
     // SAFETY: immutable descriptor and counted path are resident through mkdir.
     status(unsafe { p::fs_mkdir(&d as *const _ as u64) }).map(drop)
@@ -316,7 +317,7 @@ fn with_cwd<T>(operation: impl FnOnce() -> Result<T>) -> Result<T> {
     result
 }
 
-pub(super) fn chdir(path: &[u8]) -> Result<()> {
+pub(crate) fn chdir(path: &[u8]) -> Result<()> {
     with_cwd(|| change_directory(path))
 }
 
@@ -329,7 +330,7 @@ fn change_directory(path: &[u8]) -> Result<()> {
 /// Resolve a directory pathname through the VFS so parent navigation and tree
 /// selection operate on the actual physical directory rather than entered
 /// `.`, `..`, or symlink spellings.
-pub(super) fn resolve_directory(path: &[u8]) -> Result<Buffer<u8>> {
+pub(crate) fn resolve_directory(path: &[u8]) -> Result<Buffer<u8>> {
     with_cwd(|| match change_directory(path) {
         Ok(()) => cwd(),
         Err(-13) => {
@@ -344,15 +345,15 @@ pub(super) fn resolve_directory(path: &[u8]) -> Result<Buffer<u8>> {
     })
 }
 
-pub(super) fn remove(path: &[u8], directory: bool) -> Result<()> {
+pub(crate) fn remove(path: &[u8], directory: bool) -> Result<()> {
     let d = entry(path, if directory { p::FS_REMOVE_DIRECTORY } else { 0 });
     // SAFETY: immutable descriptor and counted path are resident through remove.
     status(unsafe { p::fs_remove(&d as *const _ as u64) }).map(drop)
 }
 
-pub(super) use crate::fs::remove_expected;
+pub(crate) use crate::fs::remove_expected;
 
-pub(super) fn rename(source: &[u8], target: &[u8], directory: bool) -> Result<()> {
+pub(crate) fn rename(source: &[u8], target: &[u8], directory: bool) -> Result<()> {
     let d = p::FsRenameDesc {
         size: size_of::<p::FsRenameDesc>() as u64,
         version: 1,
@@ -370,7 +371,7 @@ pub(super) fn rename(source: &[u8], target: &[u8], directory: bool) -> Result<()
     status(unsafe { p::fs_rename(&d as *const _ as u64) }).map(drop)
 }
 
-pub(super) fn metadata_handle(path: &[u8], kind: u64) -> Result<crate::desktop::Handle> {
+pub(crate) fn metadata_handle(path: &[u8], kind: u64) -> Result<crate::desktop::Handle> {
     let flags = p::FS_NOFOLLOW
         | if kind == p::FS_DIRECTORY_KIND {
             p::FS_DIRECTORY
@@ -380,15 +381,15 @@ pub(super) fn metadata_handle(path: &[u8], kind: u64) -> Result<crate::desktop::
     fs::open(path, flags, p::FS_METADATA, None)
 }
 
-pub(super) fn metadata(path: &[u8], kind: u64) -> Result<p::FsMetadata> {
+pub(crate) fn metadata(path: &[u8], kind: u64) -> Result<p::FsMetadata> {
     fs::stat(&metadata_handle(path, kind)?)
 }
 
-pub(super) fn timed_metadata(path: &[u8], kind: u64) -> Result<p::FsMetadataV3> {
+pub(crate) fn timed_metadata(path: &[u8], kind: u64) -> Result<p::FsMetadataV3> {
     fs::timed_stat(&metadata_handle(path, kind)?)
 }
 
-pub(super) fn kind(path: &[u8]) -> Result<u64> {
+pub(crate) fn kind(path: &[u8]) -> Result<u64> {
     match metadata(path, p::FS_FILE_KIND) {
         Ok(info) => Ok(info.kind),
         Err(-21) => Ok(p::FS_DIRECTORY_KIND),
@@ -396,7 +397,7 @@ pub(super) fn kind(path: &[u8]) -> Result<u64> {
     }
 }
 
-pub(super) fn follow(mut path: Buffer<u8>) -> Result<(Buffer<u8>, u64)> {
+pub(crate) fn follow(mut path: Buffer<u8>) -> Result<(Buffer<u8>, u64)> {
     for _ in 0..=40 {
         let kind = kind(&path)?;
         if kind != p::FS_SYMLINK_KIND {
@@ -413,13 +414,13 @@ pub(super) fn follow(mut path: Buffer<u8>) -> Result<(Buffer<u8>, u64)> {
     Err(-40)
 }
 
-pub(super) use crate::fs::write;
+pub(crate) use crate::fs::write;
 
-pub(super) fn identity(meta: &p::FsMetadata) -> (u64, u64) {
+pub(crate) fn identity(meta: &p::FsMetadata) -> (u64, u64) {
     (meta.instance, meta.inode)
 }
 
-pub(super) fn checkpoint(stop: &AtomicBool) -> Result<()> {
+pub(crate) fn checkpoint(stop: &AtomicBool) -> Result<()> {
     if stop.load(Ordering::Relaxed) {
         Err(-125)
     } else {
@@ -427,7 +428,7 @@ pub(super) fn checkpoint(stop: &AtomicBool) -> Result<()> {
     }
 }
 
-pub(super) fn source_quarantined(handle: &Handle) -> Result<bool> {
+pub(crate) fn source_quarantined(handle: &Handle) -> Result<bool> {
     match fs::quarantine_query_handle(handle) {
         Ok(marked) => Ok(marked),
         Err(-95) => Ok(false),
@@ -435,7 +436,7 @@ pub(super) fn source_quarantined(handle: &Handle) -> Result<bool> {
     }
 }
 
-pub(super) fn rename_exclusive(source: &[u8], target: &[u8], witness: &Handle) -> Result<()> {
+pub(crate) fn rename_exclusive(source: &[u8], target: &[u8], witness: &Handle) -> Result<()> {
     rename_retained(source, target, witness, false)
 }
 
@@ -443,7 +444,7 @@ fn rename_retained(source: &[u8], target: &[u8], witness: &Handle, directory: bo
     rename_checked(source, target, witness, directory, None, false)
 }
 
-pub(super) fn rename_checked(
+pub(crate) fn rename_checked(
     source: &[u8],
     target: &[u8],
     witness: &Handle,
@@ -486,7 +487,7 @@ pub(super) fn rename_checked(
 enum Policy<'a> {
     Exclusive,
     Ask(&'a Conflicts<'a>),
-    Approved(&'a Handle),
+    Approved(&'a Handle, &'a Conflicts<'a>),
 }
 
 fn approve(source: &[u8], target: &[u8], conflicts: &Conflicts<'_>) -> Result<Option<Handle>> {
@@ -494,7 +495,7 @@ fn approve(source: &[u8], target: &[u8], conflicts: &Conflicts<'_>) -> Result<Op
     approve_existing(source, target, conflicts, witness, false)
 }
 
-pub(super) fn approve_existing(
+pub(crate) fn approve_existing(
     source: &[u8],
     target: &[u8],
     conflicts: &Conflicts<'_>,
@@ -515,7 +516,9 @@ pub(super) fn overwrite(
     input: &Handle,
     witness: &Handle,
     quarantined: bool,
-) -> Result<Handle> {
+    stop: &AtomicBool,
+) -> Result<(Handle, Writer)> {
+    let writer = Writer::approved(witness, stop)?;
     let expected = identity(&fs::stat(witness)?);
     if expected == identity(&fs::stat(input)?) {
         return Err(-22);
@@ -541,25 +544,48 @@ pub(super) fn overwrite(
     };
     // SAFETY: the descriptor is resident, and only the checked handle is truncated.
     status(unsafe { p::fs_truncate(&desc as *const _ as u64) })?;
-    Ok(output)
+    Ok((output, writer))
 }
 
-type CopyResult = (Handle, Option<(u64, u64)>);
+type CopyResult = (Handle, Writer);
+
+#[derive(Clone, Copy, PartialEq)]
+enum CopyMode {
+    Single,
+    Tree,
+    Restore,
+    Move,
+}
+
+fn sync_target(file: &Handle) -> Result<()> {
+    status(p::fsync(file.0)).map(drop)
+}
 
 fn copy_file(
     source: &[u8],
     target: &[u8],
-    verify: bool,
+    mode: CopyMode,
     expected: Option<(u64, u64)>,
     stop: &AtomicBool,
     policy: Policy<'_>,
+    heap: &mut Buffer<u8>,
 ) -> Result<Option<CopyResult>> {
+    let meter = match policy {
+        Policy::Approved(_, c) | Policy::Ask(c) => Some(c.meter()),
+        Policy::Exclusive => None,
+    };
+    if let Some(meter) = meter {
+        meter.current(source);
+    }
     let input = fs::open(
         source,
         p::FS_REGULAR | p::FS_NOFOLLOW,
         p::FS_READ | p::FS_METADATA,
         None,
     )?;
+    let moving = mode == CopyMode::Move;
+    let verify = moving || mode == CopyMode::Restore;
+    let revision = if moving { fs::revision(&input)? } else { None };
     let original = (verify || expected.is_some())
         .then(|| fs::stat(&input).map(|m| identity(&m)))
         .transpose()?;
@@ -567,52 +593,90 @@ fn copy_file(
         return Err(-116);
     }
     let quarantined = source_quarantined(&input)?;
-    let rights = p::FS_WRITE | if verify { p::FS_METADATA } else { 0 };
-    let flags = p::FS_CREATE | if quarantined { p::FS_QUARANTINE } else { 0 };
-    let output = match policy {
-        Policy::Approved(witness) => overwrite(target, &input, witness, quarantined)?,
+    let rights = p::FS_WRITE | p::FS_METADATA;
+    let flags = p::FS_CREATE
+        | if mode == CopyMode::Tree {
+            p::FS_BUFFERED_CREATE
+        } else {
+            0
+        }
+        | if quarantined { p::FS_QUARANTINE } else { 0 };
+    let (output, writer) = match policy {
+        Policy::Approved(witness, _) => overwrite(target, &input, witness, quarantined, stop)?,
         _ => match fs::open(target, flags, rights, None) {
             Err(-17) => {
                 let Policy::Ask(conflicts) = policy else {
                     return Err(-17);
                 };
                 let Some(witness) = approve(source, target, conflicts)? else {
+                    conflicts
+                        .meter()
+                        .complete(fs::stat(&input).map_or(0, |m| m.bytes));
                     return Ok(None);
                 };
                 checkpoint(stop)?;
-                overwrite(target, &input, &witness, quarantined)?
+                overwrite(target, &input, &witness, quarantined, stop)?
             }
-            other => other?,
+            other => {
+                let output = other?;
+                let writer = Writer::created(&output)?;
+                (output, writer)
+            }
         },
     };
-    let mut heap = Buffer::new();
-    let mut fallback = [0u8; 4096];
-    let data: &mut [u8] = if heap.reserve(32768).is_ok() {
-        for _ in 0..32768 {
+    // Reuse one mapping across sibling files. A 32 KiB chunk leaves
+    // room to coalesce writes in the native ext4 dirty block cache.
+    const CHUNK: usize = 32 * 1024;
+    if heap.is_empty() && heap.reserve(CHUNK).is_ok() {
+        for _ in 0..CHUNK {
             heap.push(0);
         }
-        &mut heap
-    } else {
-        &mut fallback
-    };
+    }
+    let mut fallback = [0u8; 4096];
+    let data: &mut [u8] = if heap.is_empty() { &mut fallback } else { heap };
     let mut offset = 0usize;
     loop {
         checkpoint(stop)?;
         let count = fs::read(&input, offset, data)?;
         if count == 0 {
+            if moving {
+                sync_target(&output)?;
+                checkpoint(stop)?;
+                if fs::stat(&output)?.bytes != offset as u64
+                    || fs::stat(&input)?.bytes != offset as u64
+                    || fs::revision(&input)? != revision
+                {
+                    return Err(-116);
+                }
+            }
             if verify
                 && identity(&fs::stat(&output)?) != identity(&metadata(target, p::FS_FILE_KIND)?)
             {
                 return Err(-116);
             }
-            return Ok(Some((input, original)));
+            if moving {
+                checkpoint(stop)?;
+                // Keep both handles and the destination writer claim alive
+                // through the conditional unlink. An error leaves the copy.
+                remove_expected(source, false, original.ok_or(-116)?)?;
+            }
+            if let Some(meter) = meter {
+                meter.complete(0);
+            }
+            return Ok(Some((input, writer)));
         }
         write(&output, offset, &data[..count])?;
+        if let Some(meter) = meter {
+            meter.wrote(count);
+        }
         offset = offset.checked_add(count).ok_or(-75)?;
     }
 }
 
 struct Level {
+    destination: Handle,
+    retained: bool,
+    before: super::meter::Counts,
     source: Buffer<u8>,
     target: Buffer<u8>,
     directory: Handle,
@@ -652,7 +716,7 @@ impl CopiedItem {
 
 /// The postorder removal list contains only entries copied by this operation.
 /// Held handles disallow inode reuse until a conditional deletion completes.
-pub(super) struct Copied(Buffer<CopiedItem>);
+pub(crate) struct Copied(Buffer<CopiedItem>);
 
 impl Copied {
     fn add(&mut self, item: CopiedItem) -> Result<()> {
@@ -705,15 +769,25 @@ fn target_folder(
     }
 }
 
+enum TreeAction<'a, 'b> {
+    Copy(&'a Conflicts<'b>),
+    Move(&'a Conflicts<'b>),
+    Restore(&'a mut Copied),
+}
+
 fn copy_tree(
     source: &[u8],
     target: &[u8],
     destination: &[u8],
     stop: &AtomicBool,
-    mut copied: Option<&mut Copied>,
-    conflicts: Option<&Conflicts<'_>>,
+    action: TreeAction<'_, '_>,
     expected: Option<(u64, u64)>,
 ) -> Result<()> {
+    let (moving, mut copied, conflicts) = match action {
+        TreeAction::Copy(c) => (false, None, Some(c)),
+        TreeAction::Move(c) => (true, None, Some(c)),
+        TreeAction::Restore(proof) => (false, Some(proof), None),
+    };
     let directory = fs::open(
         source,
         p::FS_DIRECTORY | p::FS_NOFOLLOW,
@@ -749,19 +823,101 @@ fn copy_tree(
 
     let target_directory = target_folder(target, root_quarantined, conflicts.is_some(), source_id)?;
     let target_id = identity(&fs::stat(&target_directory)?);
+    if moving && target_id.0 == source_id.0 {
+        return Err(-18);
+    }
     let mut stack = Buffer::new();
     stack.reserve(1)?;
     stack.push(Level {
+        destination: target_directory,
+        retained: false,
+        before: conflicts
+            .map(|c| c.meter().snapshot().counts)
+            .unwrap_or_default(),
         source: bytes(&[source])?,
         target: bytes(&[target])?,
         directory,
         cookie: 0,
     });
     let mut name = [0; 255];
+    let mut scratch = Buffer::new();
     while let Some(level) = stack.last_mut() {
         checkpoint(stop)?;
-        let Some(entry) = fs::enumerate(&level.directory, level.cookie, &mut name)? else {
+        let entry = match fs::enumerate(&level.directory, level.cookie, &mut name) {
+            Ok(entry) => entry,
+            Err(code) => {
+                let Some(c) = conflicts else { return Err(code) };
+                c.failure(
+                    &level.source,
+                    &level.target,
+                    super::work::Failure {
+                        code,
+                        kind: p::FS_DIRECTORY_KIND,
+                        moving,
+                    },
+                    if moving {
+                        c.meter().snapshot().counts
+                    } else {
+                        level.before
+                    },
+                )?;
+                stack.pop();
+                if let Some(parent) = stack.last_mut() {
+                    parent.retained = true;
+                }
+                continue;
+            }
+        };
+        let Some(entry) = entry else {
             let completed = stack.pop().unwrap();
+            if moving && !completed.retained {
+                let result = (|| {
+                    sync_target(&completed.destination)?;
+                    if identity(&fs::stat(&completed.destination)?)
+                        != identity(&metadata(&completed.target, p::FS_DIRECTORY_KIND)?)
+                    {
+                        return Err(-116);
+                    }
+                    checkpoint(stop)?;
+                    remove_expected(
+                        &completed.source,
+                        true,
+                        identity(&fs::stat(&completed.directory)?),
+                    )
+                })();
+                if let Err(code) = result {
+                    let c = conflicts.ok_or(code)?;
+                    c.failure(
+                        &completed.source,
+                        &completed.target,
+                        super::work::Failure {
+                            code,
+                            kind: p::FS_DIRECTORY_KIND,
+                            moving,
+                        },
+                        c.meter().snapshot().counts,
+                    )?;
+                    if let Some(parent) = stack.last_mut() {
+                        parent.retained = true;
+                    }
+                    continue;
+                }
+            } else if !moving && copied.is_none() && stack.is_empty() {
+                // Collect delayed errors for buffered creates in this tree.
+                if let Err(e) = sync_target(&completed.destination)
+                    && e != -95
+                {
+                    return Err(e);
+                }
+            }
+            if completed.retained
+                && let Some(parent) = stack.last_mut()
+            {
+                parent.retained = true;
+            }
+            if let Some(c) = conflicts {
+                c.meter().complete(0);
+            }
             if let Some(proof) = &mut copied {
                 preserve_acl(&completed.source, &completed.target, p::FS_DIRECTORY_KIND)?;
                 let saved = fs::timed_stat(&completed.directory)?;
@@ -789,55 +945,108 @@ fn copy_tree(
                 return Err(-116);
             }
         }
-        match entry.kind {
-            p::FS_FILE_KIND => {
-                if let Some(proof) = &mut copied {
-                    proof.add(copy_regular_for_restore(&source, &target, stop)?)?;
-                } else {
-                    copy_file(
-                        &source,
-                        &target,
-                        false,
-                        None,
-                        stop,
-                        Policy::Ask(conflicts.ok_or(-17)?),
-                    )?;
-                }
+        let before = conflicts
+            .map(|c| c.meter().snapshot().counts)
+            .unwrap_or_default();
+        let result = (|| -> Result<Option<(Handle, Handle)>> {
+            let expected = (source_id.0, entry.inode);
+            if moving
+                && (identity(&metadata(&level.source, p::FS_DIRECTORY_KIND)?)
+                    != identity(&fs::stat(&level.directory)?)
+                    || identity(&metadata(&source, entry.kind)?) != expected
+                    || identity(&metadata(&level.target, p::FS_DIRECTORY_KIND)?)
+                        != identity(&fs::stat(&level.destination)?))
+            {
+                return Err(-116);
             }
-            p::FS_DIRECTORY_KIND => {
-                let directory = fs::open(
-                    &source,
-                    p::FS_DIRECTORY | p::FS_NOFOLLOW,
-                    p::FS_ENUMERATE | p::FS_METADATA,
-                    None,
-                )?;
-                if identity(&fs::stat(&directory)?) == target_id {
-                    return Err(-22);
+            match entry.kind {
+                p::FS_FILE_KIND => {
+                    if let Some(proof) = &mut copied {
+                        proof.add(copy_regular_for_restore(&source, &target, stop)?)?;
+                    } else {
+                        let result = copy_file(
+                            &source,
+                            &target,
+                            if moving {
+                                CopyMode::Move
+                            } else {
+                                CopyMode::Tree
+                            },
+                            moving.then_some(expected),
+                            stop,
+                            Policy::Ask(conflicts.ok_or(-17)?),
+                            &mut scratch,
+                        )?;
+                        if moving && result.is_none() {
+                            level.retained = true;
+                        }
+                    }
                 }
-                target_folder(
-                    &target,
-                    source_quarantined(&directory)?,
-                    conflicts.is_some(),
-                    identity(&fs::stat(&directory)?),
-                )?;
+                p::FS_DIRECTORY_KIND => {
+                    let directory = fs::open(
+                        &source,
+                        p::FS_DIRECTORY | p::FS_NOFOLLOW,
+                        p::FS_ENUMERATE | p::FS_METADATA,
+                        None,
+                    )?;
+                    if moving && identity(&fs::stat(&directory)?) != expected {
+                        return Err(-116);
+                    }
+                    if identity(&fs::stat(&directory)?) == target_id {
+                        return Err(-22);
+                    }
+                    let child_target = target_folder(
+                        &target,
+                        source_quarantined(&directory)?,
+                        conflicts.is_some(),
+                        identity(&fs::stat(&directory)?),
+                    )?;
+                    if moving && fs::stat(&child_target)?.instance != target_id.0 {
+                        return Err(-18);
+                    }
+                    return Ok(Some((directory, child_target)));
+                }
+                p::FS_SYMLINK_KIND if copied.is_some() => {
+                    copied.as_mut().unwrap().add(copy_link(&source, &target)?)?;
+                }
+                _ => return Err(-95),
+            }
+            Ok(None)
+        })();
+        match result {
+            Ok(Some((directory, destination))) => {
                 stack.reserve_additional(1)?;
                 stack.push(Level {
+                    destination,
+                    retained: false,
                     source,
                     target,
                     directory,
                     cookie: 0,
+                    before,
                 });
             }
-            p::FS_SYMLINK_KIND if copied.is_some() => {
-                copied.as_mut().unwrap().add(copy_link(&source, &target)?)?;
+            Ok(None) => {}
+            Err(code) => {
+                let Some(c) = conflicts else { return Err(code) };
+                level.retained = true;
+                c.failure(
+                    &source,
+                    &target,
+                    super::work::Failure {
+                        code,
+                        kind: entry.kind,
+                        moving,
+                    },
+                    before,
+                )?;
             }
-            _ => return Err(-95),
         }
     }
     Ok(())
 }
 
-pub(super) fn mark(output: &Handle) -> Result<()> {
+pub(crate) fn mark(output: &Handle) -> Result<()> {
     let desc = p::FsQuarantineDesc {
         size: size_of::<p::FsQuarantineDesc>() as u64,
         version: 1,
@@ -864,7 +1073,16 @@ fn copy_link(source: &[u8], target: &[u8]) -> Result<CopiedItem> {
 
 fn copy_regular_for_restore(source: &[u8], target: &[u8], stop: &AtomicBool) -> Result<CopiedItem> {
     let item = CopiedItem::new(source, p::FS_FILE_KIND)?;
-    let (input, _) = copy_file(source, target, true, None, stop, Policy::Exclusive)?.ok_or(-17)?;
+    let (input, _writer) = copy_file(
+        source,
+        target,
+        CopyMode::Restore,
+        None,
+        stop,
+        Policy::Exclusive,
+        &mut Buffer::new(),
+    )?
+    .ok_or(-17)?;
     if identity(&fs::stat(&input)?) != identity(&item.saved.base.base) {
         return Err(-116);
     }
@@ -925,7 +1143,7 @@ fn preserve_acl(source: &[u8], target: &[u8], kind: u64) -> Result<()> {
     set_acl(target, p::ACL_SET_ACCESS, access)
 }
 
-pub(super) fn copy_for_restore(
+pub(crate) fn copy_for_restore(
     source: &[u8],
     target: &[u8],
     destination: &[u8],
@@ -939,8 +1157,7 @@ pub(super) fn copy_for_restore(
             target,
             destination,
             stop,
-            Some(&mut proof),
-            None,
+            TreeAction::Restore(&mut proof),
             None,
         )?,
         p::FS_FILE_KIND => proof.add(copy_regular_for_restore(source, target, stop)?)?,
@@ -952,12 +1169,12 @@ pub(super) fn copy_for_restore(
 
 /// Retain the dragged source until the ordinary transfer finishes. The drop's
 /// directory identity is checked under the source process's own VFS authority.
-pub(super) struct TransferGuard {
+pub(crate) struct TransferGuard {
     pub source: Handle,
     pub destination: Handle,
 }
 
-pub(super) fn transfer(
+pub(crate) fn transfer(
     source: &[u8],
     destination: &[u8],
     kind: u64,
@@ -991,11 +1208,29 @@ pub(super) fn transfer(
             }
         };
         let original = identity(&fs::stat(witness)?);
+        let renamed = || {
+            conflicts.meter().complete(if is_dir {
+                0
+            } else {
+                fs::stat(witness).map_or(0, |m| m.bytes)
+            });
+        };
         let replacement;
         let policy = match rename_retained(source, &target, witness, is_dir) {
-            Err(-18) if !is_dir => Policy::Ask(conflicts),
+            Err(-18) if is_dir => {
+                return copy_tree(
+                    source,
+                    &target,
+                    destination,
+                    stop,
+                    TreeAction::Move(conflicts),
+                    Some(original),
+                );
+            }
+            Err(-18) => Policy::Ask(conflicts),
             Err(-17) if !is_dir => {
                 let Some(existing) = approve(source, &target, conflicts)? else {
+                    renamed();
                     return Ok(());
                 };
                 checkpoint(stop)?;
@@ -1005,24 +1240,27 @@ pub(super) fn transfer(
                 }
                 // Native moves preserve the inode. FAT has no MATCH_DEST,
                 // so overwrite the checked open file before conditional removal.
+                let _writer = Writer::approved(&existing, stop)?;
                 match rename_checked(source, &target, witness, false, Some(id), false) {
                     Err(-95) => {
                         replacement = existing;
-                        Policy::Approved(&replacement)
+                        Policy::Approved(&replacement, conflicts)
                     }
-                    other => return other,
+                    other => return other.map(|()| renamed()),
                 }
             }
-            result => return result,
+            result => return result.map(|()| renamed()),
         };
-        let Some((input, _)) = copy_file(source, &target, true, Some(original), stop, policy)?
-        else {
-            return Ok(());
-        };
-        checkpoint(stop)?;
-        drop(input);
-        // The metadata witness pins the source through conditional deletion.
-        return remove_expected(source, false, original);
+        return copy_file(
+            source,
+            &target,
+            CopyMode::Move,
+            Some(original),
+            stop,
+            policy,
+            &mut Buffer::new(),
+        )
+        .map(drop);
     }
     match kind {
         p::FS_DIRECTORY_KIND => copy_tree(
@@ -1030,17 +1268,17 @@ pub(super) fn transfer(
             &target,
             destination,
             stop,
-            None,
-            Some(conflicts),
+            TreeAction::Copy(conflicts),
             expected,
         ),
         p::FS_FILE_KIND => copy_file(
             source,
             &target,
-            false,
+            CopyMode::Single,
             expected,
             stop,
             Policy::Ask(conflicts),
+            &mut Buffer::new(),
         )
         .map(drop),
         _ => Err(-95),

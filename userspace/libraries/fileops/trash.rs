@@ -1,4 +1,5 @@
 //! Per-volume Trash records and recoverable filesystem operations.
+use super::meter::Meter;
 use super::model::{
     self, checkpoint, child, component, identity, metadata_handle, remove, remove_expected,
     rename_exclusive,
@@ -16,7 +17,7 @@ use gultall_syscall as p;
 const RECORD: &[u8] = b"Gultall Trash 1\n";
 const PRIVATE: [u8; 4] = [15, 0, 0, 0];
 
-pub(super) struct Entry {
+pub(crate) struct Entry {
     pub directory: Buffer<u8>,
     pub original: Option<Buffer<u8>>,
     pub kind: u64,
@@ -135,12 +136,12 @@ fn relative<'a>(path: &'a [u8], root: &[u8]) -> Option<&'a [u8]> {
     }
 }
 
-pub(super) enum Move {
+pub(crate) enum Move {
     Moved,
     Unavailable(i64),
 }
 
-pub(super) fn move_item(path: &[u8], kind: u64, stop: &AtomicBool) -> Result<Move> {
+pub(crate) fn move_item(path: &[u8], kind: u64, stop: &AtomicBool) -> Result<Move> {
     let witness = metadata_handle(path, kind)?;
     let logical_parent = fs::open(parent(path), p::FS_DIRECTORY, p::FS_METADATA, None)?;
     let physical = child(&fs::directory_path(&logical_parent)?, basename(path))?;
@@ -203,7 +204,7 @@ fn query_mount(device: &Handle) -> Result<Buffer<u8>> {
     })
 }
 
-pub(super) fn list(stop: &AtomicBool) -> Result<(model::Listing, Buffer<Entry>)> {
+pub(crate) fn list(stop: &AtomicBool) -> Result<(model::Listing, Buffer<Entry>)> {
     let mut entries = Buffer::new();
     let mut listing = model::Listing::empty();
     for root in [b"/data".as_slice(), b"/"] {
@@ -302,8 +303,96 @@ struct Parent {
     cookie: u64,
 }
 
-pub(super) fn delete_tree(path: &[u8], kind: u64, stop: &AtomicBool) -> Result<()> {
-    delete_tree_expected(path, kind, None, stop)
+/// Keep the original inode live from confirmation through the entire scan.
+/// A replacement at the same path must never become the deletion target.
+pub(crate) struct DeleteTarget {
+    pub path: Buffer<u8>,
+    kind: u64,
+    witness: Handle,
+}
+
+impl DeleteTarget {
+    pub fn pin(path: Buffer<u8>, kind: u64) -> Result<Self> {
+        let witness = metadata_handle(&path, kind)?;
+        Ok(Self {
+            path,
+            kind,
+            witness,
+        })
+    }
+
+    pub fn delete(&self, stop: &AtomicBool, meter: &Meter) -> Result<()> {
+        let expected = identity(&fs::stat(&self.witness)?);
+        delete_tree_expected(
+            &self.path,
+            self.kind,
+            Some(expected),
+            stop,
+            Some(meter),
+            false,
+        )
+    }
+}
+
+struct Removal {
+    path: Buffer<u8>,
+    handle: Handle,
+    id: (u64, u64),
+    directory: bool,
+}
+
+// Keep handles until the kernel has checked every membership. A directory
+// enters the list only after all its descendants, even across batch boundaries.
+fn flush_removals(
+    root: &[u8],
+    batch: &mut Buffer<Removal>,
+    stop: &AtomicBool,
+    meter: Option<&Meter>,
+) -> Result<()> {
+    let mut start = 0;
+    while start < batch.len() {
+        checkpoint(stop)?;
+        let first = &batch[start];
+        if let Some(m) = meter {
+            m.current(&first.path);
+        }
+        let mut count = batch.len() - start;
+        loop {
+            if count == 1 {
+                remove_expected(&first.path, first.directory, first.id)?;
+                break;
+            }
+            let mut handles = [0u64; p::FS_REMOVE_BATCH_MAX];
+            for (slot, item) in handles.iter_mut().zip(&batch[start..start + count]) {
+                *slot = item.handle.0;
+            }
+            let d = p::FsRemoveBatchDesc {
+                size: core::mem::size_of::<p::FsRemoveBatchDesc>() as u64,
+                version: 4,
+                flags: p::FS_REMOVE_POSTORDER,
+                parent: root.as_ptr() as u64,
+                parent_bytes: root.len() as u64,
+                handles: handles.as_ptr() as u64,
+                count: count as u64,
+            };
+            // SAFETY: the descriptor, root path and pinned handles outlive the call.
+            match status(unsafe { p::fs_remove(&d as *const _ as u64) }) {
+                Ok(_) => break,
+                // Journal capacity or a repeated hard link. Preserve the
+                // order of the prefix and never retry ambiguous I/O errors.
+                Err(-7 | -95) => count /= 2,
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(m) = meter {
+            for _ in 0..count {
+                m.complete(0);
+            }
+        }
+        start += count;
+    }
+    batch.clear();
+    Ok(())
 }
 
 fn delete_tree_expected(
@@ -311,6 +400,8 @@ fn delete_tree_expected(
     kind: u64,
     expected: Option<(u64, u64)>,
     stop: &AtomicBool,
+    meter: Option<&Meter>,
+    in_trash: bool,
 ) -> Result<()> {
     let root = metadata_handle(path, kind)?;
     let root_id = identity(&fs::stat(&root)?);
@@ -320,8 +411,7 @@ fn delete_tree_expected(
     let directory = kind == p::FS_DIRECTORY_KIND;
     match remove_expected(path, directory, root_id) {
         Err(-39) if directory => {}
-        // Preserve File Manager's ordinary single-entry deletion on host shares.
-        // Native Trash entries always require conditional removal.
+        // Only private staging cleanup may fall back to unconditional removal.
         Err(-95) if expected.is_none() => return remove(path, directory),
         result => return result,
     }
@@ -343,12 +433,32 @@ fn delete_tree_expected(
     if identity(&fs::stat(&pending[0].handle)?) != root_id {
         return Err(-116);
     }
+    let mut batch = Buffer::new();
+    batch.reserve(p::FS_REMOVE_BATCH_MAX)?;
     let mut names = [0; 255];
     while let Some(dir) = pending.last_mut() {
         checkpoint(stop)?;
+        if batch.len() == p::FS_REMOVE_BATCH_MAX {
+            flush_removals(path, &mut batch, stop, meter)?;
+        }
         let Some(entry) = fs::enumerate(&dir.handle, dir.cookie, &mut names)? else {
             let dir = pending.pop().unwrap();
-            remove_expected(&dir.path, true, identity(&fs::stat(&dir.handle)?))?;
+            let id = identity(&fs::stat(&dir.handle)?);
+            if pending.is_empty() {
+                flush_removals(path, &mut batch, stop, meter)?;
+                checkpoint(stop)?;
+                if let Some(m) = meter {
+                    m.current(if in_trash { b"Trash" } else { &dir.path });
+                }
+                // The caller retires the selected root.
+                return remove_expected(&dir.path, true, id);
+            }
+            batch.push(Removal {
+                path: dir.path,
+                handle: dir.handle,
+                id,
+                directory: true,
+            });
             continue;
         };
         dir.cookie = entry.next_cookie;
@@ -378,23 +488,30 @@ fn delete_tree_expected(
                 cookie: 0,
             });
         } else {
-            remove_expected(&cursor, false, id)?;
+            batch.push(Removal {
+                path: cursor,
+                handle,
+                id,
+                directory: false,
+            });
         }
     }
     Ok(())
 }
 
-pub(super) fn delete(entry: &Entry, stop: &AtomicBool) -> Result<()> {
+pub(crate) fn delete(entry: &Entry, stop: &AtomicBool, meter: &Meter) -> Result<()> {
     delete_tree_expected(
         &child(&entry.directory, b"data")?,
         entry.kind,
         Some(entry.identity),
         stop,
+        Some(meter),
+        true,
     )?;
     clean_record(&entry.directory)
 }
 
-pub(super) fn restore(entry: &Entry, directory: Option<&[u8]>, stop: &AtomicBool) -> Result<()> {
+pub(crate) fn restore(entry: &Entry, directory: Option<&[u8]>, stop: &AtomicBool) -> Result<()> {
     let source = child(&entry.directory, b"data")?;
     let target = if let Some(directory) = directory {
         child(directory, entry.name())?
@@ -448,7 +565,14 @@ fn copy_restore(
         Ok(copied) => copied,
         Err(-5 | -125) if publishing => return Err(-117),
         Err(error) => {
-            let _ = delete_tree(&data, entry.kind, &AtomicBool::new(false));
+            let _ = delete_tree_expected(
+                &data,
+                entry.kind,
+                None,
+                &AtomicBool::new(false),
+                None,
+                false,
+            );
             let _ = remove(&stage, true);
             return Err(error);
         }

@@ -82,6 +82,24 @@ When a sibling document or tool has focus, opening a dialog activates its
 owner's family and raises it above floating tools until dismissal or a focus
 change. A background application opening a dialog cannot take focus.
 
+Native [File Manager](../development/desktop-event-loop.md) gives each
+browser its own UI thread, root connection and dialog family. The process
+runs one reply watchdog with up to 64 concurrent waits keyed by private
+reply handle. A client still serializes its own requests. Expiration shuts
+down only the affected reply FIFO. The application loop owns the progress
+window and reads each published batch's meter directly. Cancel signals the
+selected worker through the same batch's shared control state. A browser
+dialog can delay collecting results without delaying cancellation.
+
+The desktop rendezvous accepts `BROWSER_CONNECT` with the caller's account
+selector and a reply endpoint. The listener compares that selector with
+its own account to keep ordinary launches in a different account local.
+The selector is supplied by the client and provides no authentication.
+The listener launches only the fixed browser host with session lookup and
+a new inbox. It returns send access to that inbox. Requests select a
+browser location or Trash and cannot request command execution or a
+filesystem mutation. The compositor stores no file operation state.
+
 The [hosted API](../../userspace/libraries/ui.h) uses a single UI thread and
 reply watchdog. Each pump pass polls each connection in turn, limiting the
 queued input batch to eight per connection so a held key cannot monopolize a

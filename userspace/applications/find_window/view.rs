@@ -174,7 +174,7 @@ fn kind_name(kind: u64) -> &'static str {
         p::FS_DIRECTORY_KIND => "Directory",
         p::FS_DEVICE_KIND => "Device",
         p::FS_SYMLINK_KIND => "Symbolic link",
-        _ => "Other",
+        _ => crate::fs::special_kind_name(kind).unwrap_or("Other"),
     }
 }
 

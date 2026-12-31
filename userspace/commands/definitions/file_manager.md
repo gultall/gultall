@@ -1,6 +1,7 @@
 Launch File Manager from Menu, Programs, or the shell. With no path it
-opens your home. A directory path opens that folder. Use --properties PATH
-to inspect an item directly. Use --activate PATH to follow a shortcut and
+opens your home. A directory path opens that folder. Relative paths start
+in the caller's working directory. Use --properties PATH to inspect an
+item directly. Use --activate PATH to follow a shortcut and
 use the target's usual File Manager action. Use --trash by itself to open the
 signed-in user's Trash view.
 
@@ -51,6 +52,20 @@ and file extension. Copy To and Move To open the shared destination folder picke
 Listings refresh automatically as entries change. Right-click the files pane
 background for New Folder or to Paste a file or folder from the Clipboard.
 
+Folder launches open a new browser in the session's File Manager process.
+Long file operations share one progress window after about two seconds.
+An approved overwrite waits for another job in the same File Manager
+process to finish writing that file.
+Use Next job to switch batches. Cancel applies only to the selected job.
+Choose More Details to see the current item, remaining work and speed
+when available. Close hides progress. Click its taskbar button to restore
+it. Cancel stops the batch and leaves completed changes in place.
+Copy and move errors offer Skip, Skip All for further errors in this batch,
+or Abort. Skipping errors leaves overwrite prompts enabled. Unsupported
+entries are omitted from the estimate. An interrupted copy can leave a partial file. You can browse and start
+more operations in the same window while a batch runs. Permanent deletion
+counts files and subfolders as they are removed, including in Trash.
+
 Open ordinary Lua, Python or JavaScript source in Editor by double-clicking
 a .lua, .py, .js or .mjs file. To execute trusted source instead, right-click
 and choose **Run**. The interpreter starts in the file's directory.
@@ -77,8 +92,8 @@ Drag a file or folder onto a folder row or into empty space in another
 File Manager window. The destination highlights and shows the operation.
 A drop moves within a volume and copies across volumes. Hold Ctrl to copy
 or Shift to move. Press Escape to cancel. Confirm the destination when moving
-or copying between windows. Dragging leaves existing names intact. A directory
-can be copied across volumes. Moving it across volumes reports an error.
+or copying between windows. Dragging leaves existing names intact. Across volumes, a move copies each file and syncs it before removing its original.
+Skipped files stay in their source folders. Cancel leaves completed moves in place.
 
 Delete and Move to Trash move the selected entry to Trash on its source
 volume. Shift+Delete and Delete Permanently ask for confirmation before

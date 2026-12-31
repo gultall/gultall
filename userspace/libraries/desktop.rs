@@ -183,6 +183,23 @@ pub const WINDOW_INVOKE_ACTION: u64 = 53;
 /// Coalesced after first publication. A is the current visibility, B is zero.
 /// Until notified, publish as exposed. Focus has no bearing on this state.
 pub const WINDOW_VISIBILITY: u64 = 57;
+/// Minimize only the requesting top-level window. Both arguments are zero.
+pub const WINDOW_MINIMIZE: u64 = 58;
+/// Ask the desktop for the session's folder browser. The returned SEND
+/// capability accepts only an absolute location or a Trash window request.
+pub const BROWSER_CONNECT: u64 = 59;
+pub const BROWSER_PACKET: usize = HEADER + FILE_DRAG_PATH;
+
+pub fn browser_identity() -> u64 {
+    let identity = p::LoginDesc {
+        size: size_of::<p::LoginDesc>() as u64,
+        version: 1,
+        operation: p::LOGIN_SELF_ACCOUNT,
+        ..p::LoginDesc::default()
+    };
+    // SAFETY: this query only reads the resident descriptor.
+    unsafe { p::login_control(&identity) as u64 }
+}
 pub const VISIBILITY_EXPOSED: u64 = 0;
 pub const VISIBILITY_COVERED: u64 = 1;
 pub const VISIBILITY_MINIMIZED: u64 = 2;

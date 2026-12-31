@@ -55,10 +55,11 @@ fn file_type<'a>(
     match kind {
         p::FS_DIRECTORY_KIND => "Folder",
         p::FS_SYMLINK_KIND => "Link",
-        _ => types
+        p::FS_FILE_KIND => types
             .and_then(|registry| registry.classify(super::extension(name)?))
             .and_then(|ty| core::str::from_utf8(&ty.name).ok())
             .unwrap_or("File"),
+        _ => fs::special_kind_name(kind).unwrap_or("Other"),
     }
 }
 
@@ -70,6 +71,7 @@ fn details_use_registry_and_respect_object_kind() {
     assert_eq!(label(p::FS_FILE_KIND), "BMP image");
     assert_eq!(label(p::FS_DIRECTORY_KIND), "Folder");
     assert_eq!(label(p::FS_SYMLINK_KIND), "Link");
+    assert_eq!(label(p::FS_SOCKET_KIND), "Unix socket");
     assert_eq!(file_type(None, p::FS_FILE_KIND, b"example.bmp"), "File");
 }
 

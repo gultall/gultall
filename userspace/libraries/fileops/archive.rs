@@ -1,26 +1,28 @@
 //! Archive paths are virtual below a regular file. Only this worker translates
 //! member names into native destinations. The helper never receives that path.
+use super::writer::Writer;
 use super::{Buffer, Handle, Listing, Result, bytes, fs, model, p, parent, work::Conflicts};
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[path = "../../libraries/document_pipe.rs"]
+#[path = "../document_pipe.rs"]
 mod channel;
 
-#[path = "../../libraries/staged_file.rs"]
+#[path = "../staged_file.rs"]
 mod staged_file;
 
-pub(super) const BAD: i64 = -74;
+pub(crate) const BAD: i64 = -74;
 const UNSAFE: i64 = -1001;
-pub(super) const QUARANTINE: i64 = -1003;
+pub(crate) const QUARANTINE: i64 = -1003;
 
 #[derive(Clone, Copy)]
-pub(super) struct Location {
+pub(crate) struct Location {
     pub root: usize,
     identity: (u64, u64),
     revision: Option<u64>,
     pub skipped: bool,
+    totals: Option<(u64, u64)>,
 }
 
-pub(super) struct Extraction {
+pub(crate) struct Extraction {
     pub location: Location,
     pub path: Buffer<u8>,
     pub destination: Buffer<u8>,
@@ -83,6 +85,7 @@ impl Reader {
             identity: model::identity(&stat),
             revision: fs::revision(&file)?.map(|r| r.revision),
             skipped: false,
+            totals: Some((0, 0)),
         };
         // Hosted cursors reject FS_NOFOLLOW. Compare the retained file to a
         // no-follow lookup before handing it to the decoder.
@@ -216,7 +219,7 @@ struct Entry {
 }
 
 // Keep names contiguous. A separate Buffer per member costs a mapping each.
-pub(super) struct Paths {
+pub(crate) struct Paths {
     names: Buffer<u8>,
     entries: Buffer<Entry>,
 }
@@ -291,14 +294,14 @@ impl Paths {
     }
 }
 
-pub(super) struct Index {
+pub(crate) struct Index {
     // Keep the inode pinned so that a replacement cannot reuse its identity.
     _source: Handle,
     location: Location,
     paths: Paths,
 }
 
-pub(super) fn list(
+pub(crate) fn list(
     path: &[u8],
     hidden: bool,
     order: model::Order,
@@ -338,13 +341,19 @@ pub(super) fn list(
         let mut reader = Reader::start(file, false, stop, decoder)?;
         let mut paths = Paths::new();
         let mut buf = [0; 4096];
-        while let Some((kind, raw, _)) = reader.next(&mut buf)? {
+        while let Some((kind, raw, size)) = reader.next(&mut buf)? {
             model::checkpoint(stop)?;
             if kind == 2 && matches!(raw, b"." | b"./") {
                 continue;
             }
             if let Some(name) = member(raw).filter(|_| matches!(kind, 1 | 2)) {
                 paths.add(name, kind == 2)?;
+                if kind == 1 {
+                    location.totals = location.totals.and_then(|(files, bytes)| {
+                        (size != u64::MAX).then_some(())?;
+                        Some((files + 1, bytes.checked_add(size)?))
+                    });
+                }
             } else {
                 location.skipped = true;
             }
@@ -429,6 +438,7 @@ fn storage(file: &Handle) -> Result<p::StorageInfo> {
 // Only an exclusively created direct output may be removed on failure.
 // A host share can refuse conditional removal. Never unlink by name alone.
 struct Direct<'a> {
+    _writer: Writer,
     file: Handle,
     cleanup: Option<&'a [u8]>,
 }
@@ -458,13 +468,19 @@ impl<'a> Output<'a> {
         witness: Option<&Handle>,
         source: &Handle,
         publication: Publication,
+        stop: &AtomicBool,
     ) -> Result<Self> {
         let Publication::Staged { marked } = publication else {
-            let file = match witness {
-                Some(existing) => model::overwrite(target, source, existing, false)?,
-                None => fs::open(target, p::FS_CREATE, p::FS_WRITE | p::FS_METADATA, None)?,
+            let (file, writer) = match witness {
+                Some(existing) => model::overwrite(target, source, existing, false, stop)?,
+                None => {
+                    let file = fs::open(target, p::FS_CREATE, p::FS_WRITE | p::FS_METADATA, None)?;
+                    let writer = Writer::created(&file)?;
+                    (file, writer)
+                }
             };
             return Ok(Self::Direct(Direct {
+                _writer: writer,
                 file,
                 cleanup: witness.is_none().then_some(target),
             }));
@@ -578,6 +594,7 @@ impl Extraction {
                 reader.skip()?;
                 continue;
             }
+            conflicts.meter().current(raw);
             reader.data(stop, size, |_, chunk| {
                 bytes = bytes.saturating_add(chunk.len() as u64);
                 let now = p::monotonic_time();
@@ -599,6 +616,9 @@ impl Extraction {
         decoder: &AtomicU64,
         conflicts: &Conflicts<'_>,
     ) -> Result<bool> {
+        if self.selected.entries.is_empty() {
+            conflicts.meter().set_total(self.location.totals);
+        }
         let dest = fs::open(&self.destination, p::FS_DIRECTORY, p::FS_METADATA, None)?;
         let base = fs::directory_path(&dest)?;
         let volume = storage(&dest)?;
@@ -644,6 +664,7 @@ impl Extraction {
                 continue;
             };
             matched = true;
+            conflicts.meter().current(relative);
             if kind == 2 {
                 ensure_dirs(&base, relative, true)?;
                 reader.skip()?;
@@ -663,6 +684,7 @@ impl Extraction {
                     )?
                     else {
                         skipped = true;
+                        conflicts.meter().set_total(None);
                         reader.skip()?;
                         continue;
                     };
@@ -686,7 +708,7 @@ impl Extraction {
                 return Err(-28);
             }
             model::checkpoint(stop)?;
-            let output = Output::open(&target, witness.as_ref(), &reader.file, publication)?;
+            let output = Output::open(&target, witness.as_ref(), &reader.file, publication, stop)?;
             let count = reader.data(stop, size, |offset, chunk| {
                 model::write(output.file(), offset, chunk)?;
                 let now = p::monotonic_time();
@@ -707,6 +729,12 @@ impl Extraction {
             }
             ensure_dirs(&base, relative, false)?;
             model::checkpoint(stop)?;
+            // Staged files are private until publication. Only the final
+            // conditional replacement competes with a direct writer.
+            let _writer = match (&output, &witness) {
+                (Output::Staged(..), Some(existing)) => Some(Writer::approved(existing, stop)?),
+                _ => None,
+            };
             output.finish(&target, stop)?;
             files += 1;
             bytes = bytes.saturating_add(count as u64);
@@ -730,6 +758,7 @@ mod tests {
                 identity: (0, 0),
                 revision: None,
                 skipped: false,
+                totals: Some((0, 0)),
             },
             path: bytes(&[b"/a.zip/nested"]).unwrap(),
             destination: Buffer::new(),

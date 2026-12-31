@@ -4,7 +4,7 @@ its original basename. A compatible target can be replaced atomically.
 The destination directory requires search and the rights for the selected
 rename or copy. Directory metadata and enumeration are unnecessary.
 Across mounts, mv copies a regular file to a new or existing regular file
-and then removes the source. A persistent ext4 quarantine mark is preserved on
+and syncs the destination before conditionally removing the source. A persistent ext4 quarantine mark is preserved on
 the destination; if it cannot be preserved, mv reports failure before
 publishing an unmarked copy and retains the source. A failed copy leaves the
 source in place and may leave a partial destination. If removing the source

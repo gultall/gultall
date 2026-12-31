@@ -1184,6 +1184,15 @@ fn update(
                 })?;
                 REPAINT.signal();
             }
+            WINDOW_MINIMIZE if a == 0 && b == 0 && body.is_empty() && pending.is_none() => {
+                SCENE.with(|s| {
+                    s.windows.minimize_self(index)?;
+                    s.dirty = true;
+                    Ok::<(), i64>(())
+                })?;
+                wake_window_events();
+                REPAINT.signal();
+            }
             WINDOW_PREFER_HEIGHT if b == 0 && body.is_empty() && pending.is_none() => {
                 SCENE.with(|s| {
                     s.windows.prefer_height(index, a)?;
@@ -1981,8 +1990,58 @@ fn connect_related(parent: usize, response: Handle, options: u64, valid: bool, s
     }
 }
 
+// Only the rendezvous listener elects the browser. Never accept a server
+// supplied by a client, or forward the compositor's privileged grants.
+static LISTENER: AtomicU64 = AtomicU64::new(0);
+
+fn browser(session: u64, env: &p::Environment) -> Result<Handle> {
+    let inbox = endpoint(16, BROWSER_PACKET, 0)?;
+    // Keep only SEND so a crashed browser closes the endpoint automatically.
+    let pair = endpoint(1, HEADER, 1)?;
+    send(
+        pair.0,
+        &header(0, 0, 0),
+        Some(&p::Attachment {
+            handle: inbox.0,
+            rights: p::SEND,
+        }),
+    )?;
+    let sender = receive(pair.0, &mut [0; HEADER], true)?.1.ok_or(-5)?;
+    let arg = |s: &[u8]| p::Arg {
+        address: s.as_ptr() as u64,
+        bytes: s.len() as u64,
+    };
+    let path = b"/bin/file-manager";
+    spawn_application(
+        path,
+        &[arg(path), arg(b"--host")],
+        &[
+            p::Attachment {
+                handle: session,
+                rights: p::LOOKUP,
+            },
+            p::Attachment {
+                handle: inbox.0,
+                rights: p::SEND | p::RECEIVE | p::SHUTDOWN,
+            },
+        ],
+        env,
+    )?;
+    Ok(sender)
+}
+
 entry!(listener_entry, listener);
-extern "C" fn listener(rendezvous: u64) -> ! {
+extern "C" fn listener(raw: u64) -> ! {
+    let rendezvous = LISTENER.load(Ordering::Acquire);
+    // SAFETY: renderer retains the immutable startup and validated first
+    // directory grant for the lifetime of this process.
+    let startup = unsafe { &*(raw as *const p::Startup) };
+    // SAFETY: run checked grant zero and retains its handle through listener exit.
+    let session = unsafe { (*(startup.grants as *const p::StartupGrant)).handle };
+    let mut env = p::Environment::new();
+    // SAFETY: the startup record and environment remain resident.
+    let environment = unsafe { env.from_startup(startup) };
+    let mut host: Option<Handle> = None;
     await_ready();
     let mut bytes = [0; HEADER];
     loop {
@@ -1990,6 +2049,35 @@ extern "C" fn listener(rendezvous: u64) -> ! {
             stop(b"compositor: rendezvous receive failed\n");
         };
         let Some(response) = attachment else { continue };
+        if let Some((BROWSER_CONNECT, identity, 0)) = decode(&bytes[..n]) {
+            let result = (|| {
+                if identity != browser_identity() {
+                    return Err(-13);
+                }
+                environment?;
+                if let Some(sender) = &host {
+                    match send(sender.0, &header(0, 0, 0), None) {
+                        Err(-32) => host = None,
+                        Err(e) => return Err(e),
+                        Ok(()) => {}
+                    }
+                }
+                if host.is_none() {
+                    host = Some(browser(session, &env)?);
+                }
+                Ok(p::Attachment {
+                    handle: host.as_ref().unwrap().0,
+                    rights: p::SEND,
+                })
+            })();
+            let status = result.as_ref().err().copied().unwrap_or(0);
+            let _ = send(
+                response.0,
+                &header(REPLY, status as u64, BROWSER_CONNECT),
+                result.ok().as_ref(),
+            );
+            continue;
+        }
         let mode = match decode(&bytes[..n]) {
             Some((CONNECT, MANAGED_CONNECTION, options))
                 if options
@@ -4172,7 +4260,8 @@ fn run(startup: &p::Startup, mut chrome: paint::ChromeFont, natural_scroll: bool
         .map(|endpoint| thread(tray_listener_entry, endpoint.0))
         .transpose()?;
     let _input = thread(input_entry, 0)?;
-    let _listener = thread(listener_entry, rendezvous.0)?;
+    LISTENER.store(rendezvous.0, Ordering::Release);
+    let _listener = thread_with_stack(listener_entry, startup as *const _ as u64, 64 * 1024)?;
     let _shell_worker = shell
         .as_ref()
         .map(|role| shell_role::start(role.0))

@@ -88,7 +88,10 @@ pub(super) fn menu(kind: u64, find: bool) -> impl Iterator<Item = Action> {
             !find
                 && matches!(
                     kind,
-                    p::FS_DIRECTORY_KIND | p::FS_FILE_KIND | p::FS_SYMLINK_KIND
+                    p::FS_DIRECTORY_KIND
+                        | p::FS_FILE_KIND
+                        | p::FS_SYMLINK_KIND
+                        | p::FS_CHARACTER_NODE_KIND..=p::FS_SOCKET_KIND
                 ),
         ),
         (Delete, !find),

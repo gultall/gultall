@@ -810,11 +810,12 @@ fn transfer_cause(code: i64) -> Line {
     let mut cause = Line::new();
     let reason = match code {
         -2 => "Item or destination does not exist",
+        -5 => "Input/output error",
         -12 => "Out of memory",
         -13 => "Permission denied",
         -16 => "Another file operation is in progress",
         -17 => "An item with that name already exists",
-        -18 => "A folder cannot be moved across volumes",
+        -18 => "This item crosses an unsupported mount boundary",
         -20 => "A path component is not a folder",
         -22 => "Invalid path or operation",
         -28 => "No space available",
@@ -1154,6 +1155,7 @@ fn prepare_picked_transfer(
 use super::work::{ChoiceOnConflict, Conflict};
 
 struct Collision {
+    failure: Option<crate::fileops::work::Failure>,
     direct: bool,
     paths: PathWell,
     focus: usize,
@@ -1173,6 +1175,10 @@ impl Collision {
     fn activate(&mut self) -> Input<ChoiceOnConflict> {
         match self.focus {
             0 => Input::Choose(ChoiceOnConflict::Skip),
+            1 if self.failure.is_some() => {
+                self.repeat = true;
+                Input::Choose(ChoiceOnConflict::Skip)
+            }
             1 => Input::Choose(ChoiceOnConflict::Overwrite),
             2 => Input::Cancel,
             _ => {
@@ -1189,14 +1195,30 @@ impl Dialog for Collision {
         ERROR_DIALOG_SIZE
     }
     fn title(&self) -> &[u8] {
-        b"File already exists"
+        match self.failure {
+            Some(f) if f.moving => b"Cannot move item",
+            Some(_) => b"Cannot copy item",
+            None => b"File already exists",
+        }
     }
     fn draw(&self, paint: &mut Paint<'_>) -> Result<()> {
         let (w, h) = paint.size;
         paint.fill(rect(0, 0, w, h), FACE);
+        let reason;
         paint.text(
             rect(16, 12, w.saturating_sub(32), 22),
-            if self.direct {
+            if let Some(f) = self.failure {
+                let mut cause = transfer_cause(f.code);
+                if f.code == -95 {
+                    if let Some(name) = crate::fs::special_kind_name(f.kind) {
+                        let _ = write!(cause, " ({name})");
+                    } else if f.kind == p::FS_SYMLINK_KIND {
+                        let _ = cause.write_str(" (symbolic link)");
+                    }
+                }
+                reason = cause;
+                reason.text()
+            } else if self.direct {
                 "An interrupted overwrite can leave this file incomplete."
             } else {
                 "A file with this name already exists in the destination."
@@ -1205,15 +1227,23 @@ impl Dialog for Collision {
         )?;
         self.paths.draw(paint, Self::paths(paint.size))?;
         let check = Self::checkbox(paint.size);
-        if self.focus == 3 {
-            paint.fill(check, BLUE);
+        if self.failure.is_some() {
+            paint.text(
+                check,
+                "Skip All skips further errors in this batch. Partial files may remain.",
+                MUTED,
+            )?;
+        } else {
+            if self.focus == 3 {
+                paint.fill(check, BLUE);
+            }
+            super::properties::checkbox(
+                paint,
+                check,
+                self.repeat,
+                "Apply this choice to all remaining conflicts",
+            )?;
         }
-        super::properties::checkbox(
-            paint,
-            check,
-            self.repeat,
-            "Apply this choice to all remaining conflicts",
-        )?;
         for (i, area) in FolderConfirmation::buttons(paint.size)
             .into_iter()
             .enumerate()
@@ -1221,7 +1251,11 @@ impl Dialog for Collision {
             draw_dialog_button(
                 paint,
                 area,
-                ["Skip", "Overwrite", "Cancel"][i],
+                if self.failure.is_some() {
+                    ["Skip", "Skip All", "Abort"][i]
+                } else {
+                    ["Skip", "Overwrite", "Cancel"][i]
+                },
                 i == 0,
                 self.focus == i,
             )?;
@@ -1231,6 +1265,7 @@ impl Dialog for Collision {
     fn error(&mut self, _: i64) {}
     fn input(&mut self, size: (usize, usize), op: u64, a: u64, b: u64) -> Input<Self::Action> {
         let paths = Self::paths(size);
+        let controls = if self.failure.is_some() { 3 } else { 4 };
         match op {
             WINDOW_CLOSE => return Input::Cancel,
             WINDOW_RESET | WINDOW_CONFIGURE => {
@@ -1240,8 +1275,8 @@ impl Dialog for Collision {
             WINDOW_KEY if b == 1 => match a {
                 1 => return Input::Cancel,
                 28 | 96 | 57 => return self.activate(),
-                15 | 106 => self.focus = (self.focus + 1) % 4,
-                105 => self.focus = (self.focus + 3) % 4,
+                15 | 106 => self.focus = (self.focus + 1) % controls,
+                105 => self.focus = (self.focus + controls - 1) % controls,
                 code => self.paths.scroll_key(paths, code, false),
             },
             WINDOW_KEY if b == 2 => self.paths.scroll_key(paths, a, true),
@@ -1252,6 +1287,7 @@ impl Dialog for Collision {
                     FolderConfirmation::buttons(size)
                         .into_iter()
                         .chain([Self::checkbox(size)])
+                        .take(controls)
                         .position(|area| contains(area, x, y))
                 });
                 if b >> 32 == 1 {
@@ -1278,6 +1314,8 @@ fn collision(
     client: &Client<Window>,
     font: &mut Font,
     conflict: Conflict,
+    index: usize,
+    channel: &super::progress::Channel,
 ) -> Result<(Option<ChoiceOnConflict>, bool)> {
     let paths = PathWell::with_advance(
         &conflict.source,
@@ -1290,6 +1328,7 @@ fn collision(
         },
     )?;
     let mut dialog = Collision {
+        failure: conflict.failure,
         direct: conflict.direct,
         paths,
         focus: 0,
@@ -1297,34 +1336,53 @@ fn collision(
         pressed: None,
     };
     let mut answer = None;
-    modal::run(client, &mut dialog, font, |_, choice| {
-        answer = Some(choice);
-        Ok(())
-    })?;
+    modal::run_with_background(
+        client,
+        &mut dialog,
+        font,
+        || {
+            let mut state = client.state.borrow_mut();
+            super::view::publish(&mut state, channel, Some(index));
+            channel.waiting(state.batches[index].progress.id)
+        },
+        |_, choice, _| {
+            answer = Some(choice);
+            Ok(true)
+        },
+    )?;
     Ok((answer, dialog.repeat))
 }
 
-pub(super) fn pending(client: &Client<Window>, font: &mut Font) -> bool {
+pub(super) fn pending(
+    client: &Client<Window>,
+    font: &mut Font,
+    channel: &super::progress::Channel,
+) -> bool {
     let request = client
         .state
         .borrow_mut()
-        .page
-        .work
-        .as_mut()
-        .and_then(|(job, _)| job.conflict());
-    if let Some(request) = request {
-        let result = collision(client, font, request);
+        .batches
+        .iter_mut()
+        .enumerate()
+        .find_map(|(i, b)| b.job.conflict().map(|r| (i, r)));
+    if let Some((index, request)) = request {
+        let before = super::p::monotonic_time();
+        let failure = request.failure.is_some();
+        let result = collision(client, font, request, index, channel);
         let mut window = client.state.borrow_mut();
+        // Only the outer loop removes completed batches.
+        let batch = &mut window.batches[index];
+        batch
+            .progress
+            .resume(super::p::monotonic_time().saturating_sub(before));
         let (choice, repeat) = result.unwrap_or((None, false));
-        if repeat {
-            window.conflict_default = choice;
+        if repeat && !failure {
+            batch.queue.default = choice;
         }
         if choice.is_none() {
-            window.transfer_queue.clear();
+            batch.queue.clear();
         }
-        if let Some((job, _)) = &window.page.work {
-            job.answer(choice, repeat);
-        }
+        batch.job.answer(choice, repeat);
         window.error = result.err();
         window.dirty = true;
         return true;
@@ -1479,6 +1537,16 @@ fn operate(client: &Client<Window>, font: &mut Font, mut prompt: Prompt) -> Resu
             }
             let mut question = Line::new();
             let count = prompt.delete_targets.len();
+            let mut targets = Buffer::new();
+            targets.reserve(count.max(1))?;
+            if count == 0 {
+                targets.push(super::trash::DeleteTarget::pin(prompt.source, prompt.kind)?);
+            } else {
+                while let Some((path, kind)) = prompt.delete_targets.pop() {
+                    targets.push(super::trash::DeleteTarget::pin(path, kind)?);
+                }
+                targets.reverse();
+            }
             let lines = if count > 1 {
                 write!(question, "Delete {count} selected items permanently?").map_err(|_| -75)?;
                 [
@@ -1496,7 +1564,10 @@ fn operate(client: &Client<Window>, font: &mut Font, mut prompt: Prompt) -> Resu
             let message =
                 Message::new("Delete", &lines, Icon::Warning, Buttons::YesNo, Choice::No)?;
             if ui_dialogs::message(client, font, message)? == Some(Choice::Yes) {
-                client.state.borrow_mut().confirm(&mut prompt)?;
+                client.state.borrow_mut().start_mutation(
+                    super::Task::Operation(super::Operation::Delete(targets)),
+                    super::Foreground::Delete,
+                )?;
             }
             Ok(())
         }
@@ -1683,6 +1754,7 @@ mod tests {
 
     fn collision_dialog() -> Collision {
         Collision {
+            failure: None,
             direct: false,
             paths: PathWell::with_advance(
                 b"/a/item",
@@ -1694,6 +1766,41 @@ mod tests {
             focus: 0,
             repeat: false,
             pressed: None,
+        }
+    }
+
+    #[test]
+    fn transfer_failure_offers_skip_once_skip_all_and_abort() {
+        for moving in [false, true] {
+            let mut dialog = collision_dialog();
+            dialog.failure = Some(crate::fileops::work::Failure {
+                code: -13,
+                kind: p::FS_FILE_KIND,
+                moving,
+            });
+            let size = ERROR_DIALOG_SIZE;
+            assert!(matches!(
+                dialog.input(size, WINDOW_KEY, 28, 1),
+                Input::Choose(ChoiceOnConflict::Skip)
+            ));
+            assert!(!dialog.repeat);
+            dialog.input(size, WINDOW_KEY, 15, 1);
+            assert!(matches!(
+                dialog.input(size, WINDOW_KEY, 28, 1),
+                Input::Choose(ChoiceOnConflict::Skip)
+            ));
+            assert!(dialog.repeat);
+            dialog.input(size, WINDOW_KEY, 15, 1);
+            assert!(matches!(
+                dialog.input(size, WINDOW_KEY, 28, 1),
+                Input::Cancel
+            ));
+            dialog.input(size, WINDOW_KEY, 15, 1);
+            assert_eq!(dialog.focus, 0);
+            assert!(matches!(
+                dialog.input(size, WINDOW_CLOSE, 0, 0),
+                Input::Cancel
+            ));
         }
     }
 

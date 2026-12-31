@@ -10,6 +10,7 @@
 
 ## Desktop integration
 
+- [Follow a Ponderosa window from launch to close](desktop-event-loop.md).
 - Create, build and edit [App Studio projects](studio-projects.md).
 - Build and test [extensionless applications](studio-packages.md).
 - Describe a program with [UI metadata](ui-metadata.md), [register its icon](launcher.md) and add [taskbar actions](taskbar-actions.md).

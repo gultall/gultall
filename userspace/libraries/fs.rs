@@ -2,6 +2,18 @@
 use crate::desktop::{Handle, Result, status};
 use gultall_syscall as p;
 
+/// Passive ext4 entries have no data stream or associated application.
+#[allow(dead_code)] // Only graphical clients display these labels.
+pub(super) fn special_kind_name(kind: u64) -> Option<&'static str> {
+    match kind {
+        p::FS_CHARACTER_NODE_KIND => Some("Character device"),
+        p::FS_BLOCK_NODE_KIND => Some("Block device"),
+        p::FS_FIFO_KIND => Some("Named pipe"),
+        p::FS_SOCKET_KIND => Some("Unix socket"),
+        _ => None,
+    }
+}
+
 pub(super) fn open(path: &[u8], flags: u64, rights: u64, authority: Option<u64>) -> Result<Handle> {
     let mut base = p::FsOpenDesc {
         size: size_of::<p::FsOpenDesc>() as u64,
