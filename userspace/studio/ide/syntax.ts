@@ -60,6 +60,8 @@ export class SourceEditor extends Memo {
     private gutter=34;
     private cursor={x:0,y:0,height:20};
     marks:Mark[]=[];
+    breakpoint?:(line:number)=>boolean;
+    execution=-1;
     caretRect() {return this.cursor;}
 
     private rowsForSource() {
@@ -128,6 +130,8 @@ export class SourceEditor extends Memo {
             const {text,start,spans}=lines[i],y=2+(i-this.topLine)*this.row;
             const label=String(i+1),end=lines[i+1]?.start;
             const n=typeof end==="number"?end-start-1:Array.from(text).length;
+            if (this.breakpoint?.(i)) area.fillRect(3,y+4,7,11,0xff4866);
+            if (this.execution===i) field.fillRect(gutter,y,w,this.row,0x685121);
             area.cellText(gutter-8-label.length*cell,y+size,label,row===i?ink:0x95a9bc,size);
             const pixel=(at:number)=>x+cell*column(text,Math.max(0,at-start));
             const a=Math.max(this.selectionStart,start),b=Math.min(this.selectionEnd,start+n);

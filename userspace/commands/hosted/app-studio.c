@@ -228,6 +228,8 @@ static int run(JSContext *ctx, int argc, char **argv) {
     QJSAppHooks hooks = {.poll = qjs_window_poll, .preferences = qjs_window_preferences,
                          .opaque = &analysis, .request = studio_request};
     int status = JS_IsException(module) ? -1 : qjs_app_run(ctx, module, &hooks);
+    studio_finish(true);
+    free(pending_package);
     analysis_close(&analysis);
     qjs_window_destroy(ctx);
     return status;

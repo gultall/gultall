@@ -83,7 +83,7 @@ export function openProject(paths, declaration = false) {
 }
 
 // Rad holds the saved contents (including virtual form modules) in memory.
-export function openSnapshot(inputs, declaration = false, {appPackage = false, controllers = new Map()} = {}) {
+export function openSnapshot(inputs, declaration = false, {appPackage = false, controllers = new Map(), debugSources} = {}) {
     // The caller enumerates the graph. Never let module resolution open arbitrary files.
     const files = new Map();
     for (const [name, text] of inputs) {
@@ -183,7 +183,7 @@ export function openSnapshot(inputs, declaration = false, {appPackage = false, c
                 if (!name.startsWith("/project/")) throw Error("unexpected output " + name);
                 outputs.push({path: name.slice(9), text});
             }, undefined, false, debug ? {
-                before: [instrument(ts, sdk + "debugger.mjs", probes)],
+                before: [instrument(ts, sdk + "debugger.mjs", probes, debugSources)],
             } : undefined);
             if (result.emitSkipped) throw Error("emit failed");
         }

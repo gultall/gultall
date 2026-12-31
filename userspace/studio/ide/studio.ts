@@ -1,10 +1,12 @@
+import {marked,run,running,stop,toggle} from "./run.js";
+import {SourceEditor,scalar} from "./syntax.js";
 import {menuEditor} from "./commands.js";
 import {manageResources,chooseProperty} from "./resources.js";
 import type {Carets} from "./history.js";
 import {Trust,promptTrust} from "./trust.js";
 import {Preview} from "./preview.js";
 import {remember} from "./chooser.js";
-import {Application, Button, Canvas, Form, MessageBox, type KeyEvent} from "./ui.js";
+import {Application, Button, Canvas, TextBox, Form, MessageBox, type KeyEvent} from "./ui.js";
 import {Preferences} from "./services.js";
 import {Output} from "./output.js";
 import type {Command, Workspace, Shell, Diagnostic} from "./contract.js";
@@ -54,8 +56,19 @@ function update() {
         output.report([], -1);
         editor.diagnostics([]);
     }
+    const target=running(),site=target?.paused;
+    promptLabel.visible=immediate.visible=!!site && panels.shown("output");
+    frozen.visible=caption.visible=!!site && !!target?.snapshot.has(site.path);
+    if (site && target && frozen.visible && site!==shown) {
+        const source=target.snapshot.get(site.path)!;
+        frozen.text=source;
+        frozen.execution=site.line;
+        frozen.select(scalar(source,site.offset),scalar(source,site.offset));
+        shown=site;
+    }
+    if (!site && shown) {shown=undefined;frozen.text="";immediate.text="";}
     const name=current?.session.project.manifest.name;
-    bar.update(name?(current?.trust.trusted?"":"Restricted • ")+name+(current?.session.dirty?" *":"")+"   •   "+message:message);
+    bar.update(name?(current?.trust.trusted?"":"Restricted • ")+name+(current?.session.dirty?" *":"")+(site?" • Paused":target?" • Running":"")+"   •   "+message:message);
     nav.update();
     if (owner.visible) strip.invalidate();
 }
@@ -107,6 +120,7 @@ class Studio implements Workspace {
         if (choice==="cancel") return;
         this.preview.reset();
         design.refresh();
+        stop();
         this.trust.decide(choice);
         status(this.trust.trusted?"Project trusted":"Restricted");
     }
@@ -121,6 +135,13 @@ class Studio implements Workspace {
         return d;
     }
     status(text:string) { if (this===current) status(text); }
+    trace(text:string) {
+        if (this!==current) return;
+        if (!panels.shown("output")) panels.toggle("output");
+        for (const line of text.trimEnd().split("\n").slice(-100)) output.record(line);
+        message=text.split("\n")[0];
+        update();
+    }
     report(items:Diagnostic[]) {
         if (this!==current) return;
         output.report(items,this.revision);
@@ -276,6 +297,7 @@ class Studio implements Workspace {
             if (!this.confirm()) return false;
             this.session.snapshot();
         }
+        stop(true);
         this.disposed=true;
         editor.reset();
         editor.hide();
@@ -310,8 +332,14 @@ function load(root:string,create:boolean):boolean {
 function enabled(action:Command):boolean {
     switch(action) {
     case "new": case "open": case "project": case "toolbox": case "properties": case "output": return true;
+    case "addForm": return current?.session.project.manifest.type==="graphical";
+    case "plain": return !!current && !running();
+    case "stop": return !!current;
+    case "pause": return !!running()?.debug && !running()?.paused;
+    case "over": case "into": case "out": case "immediate": return !!running()?.paused;
+    case "breakpoint": return current?.tab?.view==="code";
     case "preview": return current?.tab?.view==="design" && !!current.selectedControl();
-    case "trust": case "saveAll": case "run": case "addForm": case "addUnit": case "close": return !!current;
+    case "trust": case "saveAll": case "run": case "addUnit": case "close": return !!current;
     case "undo": return !!current && current.session.canUndo(current.historyTarget());
     case "redo": return !!current && current.session.canRedo(current.historyTarget());
     case "remove": return !!current && !!nav.selectedPath();
@@ -327,6 +355,15 @@ function execute(action:Command) {
         case "save": active().session.save(active().path); status("Saved "+active().path); break;
         case "saveAll": active().save(); break;
         case "run": design.run(); break;
+        case "plain": run(active(),false); break;
+        case "stop": stop();break;
+        case "pause": case "over": case "into": case "out": running()?.command(action);break;
+        case "breakpoint": toggle(active(),active().tab!.source,editor.line());break;
+        case "immediate":
+            if (!panels.shown("output")) panels.toggle("output");
+            update();
+            immediate.focus();
+            break;
         case "trust": active().decide(); break;
         case "preview": active().preview.request(active(),design.refresh); break;
         case "close": active().close(); break;
@@ -374,7 +411,9 @@ strip.onPaint=({graphics:g,width:w,focused})=>{
         const cell=g.viewport(x,0,size,28);
         cell.fillRect(0,0,size-1,27,doc===tab?0x235393:0x33465b);
         if (doc===tab) cell.fillRect(0,25,size-1,2,0x86c6ff);
-        const dirty=current.session.isDirty(doc.path)?"* ":"";
+        const target=running();
+        const next=target && target.snapshot.get(doc.source)!==current.files.get(doc.source);
+        const dirty=next?"Next run • ":current.session.isDirty(doc.path)?"* ":"";
         cell.clip(0,0,Math.max(0,size-22),28).text(7,19,dirty+doc.name,0xffffff,14);
         cell.text(Math.max(0,size-19),19,"×",0xe2edf7);
         visibleTabs.push({left:x,right:x+size,doc});
@@ -410,7 +449,25 @@ output.jump=item=>attempt(()=>{
     update();
 });
 
-owner.controls=[...panels.controls,strip,...views,...inspector.controls,output,design.surface,design.pageMenu,
+const promptLabel=new Canvas(18,0,0,1,1);
+promptLabel.tabStop=false;
+promptLabel.onPaint=({graphics:g,width})=>g.text(4,18,width<90?">":"Immediate",0x96caff,14);
+const immediate=new TextBox(15,0,0,1,1);
+immediate.accessibleName="Immediate";
+immediate.hint="Enter a JavaScript expression in the paused scope";
+const frozen=new SourceEditor(16,0,0,1,1);
+frozen.readOnly=true;
+frozen.accessibleName="Running source";
+const caption=new Canvas(17,0,0,1,1);
+caption.tabStop=false;
+let shown:import("./run.js").Location|undefined;
+frozen.breakpoint=line=>!!shown && marked(shown.path,line);
+caption.onPaint=({graphics:g,width,height})=>{
+    g.fillRect(0,0,width,height,0x865411);
+    if (shown) g.text(5,16,"Running • "+shown.path+":"+(shown.line+1)+" • Read only",0xffffff,14);
+};
+promptLabel.visible=immediate.visible=frozen.visible=caption.visible=false;
+owner.controls=[...panels.controls,promptLabel,immediate,frozen,caption,strip,...views,...inspector.controls,output,design.surface,design.pageMenu,
                 ...editor.controls,...commands.controls,...nav.controls,...bar.controls];
 owner.onLayout=(w,h)=>{
     const {center,project,toolbox,properties,output:area}=panels.layout(w,h,bar.height);
@@ -418,7 +475,10 @@ owner.onLayout=(w,h)=>{
     bar.layout(w,h);
     nav.layout(toolbox,project);
     strip.setBounds(x,y,width,28);
-    const content=Math.max(0,height-54);
+    const split=frozen.visible?Math.min(136,Math.max(0,Math.floor((height-54)*.45))):0;
+    const content=Math.max(0,height-54-split);
+    caption.setBounds(x,y+height-split,width,22);
+    frozen.setBounds(x,y+height-split+22,width,Math.max(0,split-22));
     design.surface.setBounds(x,y+28,width,content);
     commands.layout(x,y+28,width,content);
     if (current?.tab?.view==="code") editor.layout(x,y+28,width,content);
@@ -428,12 +488,31 @@ owner.onLayout=(w,h)=>{
         b.setBounds(x+i*viewWidth,y+28+content,Math.max(0,viewWidth-2),25);
     });
     inspector.layout(properties);
-    output.setBounds(area.x,area.y,area.width,area.height);
+    const prompt=immediate.visible?26:0;
+    output.setBounds(area.x,area.y,area.width,Math.max(0,area.height-prompt));
+    const label=area.width<180?Math.min(area.width,16):90;
+    promptLabel.setBounds(area.x,area.y+area.height-prompt,label,prompt);
+    immediate.setBounds(area.x+label,area.y+area.height-prompt,area.width-label,prompt);
 };
 owner.onKeyDown=(e:KeyEvent)=>{
     if (commands.key(e)) return true;
     const code=e.code;
     let action:Command|undefined;
+    if (owner.activeControl===immediate && immediate.visible && (code===28 || code===96)) {
+        if (!e.repeat && immediate.text.trim()) attempt(()=>{
+            running()?.command("eval",immediate.text);
+            immediate.select(0,Array.from(immediate.text).length);
+        });
+        return true;
+    }
+    if (running()?.paused && code===68 && !e.ctrl && !e.shift) {
+        if (!e.repeat) execute("over");
+        return true;
+    }
+    if (running()?.paused && code===34 && e.ctrl) {
+        execute("immediate");
+        return true;
+    }
     if (code===66 && output.items.length) {
         if (e.ctrl) ask(output.selected.label,"ok");
         else output.step(e.shift?-1:1);

@@ -1,11 +1,12 @@
 // Run after checking the original program. Synthetic nodes must never be
 // visited again, in particular the evaluator and our own catch clauses.
-export function instrument(ts, runtime, probes) {
+export function instrument(ts, runtime, probes, sources) {
     return context => file => {
         const f = context.factory;
         const name = text => f.createUniqueName(text);
         const api = name("__debug");
         const path = file.fileName.slice("/project/".length);
+        if (sources && !sources.has(path)) return file;
         const call = (method, ...args) => f.createCallExpression(
             f.createPropertyAccessExpression(api, method), undefined, args);
         const statement = (method, ...args) => f.createExpressionStatement(call(method, ...args));

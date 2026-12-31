@@ -86,7 +86,7 @@ export class Session {
         this.project=read(this.files);
         this.index();
         this.recorded=new Map(files);
-        if (!this.forms.length) throw Error("Open a graphical project with a form");
+        if (!this.forms.length && this.project.manifest.type!=="console") throw Error("Open a graphical project with a form");
     }
 
     private index():void {

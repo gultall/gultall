@@ -1,6 +1,6 @@
 // Evaluated once by rad-runner before loading application modules. 'read'
 // is a private, counted view of the executable admitted by the kernel.
-((index, read) => {
+((index, read, development) => {
     "use strict";
     function require(ok, reason) {
         if (!ok) throw new Error("invalid package: " + reason);
@@ -119,7 +119,7 @@
         }
     }
     Object.defineProperty(globalThis, "Package", {value: Object.freeze({
-        projectId: id,
+        projectId: id, ...(development && {development:true}),
         resource(key) {
             const data = resources.get(key);
             if (!data) throw new ReferenceError("missing resource " + key);

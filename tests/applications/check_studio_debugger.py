@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Debug a console application through the installed Studio keyboard and editor."""
+
+import argparse
+from pathlib import Path
+import shutil
+import time
+
+from tests.accounts.check_runas_administrator import command
+from tests.accounts.check_session_accounts import read
+from tests.applications.check_file_manager import dialog_active, launch_terminal
+from tests.applications.check_studio_forms import stage
+from tests.desktop.check_desktop_shell import close_welcome
+from tests.desktop.check_file_dialogs import active_application
+from tests.desktop.check_terminal import type_text
+from tests.desktop.check_launcher_helper import launcher
+from tests.desktop.check_locking import data_snapshot
+from tests.kernel.check_graphics import pixel, read_ppm
+from tests.kernel.check_keyboard_line import Guest
+
+
+def verify(guest, disk, out):
+    guest.wait("init: automatic login admitted account=1000", timeout=120)
+    screen = launcher(guest)
+    close_welcome(guest, screen, "welcome")
+    launch_terminal(screen)
+    active_application(screen, (512, 312), "terminal")
+    time.sleep(.5)
+    command(guest, "cd ~ && rad new --console Probe && cat debug-run.ts > Probe/main.ts && app-studio Probe")
+
+    def expect(name, predicate):
+        end = time.monotonic() + 150
+        while time.monotonic() < end:
+            image = read_ppm(guest.capture(name, display=1))
+            if predicate(image):
+                return
+            if 'USER_FAULT' in guest.text():
+                break
+            time.sleep(.2)
+        raise AssertionError(name)
+
+    expect("trust", lambda im: dialog_active(im, (144, 196), (512, 184)))
+    screen.click(224, 348)  # Trust the external rad fixture before F5.
+    expect("project", lambda im: dialog_active(im, (10, 33), (780, 510)))
+    screen.move(714, 430)
+
+    def visible(color):
+        return lambda im: im[2].count(bytes.fromhex(color)) > 45
+
+    screen.chord("ctrl", "home")
+    screen.key("down")
+    screen.key("down")
+    screen.key("f9")
+    expect("breakpoint", visible("ff4866"))
+    screen.key("f5")
+    amber = bytes.fromhex("685121")
+    expect("paused", lambda im: pixel(im, 550, 357) == amber)
+    screen.key("home")
+    screen.key("ret")
+    screen.chord("ctrl", "g")
+    type_text(guest, "count+\n")
+    time.sleep(.8)
+    guest.capture("bad-expression", display=1)
+    type_text(guest, "count=5\n")
+    time.sleep(.8)
+    guest.capture("mutation", display=1)
+    screen.key("f10")
+    time.sleep(1)
+    expect("step", lambda im: pixel(im, 550, 357) != amber and pixel(im, 156, 377) == amber)
+    screen.key("f5")
+    time.sleep(1)
+    # Only the mutation reaches the throw. Without it, Continue exits.
+    expect("exception", lambda im: visible("865411")(im) and any(
+        pixel(im, x, y) != bytes.fromhex("263447")
+        for x in range(370, 394) for y in range(527, 537)))
+    screen.chord("shift", "f5")
+    expect("stop", lambda im: not visible("865411")(im))
+    screen.chord("ctrl", "f5")
+    deadline = time.monotonic() + 150
+    while time.monotonic() < deadline:
+        data = data_snapshot(disk, out, 'saved.img', guest)
+        if b"\n\n    print(count)" in read(data, "/home/user/Probe/main.ts"):
+            break
+        time.sleep(1)
+    else:
+        raise AssertionError("edit lost after Stop and rerun")
+    assert 'USER_FAULT' not in guest.text()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--accel", choices=("kvm", "tcg"), default="kvm")
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    disk = out / "live.img"
+    shutil.copyfile(args.image, disk)
+    stage(disk, out, "debug-run.ts")
+    with Guest(4, "debugger", root=out, system_image=disk, graphics=True, ram=4096,
+               accel=args.accel, graphics_size=(800, 600), debug_exit=False) as guest:
+        verify(guest, disk, out)
+    print(f"{args.accel} Studio debugger passed.")
+
+
+if __name__ == "__main__":
+    main()

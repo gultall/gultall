@@ -9,6 +9,34 @@
 #include "quickjs-libc.h"
 #include "qjs_app.h"
 #include "qjs_window.h"
+#include "qjs_debug.h"
+
+/* A development launch receives a counted copy on the command pipe
+ * before the debugger starts. Ordinary launches only read the kernel's
+ * executable snapshot. Neither path reopens a name from the project. */
+static char *snapshot;
+static uint32_t snapshot_size;
+static QJSAppDebug *debug;
+
+static bool receive_bytes(void *data, size_t size) {
+    char *out = data;
+    while (size) {
+        ssize_t n = read(3, out, size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        out += n;
+        size -= n;
+    }
+    return true;
+}
+
+static int64_t package_read(uint64_t offset, void *out, size_t size) {
+    if (!snapshot) return gultall_format_read(offset, out, size);
+    if (offset >= snapshot_size) return 0;
+    if (size > snapshot_size - offset) size = snapshot_size - offset;
+    memcpy(out, snapshot + offset, size);
+    return size;
+}
 
 static const char validator[] =
 #include "package.inc"
@@ -19,7 +47,7 @@ static JSValue bytes(JSContext *ctx, uint64_t offset, size_t size, bool text) {
     if (!buffer)
         return JS_ThrowOutOfMemory(ctx);
     JSValue result;
-    if (gultall_format_read(offset, buffer, size) != (int64_t)size) {
+    if (package_read(offset, buffer, size) != (int64_t)size) {
         result = JS_ThrowInternalError(ctx, "incomplete package snapshot");
     } else if (!text) {
         result = JS_NewArrayBufferCopy(ctx, (uint8_t *)buffer, size);
@@ -49,15 +77,15 @@ static JSValue payload(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     uint64_t at = (uint64_t)base + offset;
     if (argc == 2) {
         char byte;
-        return JS_NewBool(ctx, !gultall_format_read(at, &byte, 1)
-            && (!offset || gultall_format_read(at - 1, &byte, 1) == 1));
+        return JS_NewBool(ctx, !package_read(at, &byte, 1)
+            && (!offset || package_read(at - 1, &byte, 1) == 1));
     }
     return bytes(ctx, at, size, JS_ToBool(ctx, args[2]));
 }
 
 static JSValue validate(JSContext *ctx) {
     struct { char magic[8]; uint32_t version, length; } header;
-    if (gultall_format_read(0, &header, sizeof header) != sizeof header
+    if (package_read(0, &header, sizeof header) != sizeof header
         || memcmp(header.magic, "GULTAPP!", 8))
         return JS_ThrowSyntaxError(ctx, "expected a registered App Studio executable");
     if (header.version != 1)
@@ -70,9 +98,9 @@ static JSValue validate(JSContext *ctx) {
     JSValue base = JS_NewUint32(ctx, sizeof header + header.length);
     JSValue read = JS_NewCFunctionData(ctx, payload, 2, 0, 1, &base);
     JSValue fn = JS_Eval(ctx, validator, sizeof validator - 1, "<package>", JS_EVAL_TYPE_GLOBAL);
-    JSValue args[] = {index, read};
+    JSValue args[] = {index, read, JS_NewBool(ctx, snapshot != NULL)};
     JSValue result = JS_IsException(fn) || JS_IsException(read) ? JS_EXCEPTION
-        : JS_Call(ctx, fn, JS_UNDEFINED, 2, args);
+        : JS_Call(ctx, fn, JS_UNDEFINED, 3, args);
     JS_FreeValue(ctx, fn);
     JS_FreeValue(ctx, read);
     JS_FreeValue(ctx, index);
@@ -85,6 +113,7 @@ static JSValue compile(JSContext *ctx, const char *name, Loader *loader, bool ma
     const int flags = JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY;
     JSValue module;
     const char *system = NULL;
+    if (debug && !strcmp(name, "/usr/share/typescript/debugger.mjs")) system = name;
     if (!strcmp(name, "gultall/extras")) system = "/usr/share/gultall/extras.js";
     if (!strcmp(name, "gultall/clipboard")) system = "/usr/share/gultall/clipboard.js";
     if (!strcmp(name, "gultall/dialogs")) system = "/usr/share/gultall/dialogs.js";
@@ -148,6 +177,7 @@ static char *normalize(JSContext *ctx, const char *base, const char *name, void 
     memcpy(path, base, prefix);
     strcpy(path + prefix, name);
     bool extension = length >= 3 && !strcmp(path + length - 3, ".js");
+    if (debug && !strcmp(path, "/usr/share/typescript/debugger.mjs")) return path;
     if (!strncmp(path, "gultall/", 8)) {
         if (extension)
             path[length - 3] = 0;
@@ -187,7 +217,7 @@ static int run(JSContext *ctx, JSValue package) {
                 if (qjs_window_init(ctx) < 0)
                     JS_FreeValue(ctx, module);
                 else {
-                    status = qjs_app_run(ctx, module, &hooks);
+                    status = qjs_app_run_debug(ctx, module, &hooks, debug);
                     qjs_window_destroy(ctx);
                 }
             }
@@ -220,6 +250,17 @@ int main(int argc, char **argv) {
     bool no_stdout = fcntl(STDOUT_FILENO, F_GETFD) < 0 && errno == EBADF;
     if (no_stdout && setvbuf(stdout, NULL, _IONBF, 0))
         return 1;
+    char first;
+    bool debugging = argc == 3 && !strcmp(argv[1], "--studio-debug");
+    if (argc == 3 && (debugging || !strcmp(argv[1], "--studio-run")) &&
+        gultall_format_read(0, &first, 1) < 0) {
+        if (!receive_bytes(&snapshot_size, sizeof snapshot_size) || !snapshot_size ||
+            snapshot_size > 65 * 1024 * 1024 + 16 ||
+            !(snapshot = malloc(snapshot_size)) || !receive_bytes(snapshot, snapshot_size))
+            return 1;
+        argc--;
+        argv++;
+    }
     JSRuntime *rt = JS_NewRuntime();
     if (!rt)
         return 1;
@@ -233,7 +274,10 @@ int main(int argc, char **argv) {
             js_std_dump_error(ctx);
         } else {
             js_std_add_helpers(ctx, argc - 1, argv + 1);
-            status = run(ctx, package);
+            if (snapshot && debugging && !(debug = qjs_debug_start(ctx)))
+                JS_ThrowInternalError(ctx, "cannot start debugger");
+            else
+                status = run(ctx, package);
             if (status < 0)
                 report(ctx, package);
             JS_FreeValue(ctx, package);
@@ -241,9 +285,14 @@ int main(int argc, char **argv) {
     } else {
         fprintf(stderr, "rad-runner: cannot initialize QuickJS\n");
     }
+    if (debug) {
+        JS_FreeValue(ctx, debug->site);
+        JS_FreeValue(ctx, debug->unhandled);
+    }
     js_std_free_handlers(rt);
     if (ctx)
         JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
+    free(snapshot);
     return status < 0 || (!no_stdout && fflush(stdout)) || ferror(stdout) ? 1 : status;
 }

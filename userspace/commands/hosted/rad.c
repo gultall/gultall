@@ -102,6 +102,27 @@ done:
     return result;
 }
 
+/* One JSON line identifies the exact saved inputs and mapped lines.
+ * The following binary package stays on anonymous pipes throughout. */
+static JSValue session(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    uint32_t count;
+    if (length(ctx, args[1], &count)) return JS_EXCEPTION;
+    const char *json = JS_ToCString(ctx, args[0]);
+    if (!json) return JS_EXCEPTION;
+    int rc = puts(json);
+    JS_FreeCString(ctx, json);
+    if (rc < 0) return failure(ctx, "session");
+    for (uint32_t i = 0; i < count; i++) {
+        JSValue chunk = JS_GetPropertyUint32(ctx, args[1], i);
+        size_t size;
+        uint8_t *bytes = JS_GetArrayBuffer(ctx, &size, chunk);
+        bool ok = bytes && fwrite(bytes, 1, size, stdout) == size;
+        JS_FreeValue(ctx, chunk);
+        if (!ok) return failure(ctx, "session");
+    }
+    return JS_UNDEFINED;
+}
+
 static char **child;
 
 static JSValue launch(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
@@ -131,7 +152,7 @@ static int spawn(char **command) {
 
 static int run(JSContext *ctx, int argc, char **argv) {
     static const JSCFunctionListEntry methods[] = {
-        JS_CFUNC_DEF("publish", 4, publish),
+        JS_CFUNC_DEF("session", 2, session), JS_CFUNC_DEF("publish", 4, publish),
         JS_CFUNC_DEF("encode", 1, encode), JS_CFUNC_DEF("launch", 2, launch),
     };
     if (install_rad(ctx, methods, sizeof(methods)/sizeof(*methods)) < 0) return 1;

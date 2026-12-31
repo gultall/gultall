@@ -121,7 +121,7 @@ controls. The [bootstrap](../../tools/toolchain/studio_ui.py) flattens the
 project, UI and IDE modules into /usr/share/gultall and leaves the TypeScript
 sources there. The native app-studio executable loads studio.js from that
 directory. It treats project files only as inputs. F5 requests a separate
-rad build, then launches the resulting executable on success.
+rad build and launches a private [debug session](studio-editor.md#debugging) on success.
 
 Forms can set initialBounds to [frame X, frame Y, client width, client height]
 before show. Saved geometry takes precedence. placement() queries the normal

@@ -1,3 +1,4 @@
+import {marked,running} from "./run.js";
 import {compilerFiles} from "./assets.js";
 import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
 import type {Workspace,CodeEditor,Diagnostic,EventChoice} from "./contract.js";
@@ -109,6 +110,10 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         }
         send(request,reply,transport);
     }
+    editor.breakpoint=line=>{
+        const target=running();
+        return (!target || target.snapshot.get(path)===host()?.files.get(path)) && marked(path,line);
+    };
     const hints=completion(editor,host,()=>path,suggest);
     function remember() {
         if (path) states.set(path,[editor.selectionAnchor,editor.selectionCaret,editor.topLine,editor.leftOffset]);
@@ -416,5 +421,8 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
                 } catch (e) {ws.showError(String(e));}
             });
     }
-    return {controls,layout,warm,open,hide,focus,inspectHandlers,renameControl,restoreCaret,diagnostics,shortcuts,renameAsset,reset(){hide();hints.clear();states.clear();editor.text="";}};
+    function line() {
+        return Array.from(editor.text).slice(0,editor.selectionCaret).join("").split(/\n|\u2028|\u2029/).length-1;
+    }
+    return {line,controls,layout,warm,open,hide,focus,inspectHandlers,renameControl,restoreCaret,diagnostics,shortcuts,renameAsset,reset(){hide();hints.clear();states.clear();editor.text="";}};
 }

@@ -76,5 +76,5 @@ def build_runner(source, work, flags, root, install_binary, native):
     (work / "package.inc").write_text(json.dumps(VALIDATOR.read_text()))
     target = work / "rad-runner"
     command([*flags, "-Wl,-z,stack-size=2097152", source / "quickjs-libc.c",
-             "-I", APP.parent, "-I", work, RUNNER, *native, "-o", target])
+             "-I", APP.parent, "-I", work, RUNNER, DEBUG, *native, "-o", target])
     install_binary(target, root, "rad-runner")

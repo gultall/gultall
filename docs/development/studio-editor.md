@@ -19,7 +19,7 @@ a bound method is unrecognizable, check the status message and use Members.
 | Ctrl+F7 | Check the open project, including unsaved files |
 | Ctrl+Space | Complete at the caret or switch between Common and All |
 | Ctrl+Shift+Space | Show a call signature inside argument parentheses |
-| Ctrl+G | Find the definition under the caret |
+| Ctrl+G | Open Immediate while paused, otherwise find the definition under the caret |
 | Ctrl+F, Ctrl+H | Find or replace literal text within this file |
 | F2 | Rename the selected control |
 | Esc | Dismiss suggestions or close the bottom strip |
@@ -148,3 +148,37 @@ warms and times the first period. It then varies the source ahead of the
 receiver for 50 fresh warm requests. Each iteration times local filtering
 and repeating the exact request separately. Inspect an unmodified desktop
 as well to verify normal input, popup placement and readable details.
+
+## Debugging
+
+Use **F9** in Code to toggle a breakpoint at the caret. **F5** saves all
+documents, checks the project, publishes the ordinary executable and
+launches a private instrumented copy in another process. **Ctrl+F5**
+runs an ordinary copy without probes. Both use the project's development
+preferences. A restricted project cannot launch either way.
+
+| Command | While debugging |
+| --- | --- |
+| Ctrl+Break | Pause at the next statement |
+| F5 | Continue |
+| F10 | Step over |
+| F11 / Shift+F11 | Step into / out |
+| Ctrl+G | Focus Immediate while paused |
+| Shift+F5 | Stop, including during a blocked evaluation |
+
+The Run menu also offers these commands. Output shows print messages,
+unmapped breakpoints, exceptions and expression results. Type JavaScript
+in the field below Output and press Enter. Expressions run with the
+application's authority. Assignments affect the running program. A syntax
+error leaves the same scope available. See the [debugger protocol](typescript.md#debug-sessions)
+for statement and exception boundaries.
+
+### Running source trial
+
+Set a breakpoint inside a Button click handler with several statements.
+Run, click the Button and insert two lines above the breakpoint in Code.
+Step over. Compare the editable tab marked **Next run** with the amber
+**Running** pane. The latter keeps the original text and highlights the
+current statement. Stop, check the breakpoint line, then run again.
+Record which line you expected to execute, whether the two versions
+were easy to distinguish and whether stepping disrupted your edit.

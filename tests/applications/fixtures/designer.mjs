@@ -14,7 +14,7 @@ globalThis.Rad={
     scan:(_,read)=>memory.forEach((text,path)=>read(path,text)),
 };
 globalThis.Application={timer(){},request:(_,root,done)=>{request++; complete=done;}};
-globalThis.StudioRun={start:()=>++started,poll:()=>0};
+globalThis.StudioRun={start:()=>++started,poll:()=>0,stop(){}};
 const sdk=scriptArgs[1];
 const {designer}=await import(sdk+"/gultall/designer.js");
 const {newProject,Session,id}=await import(sdk+"/gultall/session.js");
@@ -135,13 +135,13 @@ const items=diagnostics.studioDiagnostics([diagnostic]);
 complete(0,"-"+JSON.stringify(JSON.stringify({items}))+"\n");
 check(!started && reported[0].offset===diagnostic.offset &&
     reported[0].length===diagnostic.length && reported[0].path===source,"structured F5 error");
-const result="+"+root+"/build/Test Project\n";
+const result=()=>"+"+JSON.stringify({snapshot:[...files],lines:[]});
 run();
 ws.revision++;
-complete(0,result);
+complete(0,result());
 check(!started,"discard stale build completion");
 files.set(source,text.slice(0,position)+call+text.slice(position));
 run();
-complete(0,result);
+complete(0,result());
 check(started===1 && !reported.length,"launch repaired project and clear errors");
 print("Designer PASS");

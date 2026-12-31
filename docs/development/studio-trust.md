@@ -9,7 +9,7 @@ event bindings survive a save. The designer still validates IDs, bounds,
 parents, references and other v1 structural data. Saving can change JSON
 formatting. A restricted save does not install or execute new control types.
 
-**Trust Project** permits F5 and **Run > Preview Component**. Each requires
+**Trust Project** permits F5, Ctrl+F5 and **Run > Preview Component**. Each requires
 a separate explicit action. Opening a trusted folder does not run project
 code. **Cancel** or Esc dismisses the prompt without accepting the project.
 Choose **Run > Project Trust** to change your decision at any time, including

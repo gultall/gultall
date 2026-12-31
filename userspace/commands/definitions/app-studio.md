@@ -33,6 +33,12 @@ Click − to collapse or + to restore. Tab to a header and press Enter
 or Space for the same action. Drag dividers to resize panes.
 
 F5 saves and builds with rad, then starts the application with your permissions.
+F9 toggles a breakpoint on the current code line. While paused, use F10
+to step over, F11 to step into, Shift+F11 to step out or F5 to continue.
+Ctrl+G opens Immediate while paused. Enter evaluates JavaScript in the
+stopped scope with the application's permissions. The amber pane shows
+the running source. Edits marked Next run take effect after restarting.
+Ctrl+Break requests a pause. Shift+F5 stops. Ctrl+F5 runs without debugging.
 Only run projects you trust. Ctrl+W closes a tab and prompts for unsaved changes.
 File > Close Project closes the project. Close the App Studio window to quit.
 

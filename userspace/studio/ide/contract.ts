@@ -10,6 +10,7 @@ export interface Diagnostic {
     warning?:boolean;
 }
 export interface Workspace {
+    trace?(text:string):void;
     authorize():void;
     readonly preview:import("./preview.js").Preview;
     report(items:Diagnostic[]):void;
@@ -37,6 +38,7 @@ export interface Workspace {
 
 export type EventChoice={name:string;events:string[];offset:number};
 export interface CodeEditor {
+    line():number;
     warm(file:string):void;
     inspectHandlers(item:Component|Design,receive:(choices:EventChoice[])=>void):void;
     renameControl(item:Component,name:string):void;
@@ -67,7 +69,7 @@ export interface Designer {
     scroll():[number,number];
 }
 
-export type Command="trust"|"preview"|"new"|"open"|"save"|"saveAll"|"close"|"closeTab"|"run"|"addForm"|"addUnit"|
+export type Command="plain"|"pause"|"stop"|"breakpoint"|"over"|"into"|"out"|"immediate"|"trust"|"preview"|"new"|"open"|"save"|"saveAll"|"close"|"closeTab"|"run"|"addForm"|"addUnit"|
     "resources"|"remove"|"code"|"design"|"undo"|"redo"|"output"|"toolbox"|"project"|"properties";
 export interface Shell {
     owner:Form;

@@ -84,27 +84,47 @@ function pack(host, project, inputs, assets, output, release, imports, custom) {
 
 // Callers may present diagnostics structurally. All source text, handler
 // discovery, generated members and emitted modules belong to one snapshot.
-export async function compile(host, files, assets, release = false, custom = false) {
+export async function compile(host, files, assets, release = false, custom = false, studio) {
     const events = registry(palette);
     const project = checked(parseProject(files, events));
     const inputs = new Map([...project.modules].map(path => [path,files.get(path)]));
     const controllers = generate(project, palette, inputs);
     const {openSnapshot, staticImports} = await import("../typescript/compiler.mjs");
-    const compiler = openSnapshot(inputs, false, {appPackage:true, controllers});
+    const compiler = openSnapshot(inputs, false, {appPackage:true, controllers, debugSources:new Set(project.modules)});
     try {
         const handlers = path => compiler.request({op:"handlers", revision:0, path}).handlers ?? undefined;
         checked(openProject(files, {events, handlers}));
         const {diagnostics, outputs} = compiler.request({op:"emit", revision:0});
         if (diagnostics.length) throw Object.assign(Error("compiler errors"), {diagnostics});
         const output = new Map(outputs.map(({path,text}) => [path,text]));
-        return {manifest:project.manifest,
-                chunks:pack(host, project, inputs, assets, output, release, staticImports, custom)};
+        const chunks = pack(host, project, inputs, assets, output, release, staticImports, custom);
+        if (studio) {
+            studio.chunks = chunks;
+            studio.lines = [];
+            if (studio.debug) {
+                const result = compiler.request({op:"debug", revision:0});
+                if (result.diagnostics.length) throw Object.assign(Error("debug emit failed"), result);
+                const modules = new Map(result.outputs.map(({path,text}) => [path,text]));
+                const imports = (path,text) => staticImports(path,text)
+                    .filter(name => name !== "/usr/share/typescript/debugger.mjs");
+                const graph = reachable(project.manifest.entry.replace(/\.ts$/, ".js"), modules, imports);
+                const locations = new Map();
+                for (const {path,line} of result.probes) {
+                    if (!graph.has(path.replace(/\.ts$/, ".js"))) continue;
+                    if (!locations.has(path)) locations.set(path,new Set());
+                    locations.get(path).add(line);
+                }
+                studio.lines = Array.from(locations, ([path,lines]) => [path,[...lines]]);
+                studio.chunks = pack(host, project, inputs, assets, modules, false, imports, false);
+            }
+        }
+        return {manifest:project.manifest, chunks};
     } finally {
         compiler.dispose();
     }
 }
 
-export async function execute(host, {operation, root = ".", console, release, output, args = []}) {
+export async function execute(host, {operation, root = ".", console, release, output, studio, args = []}) {
     if (operation === "new") {
         const name = filename(root.split("/").at(-1));
         return host.create(root, [...starter(name, console, host.randomIdBytes)]);
@@ -124,11 +144,16 @@ export async function execute(host, {operation, root = ".", console, release, ou
         return;
     }
     if (!["check","build","run"].includes(operation)) throw Error("unknown operation");
-    const {manifest, chunks} = await compile(host, files, assets, release, output !== undefined);
+    const {manifest, chunks} = await compile(host, files, assets, release, output !== undefined, studio);
     if (operation === "check") return;
     const path = output ?? root + "/build/" + manifest.name;
     if (output === undefined) host.directory(root + "/build", true);
     host.publish(path, manifest.id, chunks, output !== undefined);
     if (operation === "run") return host.launch(path, args);
+    if (studio) {
+        const snapshot = Array.from(files, ([key,value]) => [key, assets.has(key)
+            ? new Uint8Array(assets.get(key)).toBase64() : value]);
+        host.session(JSON.stringify({snapshot, lines:studio.lines}), studio.chunks);
+    }
     return path;
 }

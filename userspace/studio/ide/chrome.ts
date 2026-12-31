@@ -23,7 +23,7 @@ export function chrome(shell:Shell):Chrome {
     const design=command("design","View Designer",icon.viewDesigner);
     const form=command("addForm","Add Form",icon.form);
     const unit=command("addUnit","Add Module",icon.module);
-    const run=command("run","Run",icon.run,{code:63,label:"F5"});
+    const run=command("run","Debug / Continue",icon.run,{code:63,label:"F5"});
     const menu=new MenuBar(100,0,0,1,24,[
         {text:"File",items:[create,open,save,all,
             command("closeTab","Close Tab",undefined,ctrl(17,"Ctrl+W")),
@@ -35,7 +35,15 @@ export function chrome(shell:Shell):Chrome {
         {text:"Project",items:[form,unit,command("remove","Remove",icon.trash),
             command("resources","Resources…",icon.folder)]},
         {text:"Run",items:[run,command("trust","Project Trust"),
-                            command("preview","Preview Component",undefined,ctrl(25,"Ctrl+Shift+P",true))]},
+                            command("preview","Preview Component",undefined,ctrl(25,"Ctrl+Shift+P",true)),
+            command("plain","Run Without Debugging",undefined,ctrl(63,"Ctrl+F5")),
+            command("stop","Stop",undefined,{code:63,shift:true,label:"Shift+F5"}),
+            command("pause","Pause",undefined,ctrl(119,"Ctrl+Break")),
+            command("breakpoint","Toggle Breakpoint",undefined,{code:67,label:"F9"}),
+            command("over","Step Over",undefined,{code:68,label:"F10"}),
+            command("into","Step Into",undefined,{code:87,label:"F11"}),
+            command("out","Step Out",undefined,{code:87,shift:true,label:"Shift+F11"}),
+            command("immediate","Immediate (Ctrl+G)")]},
     ]);
     const toolbar=new ToolBar(101,0,24,1,33,[create,open,save,all,cut,copy,paste,undo,redo,
                                              run,code,design,form,unit]);

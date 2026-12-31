@@ -10,6 +10,7 @@ export class Output extends Canvas {
     private problems:Diagnostic[]=[];
     private index=-1;
     private top=0;
+    private follow=false;
     private version=-1;
     jump?:(item:Diagnostic)=>void;
     describe?:(text:string)=>void;
@@ -23,10 +24,11 @@ export class Output extends Canvas {
     record(text:string) {
         this.log.push(text);
         if (this.log.length>100) this.log.shift();
-        if (!this.problems.length) this.top=Math.max(0,this.count-this.pageSize);
+        this.follow=!this.problems.length;
     }
     reset() {this.log=[];this.report([], -1);}
     report(items:Diagnostic[],version:number) {
+        this.follow=!items.length;
         this.version=version;
         this.problems=items;
         this.index=items.length?0:-1;
@@ -54,6 +56,7 @@ export class Output extends Canvas {
         this.jump?.(this.selected);
     };
     override onWheel:Canvas["onWheel"]=e=>{
+        this.follow=false;
         this.top=Math.max(0,Math.min(this.top-e.code,this.count-this.pageSize));
         this.invalidate();
     };
@@ -71,7 +74,8 @@ export class Output extends Canvas {
     };
     override onPaint:Canvas["onPaint"]=({graphics:g,width:w,height:h,focused})=>{
         g.fillRect(0,0,w,h,0x161f2c);
-        this.top=Math.max(0,Math.min(this.top,this.count-this.pageSize));
+        if (this.follow) this.top=Math.max(0,this.count-this.pageSize);
+        else this.top=Math.max(0,Math.min(this.top,this.count-this.pageSize));
         for (let i=this.top;i<this.count && (i-this.top)*row<h;i++) {
             const y=(i-this.top)*row,item=this.problems[i];
             if (i===this.index) g.fillRect(0,y,w,row,focused?0x22549b:0x35445e);
