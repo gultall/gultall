@@ -80,6 +80,7 @@ def qualify_hub(image, output, accel, interrupt_tests=False):
         time.sleep(.35)
         rows = shell_over_usb(guest, "lsusb", "QEMU USB Hub", "QEMU USB Keyboard", "QEMU USB Mouse")
         hub = re.search(r"port (\d+) \(full-speed\).*QEMU USB Hub", rows)[1]
+        direct = re.search(r"port (\d+) \([^)]*\).*QEMU USB Mouse", rows)[1]
         if interrupt_tests:
             guest.wait(f"{INTERRUPT_EXHAUSTION} path={hub} channel=0")
         assert re.search(fr"port {hub}\.1 \(full-speed\).*QEMU USB Keyboard", rows), rows
@@ -117,6 +118,22 @@ def qualify_hub(image, output, accel, interrupt_tests=False):
         assert f"port {hub}." not in rows and "QEMU USB Hub" not in rows, rows
         expect(guest, "cat /etc/version.jsonc", expected_version.LABEL)
         expect(guest, f"disk unmount {part}", "error -2")
+
+        # Read the public log, including both lifetimes on the reused mouse
+        # port. Removing the hub must leave the direct mouse alone.
+        log = expect(guest, "dmesg", "USB: removed")
+        for kind, path, count in (("hub", hub, 1), ("keyboard", f"{hub}.1", 1),
+                                  ("mouse", f"{hub}.2", 2), ("storage", f"{hub}.8", 1),
+                                  ("mouse", direct, 0)):
+            assert log.count(f"USB: removed {kind} on port {path} ID ") == count, log
+        before = guest.text()
+        remove(guest, "direct")
+        wait_new(guest, f"USB: removed mouse on port {direct} ID ", before)
+        wait_new(guest, SYNC, before)
+        # The HID detach message can interrupt the colored prompt prefix.
+        wait_new(guest, ":/ $ ", before)
+        log = expect(guest, "dmesg", f"USB: removed mouse on port {direct} ID ")
+        assert log.count("USB: removed mouse on port ") == 3, log
 
         before = guest.text()
         add(guest, "usb-hub", "hub-new", "3", **{"port-power": True})

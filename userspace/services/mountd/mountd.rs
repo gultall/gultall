@@ -132,6 +132,13 @@ fn mount(name: &[u8], mode: u64) -> Result<bool> {
         match status(unsafe { p::disk_ioctl(handle.0, p::DISK_QUERY_LABEL, &label_request) }) {
             Ok(size) => label.get(..size as usize).ok_or(-5)?,
             Err(-16) => return Ok(false),
+            Err(-95) => {
+                log(format_args!(
+                    "mountd: {} skipped (unrecognized filesystem)",
+                    name.escape_ascii()
+                ));
+                return Ok(true);
+            }
             Err(error) => return Err(error),
         };
     let usable = !matches!(label, b"" | b"." | b".." | b"host") && !label.contains(&b'/');
@@ -212,7 +219,9 @@ fn scan(directory: &Handle, mode: u64, observed: &mut Buffer<(u64, bool)>) -> Re
         observed.reserve_additional(1)?;
         match mount(name, mode) {
             Ok(false) => continue,
-            Ok(true) | Err(-2 | -16 | -17 | -19 | -22 | -25 | -95 | -116) => {}
+            // Disappeared or replaced while scanning. The next device
+            // notification will present any replacement as a new inode.
+            Ok(true) | Err(-2 | -19 | -116) => {}
             Err(error) => {
                 log(format_args!(
                     "mountd: {} mount failed ({error})",
@@ -235,6 +244,7 @@ fn scan(directory: &Handle, mode: u64, observed: &mut Buffer<(u64, bool)>) -> Re
 
 fn run() -> Result<()> {
     let Some(mode) = mode()? else {
+        log(format_args!("mountd: automount disabled"));
         return Ok(());
     };
     let directory = fs::open(

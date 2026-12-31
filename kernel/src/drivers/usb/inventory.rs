@@ -101,6 +101,18 @@ pub(super) fn remove(controller: u32, subtree: Option<Path>) {
             *at = removed.next.take();
             removed
         };
+        // Report each retired identity once, outside the inventory lock.
+        // Controller shutdown also drains the inventory, without a port event.
+        if subtree.is_some() {
+            let device = &removed.device;
+            crate::klog::public!(
+                "USB: removed {} on port {} ID {:04x}:{:04x} controller={controller:06x}",
+                device.kind,
+                removed.path,
+                device.vendor,
+                device.product
+            );
+        }
         drop(removed);
     }
 }

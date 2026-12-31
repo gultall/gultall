@@ -237,6 +237,9 @@ def qualify_cross_type_native(image, output, accel):
         name = Path(part).name
         disk = name.removesuffix("p1")
         guest.wait(f"mountd: mounted /mnt/{name} read-write")
+        guest.wait(f"mountd: {disk}p2 skipped (unrecognized filesystem)")
+        assert f"USB: published removable disk {disk} partitions=2" in guest.text()
+        assert f"USB: mounted {name} for session" in guest.text()
         assert f"mountd: {disk}p2 mount failed" not in guest.text(), guest.text()
 
     volume = output / "basic.ext4"

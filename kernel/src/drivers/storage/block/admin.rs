@@ -106,6 +106,10 @@ impl Name {
         &self.bytes[..self.len]
     }
 
+    fn as_str(&self) -> &str {
+        core::str::from_utf8(self.bytes()).expect("ASCII disk name")
+    }
+
     fn partition(self, part: u32) -> Self {
         let mut name = self;
         write!(name, "p{part}").expect("GPT-bounded partition suffix");
@@ -349,7 +353,7 @@ impl Disk {
 
 impl DiskRef {
     fn scan(&self, state: &mut State, namespace: &Namespace, dir: &Location) -> Result<(), i64> {
-        let map = match gpt::read_verified(&*self.device) {
+        let map = match gpt::read_verified(&*self.device, self.name.as_str()) {
             Ok(map) => map,
             Err(SelectionError::InvalidTable) => {
                 state.unavailable = false;
@@ -457,10 +461,11 @@ fn publish_committed_gpt(
     dir: &Location,
     proposed: &gpt::Map,
 ) -> Result<u64, i64> {
-    let readback = gpt::read_verified(&*disk.device).map_err(|error| match error {
-        SelectionError::InvalidTable => -5,
-        other => map_error(other),
-    })?;
+    let readback =
+        gpt::read_verified(&*disk.device, disk.name.as_str()).map_err(|error| match error {
+            SelectionError::InvalidTable => -5,
+            other => map_error(other),
+        })?;
     if !proposed.same_layout(&readback) {
         return Err(-5);
     }
@@ -500,7 +505,10 @@ fn verify_gpt(disk: &Disk, state: &State) -> Result<Option<gpt::Map>, i64> {
     if state.unavailable {
         return Err(-5);
     }
-    match (gpt::read_verified(&*disk.device), &state.map) {
+    match (
+        gpt::read_verified(&*disk.device, disk.name.as_str()),
+        &state.map,
+    ) {
         (Ok(fresh), Some(current)) if fresh.same_layout(current) => Ok(Some(fresh)),
         (Err(SelectionError::InvalidTable), None) => Ok(None),
         (Err(SelectionError::Io(error)), _) => Err(block_error(error)),
@@ -1355,7 +1363,19 @@ fn operate(
                         if confirmed.is_some() || !source.span.removable_attachment() {
                             return Err(-22);
                         }
-                        mount_for_session(context, task, &mut state, part.id, source, path)?;
+                        let result =
+                            mount_for_session(context, task, &mut state, part.id, source, path);
+                        // Keep session paths and volume labels out of the public log.
+                        let name = disk.name.partition(part.index);
+                        let device = name.as_str();
+                        match result {
+                            Ok(()) => crate::klog::public!("USB: mounted {device} for session"),
+                            Err(-17) => {} // The daemon retries a mount-point collision.
+                            Err(error) => crate::klog::public!(
+                                "USB: session mount failed for {device} ({error})"
+                            ),
+                        }
+                        result?;
                     }
                 } else {
                     let parent = namespace

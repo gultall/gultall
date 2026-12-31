@@ -184,6 +184,43 @@ def overwrite_alternate(guest, disk):
     return digest(disk)
 
 
+def conflicting_guids(output, source, accel):
+    from tests.storage.check_removable_hotplug import insert
+
+    usb = output / "guid-usb.img"
+    shutil.copyfile(source, usb)
+    disk = output / "guid-disk.img"
+    fixture(disk)
+    bad_crc = output / "guid-bad-crc.img"
+    with disk.open("r+b") as stream:
+        stream.seek(-512, 2)
+        header = bytearray(stream.read(512))
+        primary = UUID(bytes_le=bytes(header[56:72]))
+        backup = UUID(int=primary.int ^ 1)
+        header[56:72] = backup.bytes_le
+        stream.seek(-512, 2)
+        stream.write(header)
+        stream.flush()
+        # The second disk has the same mismatch but an invalid header CRC.
+        shutil.copyfile(disk, bad_crc)
+        length = int.from_bytes(header[12:16], "little")
+        header[16:20] = bytes(4)
+        header[16:20] = crc32(header[:length]).to_bytes(4, "little")
+        stream.seek(-512, 2)
+        stream.write(header)
+    before = digest(disk), digest(bad_crc)
+    with boot(output, "guid-conflict", usb, (disk,), accel) as guest:
+        guest.wait(PROMPT)
+        # Hotplug after firmware exits so UEFI cannot repair the bad CRC.
+        part = insert(guest, bad_crc, "corrupt")
+        warning = "GPT: primary and backup disk GUIDs disagree"
+        log = expect(guest, "dmesg", f"{warning} on {DISK} (primary={primary}, backup={backup})")
+        assert log.count(warning) == 1, log
+        nodes = expect(guest, "ls /dev", "nvme0", Path(part).name.removesuffix("p1"))
+        assert "nvme0p" not in nodes and Path(part).name not in nodes, nodes
+    assert before == (digest(disk), digest(bad_crc))
+
+
 def changed_media(output, source, accel):
     usb = output / "stale-usb.img"
     shutil.copyfile(source, usb)
@@ -381,6 +418,7 @@ def run(output, source, accel, probe_image, *, version=VERSION, require_ioctl=Fa
         assert "nvme1p1" not in expect(guest, "ls /dev")
     print(f"{accel}: splash, staged GPT edits, cancellation, byte preservation, "
           "node refresh, ext4 mounts, resize, delete, metadata and blank/fill PASS", flush=True)
+    conflicting_guids(output, source, accel)
     changed_media(output, source, accel)
     interrupted_write(output, source, accel)
 

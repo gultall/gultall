@@ -466,7 +466,7 @@ pub(crate) fn read_map(disk: &dyn Device) -> Result<Map, SelectionError> {
 
 /// Require the alternate GPT and its entry array to match the primary.
 #[cfg(not(feature = "qualification"))]
-pub(crate) fn read_verified(disk: &dyn Device) -> Result<Map, SelectionError> {
+pub(crate) fn read_verified(disk: &dyn Device, name: &str) -> Result<Map, SelectionError> {
     let mut map = read_map(disk)?;
     let hdr = &map.header;
     let mut raw = [0; 512];
@@ -481,13 +481,21 @@ pub(crate) fn read_verified(disk: &dyn Device) -> Result<Map, SelectionError> {
         || long(&raw, 32) != 1
         || long(&raw, 40) != hdr.first
         || long(&raw, 48) != hdr.last
-        || raw[56..72] != hdr.disk.0
         || long(&raw, 72) != hdr.backup - TABLE_SECTORS
         || word(&raw, 80) != 128
         || word(&raw, 84) != 128
         || word(&raw, 88) != hdr.table_crc
         || !crc32(crc32(crc32(u32::MAX, &raw[..16]), &[0; 4]), &raw[20..size]) != word(&raw, 16)
     {
+        return Err(SelectionError::InvalidTable);
+    }
+    // Only diagnose conflicting identities after validating both headers.
+    if raw[56..72] != hdr.disk.0 {
+        crate::klog::public!(
+            "GPT: primary and backup disk GUIDs disagree on /dev/{name} (primary={}, backup={})",
+            hdr.disk,
+            Guid(raw[56..72].try_into().unwrap())
+        );
         return Err(SelectionError::InvalidTable);
     }
     map.alternate = raw;

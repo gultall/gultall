@@ -76,8 +76,13 @@ pub(crate) fn publish_removable(
     attachment: Strong<Attachment>,
 ) -> FsResult<Published> {
     let dir = dev_directory(namespace)?;
+    let name = if primary {
+        Name::new(format_args!("usb{port}"))
+    } else {
+        Name::new(format_args!("usb{:04x}-{port}", function.0 >> 8))
+    };
     let mut state = State::new();
-    match gpt::read_verified(&*attachment) {
+    match gpt::read_verified(&*attachment, name.as_str()) {
         Ok(map) => state.map = Some(map),
         Err(gpt::SelectionError::InvalidTable) => {
             state.legacy = match super::legacy::discover(&*attachment) {
@@ -92,11 +97,7 @@ pub(crate) fn publish_removable(
         }
         Err(_) => return Err(FsError::Io),
     }
-    let name = if primary {
-        Name::new(format_args!("usb{port}"))
-    } else {
-        Name::new(format_args!("usb{:04x}-{port}", function.0 >> 8))
-    };
+    let partitions = state.partitions().count();
     let disk = Strong::new(Disk {
         device: DeviceRef::Usb(attachment),
         function,
@@ -131,7 +132,7 @@ pub(crate) fn publish_removable(
         namespace.replace_devices(&dir, update, core::iter::empty())?;
     }
     let sequence = REPORT_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let device_name = core::str::from_utf8(name.bytes()).expect("ASCII device name");
+    let device_name = name.as_str();
     let report_id = if primary {
         Name::new(format_args!("{device_name}-{sequence}"))
     } else {
@@ -148,7 +149,7 @@ pub(crate) fn publish_removable(
         };
     entry.next = online.head.take();
     online.head = Some(entry);
-    crate::klog::public!("USB: published removable disk {device_name}");
+    crate::klog::public!("USB: published removable disk {device_name} partitions={partitions}");
     Ok(Published {
         disk,
         dir,

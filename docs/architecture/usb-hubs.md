@@ -12,6 +12,11 @@ attached to root port 7. A removable disk at that path uses
 `/dev/usb7.3` and partition names such as `/dev/usb7.3p1`. Reconnecting
 a device at the same path creates a fresh identity.
 
+Use `dmesg -w` to watch for `USB: removed` messages. Each entry gives
+the device kind, port path, vendor and product IDs, and PCI controller.
+Removing a hub retires each known device below it. A device can also
+leave the inventory when its driver gives up after a failure.
+
 A supported composite HID device contributes a keyboard and a mouse to
 the same seat. They have independent interrupt endpoints, DMA regions,
 decoders, and input registrations. Both registrations retire when the
