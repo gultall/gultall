@@ -4,7 +4,7 @@
 function check(result,message) {
     if (!result) throw Error(message);
 }
-let source,position,complete;
+let source,position,complete,tick;
 let ids=0,started=0,request=0;
 const memory=new Map();
 globalThis.Rad={
@@ -13,8 +13,8 @@ globalThis.Rad={
     create:(_,files)=>{for (const [path,text] of files) memory.set(path,text);},
     scan:(_,read)=>memory.forEach((text,path)=>read(path,text)),
 };
-globalThis.Application={timer(){},request:(_,root,done)=>{request++; complete=done;}};
-globalThis.StudioRun={start:()=>++started,poll:()=>0,stop(){}};
+globalThis.Application={timer(_peer,_delay,callback){tick=callback;},request:(_,root,done)=>{request++; complete=done;}};
+globalThis.StudioRun={start:()=>++started,poll:()=>0,console:()=>null,stop(){}};
 const sdk=scriptArgs[1];
 const {designer}=await import(sdk+"/gultall/designer.js");
 const {newProject,Session,id}=await import(sdk+"/gultall/session.js");
@@ -144,4 +144,34 @@ files.set(source,text.slice(0,position)+call+text.slice(position));
 run();
 complete(0,result());
 check(started===1 && !reported.length,"launch repaired project and clear errors");
+const debug=await import(sdk+"/gultall/run.js");
+const sent=[];
+let reply;
+StudioRun.send=line=>sent.push(JSON.parse(line).op);
+StudioRun.poll=()=>{const value=reply;reply=null;return value;};
+ws.save=()=>{throw Error("save failed");};
+run();
+check(started===1 && reason.includes("save failed"),"save failure blocks launch");
+ws.save=()=>{};
+run();
+complete(0,"+"+JSON.stringify({snapshot:[],lines:[]}));
+check(started===1,"refuse a different build snapshot");
+run();
+reply=JSON.stringify({event:"stopped",reason:"entry",stop:1});
+complete(0,"+"+JSON.stringify({snapshot:[...files],lines:[[source,[0]]]}));
+check(sent.shift()==="continue","entry handshake");
+for (let i=0;i<32;i++) {
+    try {debug.toggle(ws,source,0);}
+    catch (e) {check(String(e).includes("queue full"),"reject excess edits");}
+    debug.running().command("pause");
+}
+check(sent.length<=8 && sent.filter(op=>op==="pause").length===1,"idle runner stays within one probe drain");
+reply=JSON.stringify({event:"break",path:source,line:0});
+tick();
+debug.toggle(ws,source,0);
+debug.stop(true);
+const {SourceEditor}=await import(sdk+"/gultall/syntax.js");
+const view=new SourceEditor(999,0,0,500,500);
+view.text="a\u2028b\u2029c\nd";
+check(view.rowsForSource().map(row=>row.start).join()==="0,2,4,6","TypeScript line separators");
 print("Designer PASS");

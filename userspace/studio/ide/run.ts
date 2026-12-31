@@ -3,6 +3,7 @@ import type {Workspace} from "./contract.js";
 
 declare const StudioRun:{
     start(path:string,debug:boolean):number;
+    console():string|null;
     poll():string|number|null;
     send(line:string):void;
     stop():void;
@@ -51,6 +52,8 @@ class Run {
     private initial:Point[]=[];
     private entry=0;
     private evaluating=false;
+    private pauseRequested=false;
+    private outstanding=0;
     constructor(readonly ws:Workspace, readonly debug:boolean, readonly snapshot:Map<string,string>,
                 private lines:Map<string,number[]>) {}
     finish(text:string) {
@@ -65,7 +68,11 @@ class Run {
     breakpoint(p:Point,clear=false) {
         if (!clear && !this.lines.get(p.path)?.includes(p.line))
             throw Error("Unmapped breakpoint "+p.path+":"+(p.line+1));
+        // A form can idle indefinitely between probes. Keep all accepted
+        // edits, Pause and a resume within one eight-command probe drain.
+        if (this.outstanding>=6) throw Error("Breakpoint queue full. Wait for the next statement.");
         this.send(clear?"clear":"break",p);
+        this.outstanding++;
     }
     // Wait for each acknowledgement so a large set cannot fill the
     // debugger's bounded queue before the first continue.
@@ -81,7 +88,10 @@ class Run {
         if (!this.debug || !this.ready || this.evaluating) throw Error("Debugger busy");
         const {ws,paused}=this;
         if (op==="pause") {
-            if (!paused) this.send(op);
+            if (!paused && !this.pauseRequested) {
+                this.send(op);
+                this.pauseRequested=true;
+            }
             ws.status("Pause requested");
             return;
         }
@@ -110,17 +120,16 @@ class Run {
                 this.next();
                 return;
             }
+            this.pauseRequested=false;
             this.paused=e;
             if (this.snapshot.has(e.path) && ws.files.get(e.path)===this.snapshot.get(e.path))
                 ws.edit(e.path,e.offset);
             else if (ws.files.has(e.path)) ws.edit(e.path);
             ws.trace?.(e.reason+(e.path?" • "+e.path+":"+(e.line+1):"")+(e.message?" • "+e.message:""));
             return;
-        case "break": case "clear":
-            if (!this.ready) this.next();
-            return;
-        case "unmapped":
-            ws.trace?.("Unmapped breakpoint "+e.path+":"+(e.line+1));
+        case "break": case "clear": case "unmapped":
+            if (this.outstanding) this.outstanding--;
+            if (e.event==="unmapped") ws.trace?.("Unmapped breakpoint "+e.path+":"+(e.line+1));
             if (!this.ready) this.next();
             return;
         case "result": case "error":
@@ -134,12 +143,12 @@ class Run {
     poll() {
         if (this!==session) return;
         try {
+            const text=StudioRun.console();
+            if (text) this.ws.trace?.(text);
             const reply=StudioRun.poll();
             if (typeof reply==="number") return this.finish(this.ws.projectName+" exited with status "+reply);
             if (reply) {
-                if (this.debug) {
-                    for (const line of reply.split("\n")) if (line) this.receive(JSON.parse(line));
-                } else this.ws.trace?.(reply);
+                for (const line of reply.split("\n")) if (line) this.receive(JSON.parse(line));
             }
             Application.timer(this.ws.owner.peer,60,()=>this.poll());
         } catch (e) {this.finish(String(e));}

@@ -47,6 +47,10 @@ def verify(guest, disk, out):
     def visible(color):
         return lambda im: im[2].count(bytes.fromhex(color)) > 45
 
+    def ink(im, y, start, end):
+        return any(pixel(im, x, row) != bytes.fromhex("161f2c")
+                   for row in range(y, y + 16) for x in range(start, end))
+
     screen.chord("ctrl", "home")
     screen.key("down")
     screen.key("down")
@@ -55,6 +59,8 @@ def verify(guest, disk, out):
     screen.key("f5")
     amber = bytes.fromhex("685121")
     expect("paused", lambda im: pixel(im, 550, 357) == amber)
+    # Both std streams emit a long line. The breakpoint message is short.
+    expect("streams", lambda im: sum(ink(im, y, 320, 390) for y in (432, 452, 472)) == 2)
     screen.key("home")
     screen.key("ret")
     screen.chord("ctrl", "g")
@@ -84,6 +90,12 @@ def verify(guest, disk, out):
         time.sleep(1)
     else:
         raise AssertionError("edit lost after Stop and rerun")
+    # The last four rows are stderr, 1, Finished, then exit status.
+    # Require the two short output lines and a longer status, so a save
+    # alone or an immediate launch failure cannot pass.
+    expect("rerun", lambda im: ink(im, 452, 125, 136) and not ink(im, 452, 138, 245)
+           and ink(im, 472, 156, 180) and not ink(im, 472, 190, 245)
+           and ink(im, 492, 230, 275))
     assert 'USER_FAULT' not in guest.text()
 
 

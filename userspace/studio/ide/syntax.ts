@@ -8,7 +8,7 @@ const keywords=new Set(("abstract as async await break case catch class const co
     "private protected public readonly return satisfies set static super switch this throw true "+
     "try type typeof var void while with yield").split(" "));
 const types=new Set("any bigint boolean never number object string symbol undefined unknown".split(" "));
-const token=/\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*|"(?:\\[\s\S]|[^"\\\n\r])*"?|'(?:\\[\s\S]|[^'\\\n\r])*'?|`(?:\\[\s\S]|[^`\\])*`?|[$_\p{ID_Start}][$\p{ID_Continue}]*|\b(?:0[xob][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][-+]?\d+)?n?)/gu;
+const token=/\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n\u2028\u2029]*|"(?:\\[\s\S]|[^"\\\n\r])*"?|'(?:\\[\s\S]|[^'\\\n\r])*'?|`(?:\\[\s\S]|[^`\\])*`?|[$_\p{ID_Start}][$\p{ID_Continue}]*|\b(?:0[xob][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][-+]?\d+)?n?)/gu;
 interface Span {start:number;end:number;color:number}
 
 export function scan(text:string) {
@@ -69,7 +69,7 @@ export class SourceEditor extends Memo {
             this.cached=this.text;
             const {spans}=scan(this.text);
             let start=0,index=0,offset=0;
-            this.lines=this.text.split("\n").map(text=>{
+            this.lines=this.text.split(/[\n\u2028\u2029]/).map(text=>{
                 const end=start+text.length,parts:Span[]=[];
                 while (index<spans.length && spans[index].end<=start) index++;
                 for (let i=index;i<spans.length && spans[i].start<end;i++) {

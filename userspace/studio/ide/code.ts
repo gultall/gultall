@@ -374,7 +374,7 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         if (active!==editor) return false;
         if (e.code===15 && !e.shift) {editor.replaceSelection("    ");return true;}
         if (e.code===28 || e.code===96) {
-            const before=Array.from(editor.text).slice(0,editor.selectionStart).join("").split("\n").at(-1)!;
+            const before=Array.from(editor.text).slice(0,editor.selectionStart).join("").split(/[\n\u2028\u2029]/).at(-1)!;
             const indent=/^[ \t]*/.exec(before)![0]+(before.trimEnd().endsWith("{")?"    ":"");
             editor.replaceSelection("\n"+indent);
             return true;

@@ -166,9 +166,9 @@ preferences. A restricted project cannot launch either way.
 | Ctrl+G | Focus Immediate while paused |
 | Shift+F5 | Stop, including during a blocked evaluation |
 
-The Run menu also offers these commands. Output shows print messages,
+The Run menu also offers these commands. Output shows print messages, standard output and errors,
 unmapped breakpoints, exceptions and expression results. Type JavaScript
-in the field below Output and press Enter. Expressions run with the
+in the field below Output and press Enter. Standard streams share a 64 KiB display limit per run. Expressions run with the
 application's authority. Assignments affect the running program. A syntax
 error leaves the same scope available. See the [debugger protocol](typescript.md#debug-sessions)
 for statement and exception boundaries.

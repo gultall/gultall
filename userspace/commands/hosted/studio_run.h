@@ -92,16 +92,18 @@ static int studio_build(void *opaque, const char *root, const atomic_bool *cance
     return 0;
 }
 
-/* Both directions are blocking. Only the two I/O threads touch the pipes.
+/* Both directions are blocking. Only the I/O threads touch the pipes.
  * Stop terminates the owned child even while an evaluator or pipe stalls.
- * Reap only on the UI thread, after both threads have finished. */
+ * Reap only on the UI thread, after the threads have finished. */
 static struct {
     pid_t pid;
-    int input, output;
-    pthread_t writer, reader;
+    int input, output, console;
+    pthread_t writer, reader, logger;
     pthread_mutex_t lock;
     pthread_cond_t ready;
-    bool closing, eof;
+    bool closing, eof, logged;
+    char text[65536];
+    size_t received, shown;
     char *package;
     uint32_t size;
     char commands[16][4097], events[512 * 1024];
@@ -165,6 +167,28 @@ static void *studio_reader(void *unused) {
     return NULL;
 }
 
+/* Never parse application stdout or stderr as debugger events. Continue
+ * draining after the 64 KiB display budget so noisy children can exit. */
+static void *studio_logger(void *unused) {
+    char buffer[4096];
+    for (;;) {
+        ssize_t n = read(target.console, buffer, sizeof(buffer));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        pthread_mutex_lock(&target.lock);
+        size_t room = sizeof(target.text) - target.received;
+        size_t take = (size_t)n < room ? (size_t)n : room;
+        memcpy(target.text + target.received, buffer, take);
+        target.received += take;
+        pthread_mutex_unlock(&target.lock);
+    }
+    close(target.console);
+    pthread_mutex_lock(&target.lock);
+    target.logged = true;
+    pthread_mutex_unlock(&target.lock);
+    return NULL;
+}
+
 static int studio_finish(bool terminate) {
     if (!target.pid) return 0;
     if (terminate) gultall_process_terminate(target.pid);
@@ -174,6 +198,7 @@ static int studio_finish(bool terminate) {
     pthread_mutex_unlock(&target.lock);
     pthread_join(target.writer, NULL);
     pthread_join(target.reader, NULL);
+    pthread_join(target.logger, NULL);
     int status = 0;
     while (waitpid(target.pid, &status, 0) < 0 && errno == EINTR) {}
     target.pid = 0;
@@ -185,12 +210,19 @@ static JSValue studio_start(JSContext *ctx, JSValueConst self, int argc, JSValue
     const char *path = JS_ToCString(ctx, argv[0]);
     if (!path) return JS_EXCEPTION;
     bool debug = JS_ToBool(ctx, argv[1]);
-    int in[2], out[2];
+    int in[2], out[2], log[2];
     int error = pipe2(in, O_CLOEXEC) ? errno : 0;
     if (!error && pipe2(out, O_CLOEXEC)) {
         error = errno;
         close(in[0]);
         close(in[1]);
+    }
+    if (!error && pipe2(log, O_CLOEXEC)) {
+        error = errno;
+        close(in[0]);
+        close(in[1]);
+        close(out[0]);
+        close(out[1]);
     }
     if (error) goto done;
     posix_spawn_file_actions_t actions;
@@ -199,40 +231,48 @@ static JSValue studio_start(JSContext *ctx, JSValueConst self, int argc, JSValue
         // Keep sources above the child destinations even without stdio.
         int input = fcntl(in[0], F_DUPFD_CLOEXEC, 5);
         int output = fcntl(out[1], F_DUPFD_CLOEXEC, 5);
-        if (input < 0 || output < 0) error = errno;
+        int console = fcntl(log[1], F_DUPFD_CLOEXEC, 5);
+        if (input < 0 || output < 0 || console < 0) error = errno;
         if (!error) error = posix_spawn_file_actions_adddup2(&actions, input, 3);
         if (!error) error = posix_spawn_file_actions_adddup2(&actions, output, 4);
-        if (!error && !debug) error = posix_spawn_file_actions_adddup2(&actions, output, 1);
-        if (!error && !debug) error = posix_spawn_file_actions_adddup2(&actions, output, 2);
+        if (!error) error = posix_spawn_file_actions_adddup2(&actions, console, 1);
+        if (!error) error = posix_spawn_file_actions_adddup2(&actions, console, 2);
         char *args[] = {"/bin/rad-runner", debug ? "--studio-debug" : "--studio-run", (char *)path, NULL};
         pid_t child;
         if (!error) error = posix_spawn(&child, args[0], &actions, NULL, args, environ);
         if (!error) target.pid = child;
         if (input >= 0) close(input);
         if (output >= 0) close(output);
+        if (console >= 0) close(console);
         posix_spawn_file_actions_destroy(&actions);
     }
     close(in[0]);
     close(out[1]);
+    close(log[1]);
     if (!error) {
         target.input = in[1];
         target.output = out[0];
+        target.console = log[0];
+        target.received = target.shown = 0;
+        target.logged = false;
         target.package = pending_package;
         target.size = pending_size;
         target.closing = target.eof = false;
         target.head = target.count = target.used = 0;
         error = pthread_create(&target.reader, NULL, studio_reader, NULL);
         if (!error) {
-            error = pthread_create(&target.writer, NULL, studio_writer, NULL);
-            if (!error) pending_package = NULL;
-            else {
-                gultall_process_terminate(target.pid);
-                pthread_join(target.reader, NULL);
-                out[0] = -1;
-            }
+            out[0] = -1;
+            error = pthread_create(&target.logger, NULL, studio_logger, NULL);
         }
-        if (error) {
+        if (!error) {
+            log[0] = -1;
+            error = pthread_create(&target.writer, NULL, studio_writer, NULL);
+        }
+        if (!error) pending_package = NULL;
+        else {
             gultall_process_terminate(target.pid);
+            if (out[0] < 0) pthread_join(target.reader, NULL);
+            if (log[0] < 0) pthread_join(target.logger, NULL);
             int status;
             while (waitpid(target.pid, &status, 0) < 0 && errno == EINTR) {}
             target.pid = 0;
@@ -241,6 +281,7 @@ static JSValue studio_start(JSContext *ctx, JSValueConst self, int argc, JSValue
     if (error) {
         close(in[1]);
         if (out[0] >= 0) close(out[0]);
+        if (log[0] >= 0) close(log[0]);
     }
 done:
     JS_FreeCString(ctx, path);
@@ -264,13 +305,25 @@ static JSValue studio_send(JSContext *ctx, JSValueConst self, int argc, JSValueC
     return JS_UNDEFINED;
 }
 
+static JSValue studio_console(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
+    pthread_mutex_lock(&target.lock);
+    size_t end = target.received;
+    if (!target.logged && end < sizeof(target.text))
+        while (end > target.shown && target.text[end-1] != '\n') end--;
+    JSValue result = end > target.shown ?
+        JS_NewStringLen(ctx, target.text + target.shown, end - target.shown) : JS_NULL;
+    target.shown = end;
+    pthread_mutex_unlock(&target.lock);
+    return result;
+}
+
 static JSValue studio_poll(JSContext *ctx, JSValueConst self, int argc, JSValueConst *argv) {
     if (!target.pid) return JS_NULL;
     pthread_mutex_lock(&target.lock);
     size_t n = target.used;
     while (n && target.events[n-1] != '\n') n--;
     if (!n && (target.eof || target.used > sizeof(target.events)-4096)) n = target.used;
-    bool done = target.eof && !n;
+    bool done = target.eof && !n && target.logged && target.shown == target.received;
     JSValue result = JS_NULL;
     if (n) {
         result = JS_NewStringLen(ctx, target.events, n);
@@ -290,6 +343,7 @@ static JSValue studio_stop(JSContext *ctx, JSValueConst self, int argc, JSValueC
 static int install_studio_run(JSContext *ctx) {
     static const JSCFunctionListEntry methods[] = {
         JS_CFUNC_DEF("start", 2, studio_start),
+        JS_CFUNC_DEF("console", 0, studio_console),
         JS_CFUNC_DEF("poll", 0, studio_poll),
         JS_CFUNC_DEF("send", 1, studio_send),
         JS_CFUNC_DEF("stop", 0, studio_stop),
