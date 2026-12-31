@@ -11,6 +11,9 @@ static inline bool line_options(uint64_t c,const char **v,uint64_t *first,uint64
     if(i<c&&user_equal(v[i],"-n")) {
         if(++i>=c||!decimal(v[i++],n))return false;
     }
+    else if(i<c&&v[i][0]=='-'&&v[i][1]>='0'&&v[i][1]<='9') {
+        if(!decimal(v[i++]+1,n))return false;
+    }
     if(i<c&&user_equal(v[i],"--"))i++;
     else if(i<c&&v[i][0]=='-'&&v[i][1])return false;
     *first=i;

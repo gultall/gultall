@@ -3,7 +3,7 @@
 int payload_main(const gultall_startup *s) {
     const char **v=(void*)s->argv;
     uint64_t c=s->argc,i,n;
-    if(!line_options(c,v,&i,&n))return usage("head [-n N] [--] [FILE...]");
+    if(!line_options(c,v,&i,&n))return usage("head [-n N | -N] [--] [FILE...]");
     int status=0;
     uint64_t first=i;
     static unsigned char b[4096];

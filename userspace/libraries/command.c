@@ -55,6 +55,21 @@ int command_parse(const command_interface *c,uint64_t argc,const char *const *ar
     for(uint64_t i=1;i<argc;i++) {
         const char *s=argv[i];bool consumed=false;
         if(scan&&c->terminator&&user_equal(s,"--")){scan=false;continue;}
+        // Traditional head/tail count. Only a leading decimal token can
+        // abbreviate the numeric "lines" option. Keep -- and repeats intact.
+        if(scan && i==1 && s[0]=='-' && s[1]>='0' && s[1]<='9') {
+            for(uint64_t j=0;j<c->option_count;j++) {
+                const command_option *o=&c->options[j];
+                if(!o->numeric || !user_equal(o->id,"lines") ||
+                   !o->short_name || !user_equal(o->short_name,"n"))continue;
+                uint64_t n;
+                if(!command_u64(s+1,&n))return invalid(r,"expected decimal u64",s,0);
+                ((command_value*)r->values.data)[j]=(command_value){1,s+1};
+                consumed=true;
+                break;
+            }
+            if(consumed)continue;
+        }
         bool known=true;
         if(scan&&c->unknown_operand&&s[0]=='-'&&s[1]&&s[1]!='-') {
             for(uint64_t p=1;s[p];p++) {

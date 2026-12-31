@@ -1,4 +1,4 @@
-Defaults to ten lines. Only a leading -n N is recognized. Multiple files receive filename headers.
+Defaults to ten lines. Use -n N or a leading -N to set the line count. Multiple files receive filename headers.
 
 With no file operands, or for an operand of `-`, read standard input.
 

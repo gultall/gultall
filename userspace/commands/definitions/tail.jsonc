@@ -15,7 +15,7 @@
           "metavar": "FILE",
           "summary": "file",
           "type": "string",
-          "min": 1,
+          "min": 0,
           "max": null
         }
       ],

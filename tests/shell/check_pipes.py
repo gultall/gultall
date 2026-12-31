@@ -32,6 +32,15 @@ def recovery(image, directory, accel):
         shell.status(0)
         shell.command("echo 'piped text'|cat|cat", "\npiped text\n")
         shell.status(0)
+        # Use pipes only so these checks also work on a read-only recovery disk.
+        for cmd in ("tail", "tail -20", "tail -n 20 -", "head -20", "head -n 20 -"):
+            shell.command(f"echo hello|{cmd}", "\nhello\n")
+            shell.status(0)
+        for cmd in ("tail -2", "head -2"):
+            shell.command(f"ls /bin|{cmd}|wc -l", "\n2 -\n")
+        binary = shell.command("cat /bin/cat|wc -c").splitlines()[1]
+        shell.command("cat /bin/cat|tail -n 999999999|wc -c", f"\n{binary}\n")
+        shell.status(0)
         shell.command("echo good>/tmp/good")
         shell.command("echo 'longer old contents'>/tmp/result")
         data = shell.command("cat /tmp/good /tmp/missing >/tmp/result", "cat: /tmp/missing: error -2")
@@ -92,8 +101,6 @@ def recovery(image, directory, accel):
         interrupt(guest)
         guest.wait(" $ ", count=before + 1)
         shell.status(130)
-        shell.command("cat /bin/cat|head -n 0")
-        shell.status(0)
         shell.command("sleep 90|cat &", "[2] started")
         before = guest.text().count(" $ ")
         console_text(guest, "fg %2\n")
