@@ -1016,6 +1016,8 @@ pub const FS_READ: u64 = 1;
 pub const FS_WRITE: u64 = 2;
 pub const FS_ENUMERATE: u64 = 4;
 pub const FS_METADATA: u64 = 8;
+/// fs_stat v1 only. Refuse aliased regular files before move overwrites.
+pub const FS_STAT_SINGLE_LINK: u64 = 1;
 pub const FS_TRUNCATE: u64 = 16;
 pub const FS_CREATE: u64 = 1;
 pub const FS_DIRECTORY: u64 = 2;

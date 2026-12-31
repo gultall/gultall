@@ -517,9 +517,16 @@ pub(super) fn overwrite(
     witness: &Handle,
     quarantined: bool,
     stop: &AtomicBool,
+    move_source: Option<&Writer>,
 ) -> Result<(Handle, Writer)> {
-    let writer = Writer::approved(witness, stop)?;
     let expected = identity(&fs::stat(witness)?);
+    // Opposite moves can each hold the other's destination. Never wait
+    // for another writer while the move holds a source claim.
+    let writer = if move_source.is_some() {
+        Writer::claim(expected)?
+    } else {
+        Writer::approved(witness, stop)?
+    };
     if expected == identity(&fs::stat(input)?) {
         return Err(-22);
     }
@@ -531,6 +538,9 @@ pub(super) fn overwrite(
     )?;
     if identity(&fs::stat(&output)?) != expected {
         return Err(-116);
+    }
+    if move_source.is_some() {
+        fs::stat_with_flags(&output, p::FS_STAT_SINGLE_LINK)?;
     }
     if quarantined {
         mark(&output)?;
@@ -585,13 +595,21 @@ fn copy_file(
     )?;
     let moving = mode == CopyMode::Move;
     let verify = moving || mode == CopyMode::Restore;
-    let revision = if moving { fs::revision(&input)? } else { None };
+
     let original = (verify || expected.is_some())
         .then(|| fs::stat(&input).map(|m| identity(&m)))
         .transpose()?;
     if expected.is_some() && original != expected {
         return Err(-116);
     }
+    // Claim the source before sampling its revision. A writer paused
+    // between chunks otherwise looks like a stable, complete file.
+    let source_claim = if moving {
+        Some(Writer::claim(original.ok_or(-116)?)?)
+    } else {
+        None
+    };
+    let revision = if moving { fs::revision(&input)? } else { None };
     let quarantined = source_quarantined(&input)?;
     let rights = p::FS_WRITE | p::FS_METADATA;
     let flags = p::FS_CREATE
@@ -602,7 +620,14 @@ fn copy_file(
         }
         | if quarantined { p::FS_QUARANTINE } else { 0 };
     let (output, writer) = match policy {
-        Policy::Approved(witness, _) => overwrite(target, &input, witness, quarantined, stop)?,
+        Policy::Approved(witness, _) => overwrite(
+            target,
+            &input,
+            witness,
+            quarantined,
+            stop,
+            source_claim.as_ref(),
+        )?,
         _ => match fs::open(target, flags, rights, None) {
             Err(-17) => {
                 let Policy::Ask(conflicts) = policy else {
@@ -615,11 +640,18 @@ fn copy_file(
                     return Ok(None);
                 };
                 checkpoint(stop)?;
-                overwrite(target, &input, &witness, quarantined, stop)?
+                overwrite(
+                    target,
+                    &input,
+                    &witness,
+                    quarantined,
+                    stop,
+                    source_claim.as_ref(),
+                )?
             }
             other => {
                 let output = other?;
-                let writer = Writer::created(&output)?;
+                let writer = Writer::created(&output, target)?;
                 (output, writer)
             }
         },

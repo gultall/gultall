@@ -28,6 +28,15 @@ def create(out, label):
         (sub / 'zzzz').write_bytes(b'done')
         (folder / 'empty').mkdir()
         (root / 'marker').write_bytes(b'move-me')
+        (sub / 'zzzzz').write_bytes(b'must stay on source')
+    else:
+        sub = root / 'codex' / 'sub'
+        sub.mkdir(parents=True)
+        sub.chmod(0o777)
+        sub.parent.chmod(0o777)
+        (sub / 'zzzzz').write_bytes(b'original')
+        (sub / 'zzzzz').chmod(0o666)
+        os.link(sub / 'zzzzz', sub / 'alias')
     vol = out / (label + '.ext4')
     subprocess.run(['mkfs.ext4', '-q', '-F', '-b', '4096', '-L', label,
                     '-d', root, vol, '65536'], check=True)
@@ -76,7 +85,7 @@ def main(out, image):
         time.sleep(.6)
         s.click(195, 532)
         time.sleep(.9)
-        m.wait_rows('target', 2)
+        m.wait_rows('target', 3)
         s.chord('ctrl', 'v')
         time.sleep(.8)
         t.wait_dialog(s, (m.x, m.y), (704, 424), (560, 296), 'confirm-move')
@@ -88,6 +97,12 @@ def main(out, image):
         g.qmp('stop')
         paused = [snapshot(out, d, 'paused') for d in (src, dest)]
         g.qmp('cont')
+        s.key('tab')
+        s.key('ret')
+        # Skip All covers errors, but a collision still requires approval.
+        # An approved overwrite must not truncate a multiply linked file.
+        time.sleep(1)
+        t.wait_dialog(s, (m.x, m.y), (704, 424), (560, 316), 'overwrite-alias')
         s.key('tab')
         s.key('ret')
         time.sleep(3)
@@ -105,6 +120,9 @@ def main(out, image):
     for name in (path, '/codex/sub/zzzz', '/codex/empty'):
         assert not exists(source, name), name
     assert exists(target, '/codex/empty')
+    assert t.read_file(source, '/codex/sub/zzzzz') == b'must stay on source'
+    for name in ('zzzzz', 'alias'):
+        assert t.read_file(target, '/codex/sub/' + name) == b'original'
     for name in ('link', 'pipe'):
         assert exists(source, '/codex/sub/' + name)
         assert not exists(target, '/codex/sub/' + name)

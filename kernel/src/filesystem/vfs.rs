@@ -1871,6 +1871,11 @@ impl Place {
         ctx.check(self, Access::Metadata)
     }
 
+    pub(crate) fn require_single_link(&self, ctx: &AccessContext) -> FsResult<()> {
+        self.authorize_metadata(ctx)?;
+        self.inode().require_single_link()
+    }
+
     pub(crate) fn content_revision(&self, ctx: &AccessContext) -> FsResult<[u64; 3]> {
         self.authorize_metadata(ctx)?;
         let inode = self.inode();

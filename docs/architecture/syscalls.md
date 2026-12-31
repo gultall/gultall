@@ -1032,7 +1032,12 @@ before receiving its result. This rule also applies to standard-stream
 writes through an ext4 file binding.
 
 Version 1 of fs_stat writes 32 bytes: `instance, inode, kind, byte_size` at
-offsets 0/8/16/24.
+offsets 0/8/16/24. Optional v1 flag 1 (`FS_STAT_SINGLE_LINK`) requests a
+regular file without hard-link aliases. With the same METADATA authority
+and buffer rules, it checks the current ext4 link count under the read gate
+and returns EBUSY (-16) unless it is one. Local memory files have no hard
+links. Remote files and other kinds return EOPNOTSUPP (-95). A failed
+check leaves the output unchanged. This snapshot grants no reservation.
 Kind is 1 for file, 2 for directory, 3 for live device, 4 for symbolic link,
 5 for character device node, 6 for block device node, 7 for FIFO and 8 for
 Unix socket. Kinds 5–8 are passive ext4 entries. They support metadata

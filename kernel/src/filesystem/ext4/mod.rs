@@ -378,6 +378,13 @@ impl Volume {
         ))
     }
 
+    pub(crate) fn single_link(&self, inode: &Inode) -> FsResult<bool> {
+        let _stable = self.read_checkpoint()?;
+        Ok(Reader::new(self)?
+            .open_inode(inode.number)?
+            .has_single_link())
+    }
+
     #[cfg(not(feature = "qualification"))]
     pub(crate) fn allocated_bytes(&self, inode: &Inode) -> FsResult<u64> {
         let _stable = self.read_checkpoint()?;
@@ -2767,7 +2774,6 @@ fn access_due(inode: &Inode, now: i64) -> bool {
 }
 
 impl Inode {
-    #[cfg(not(feature = "qualification"))]
     pub(crate) fn has_single_link(&self) -> bool {
         self.links == 1
     }

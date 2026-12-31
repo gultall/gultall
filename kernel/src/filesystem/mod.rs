@@ -3058,7 +3058,7 @@ pub fn syscall(t: &Task, number: u64, address: u64) -> Result<u64, i64> {
                 return Ok(0);
             }
             let words = match (d[1], d[2]) {
-                (1, 0) => 4,
+                (1, 0 | 1) => 4,
                 (2, 0) => 5,
                 (3, 0) => 8,
                 (5, 0) => 12,
@@ -3069,6 +3069,9 @@ pub fn syscall(t: &Task, number: u64, address: u64) -> Result<u64, i64> {
             #[cfg(feature = "idle-io-trace")]
             let _trace =
                 crate::idle_io_trace::location(t, crate::idle_io_trace::Operation::Stat, loc);
+            if d[2] == 1 {
+                loc.location.require_single_link(&access).map_err(errno)?;
+            }
             let permissions = if d[1] == 5 {
                 loc.location.advisory_permissions(&access).map_err(errno)?
             } else {

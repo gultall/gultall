@@ -135,7 +135,9 @@ The worker keeps source and destination identities pinned during a prompt.
 It waits on a private futex for the window's decision. Cancellation wakes
 the worker before join. Same-volume ext4 moves use conditional rename.
 Other overwrites write through the checked destination handle, preserving
-the existing file's permissions. Writes also affect its hard links. A
+the existing file's permissions. Ordinary copy overwrites also affect hard links.
+Copy-based moves refuse to overwrite a multiply linked destination and
+report busy if another managed operation is writing the source. A
 failed write can leave partial destination contents. A copy-based move
 checks the destination after copying before conditionally removing the
 source. Skipped or failed moves leave the source in place. A claimed Cut

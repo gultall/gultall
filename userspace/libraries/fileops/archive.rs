@@ -472,10 +472,10 @@ impl<'a> Output<'a> {
     ) -> Result<Self> {
         let Publication::Staged { marked } = publication else {
             let (file, writer) = match witness {
-                Some(existing) => model::overwrite(target, source, existing, false, stop)?,
+                Some(existing) => model::overwrite(target, source, existing, false, stop, None)?,
                 None => {
                     let file = fs::open(target, p::FS_CREATE, p::FS_WRITE | p::FS_METADATA, None)?;
-                    let writer = Writer::created(&file)?;
+                    let writer = Writer::created(&file, target)?;
                     (file, writer)
                 }
             };

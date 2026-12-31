@@ -1035,6 +1035,8 @@ static inline int64_t gultall_fs_access(const char *path, uint64_t bytes, uint64
 #define GULTALL_FS_READ 1
 #define GULTALL_FS_WRITE 2
 #define GULTALL_FS_ENUMERATE 4
+/* fs_stat v1 only. Refuse aliased regular files before move overwrites. */
+#define GULTALL_FS_STAT_SINGLE_LINK 1
 #define GULTALL_FS_METADATA 8
 #define GULTALL_FS_TRUNCATE 16
 #define GULTALL_FS_CONTROL 32

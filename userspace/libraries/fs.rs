@@ -60,6 +60,10 @@ pub(super) fn revision(file: &Handle) -> Result<Option<p::FsContentRevision>> {
 }
 
 pub(super) fn stat(handle: &Handle) -> Result<p::FsMetadata> {
+    stat_with_flags(handle, 0)
+}
+
+pub(super) fn stat_with_flags(handle: &Handle, flags: u64) -> Result<p::FsMetadata> {
     let mut output = p::FsMetadata {
         instance: 0,
         inode: 0,
@@ -69,7 +73,7 @@ pub(super) fn stat(handle: &Handle) -> Result<p::FsMetadata> {
     let d = p::FsMetadataDesc {
         size: size_of::<p::FsMetadataDesc>() as u64,
         version: 1,
-        flags: 0,
+        flags,
         handle: handle.0,
         output: &mut output as *mut _ as u64,
     };

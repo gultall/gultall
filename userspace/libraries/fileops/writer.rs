@@ -9,7 +9,7 @@ static WRITERS: Slot<Buffer<Identity>> = Slot::new(Buffer::new());
 pub(super) struct Writer(Identity);
 
 impl Writer {
-    fn claim(id: Identity) -> Result<Self> {
+    pub(super) fn claim(id: Identity) -> Result<Self> {
         let mut spare = Buffer::new();
         loop {
             let grow = WRITERS.access(|active| {
@@ -37,9 +37,11 @@ impl Writer {
 
     // A new file becomes visible just before we can claim its inode. Never
     // write over a competing output that won that race and already finished.
-    pub fn created(file: &Handle) -> Result<Self> {
+    pub fn created(file: &Handle, target: &[u8]) -> Result<Self> {
         let writer = Self::claim(model::identity(&fs::stat(file)?))?;
-        if fs::stat(file)?.bytes != 0 {
+        if fs::stat(file)?.bytes != 0
+            || model::identity(&model::metadata(target, super::p::FS_FILE_KIND)?) != writer.0
+        {
             return Err(-116);
         }
         Ok(writer)

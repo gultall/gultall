@@ -312,6 +312,19 @@ impl Inode {
         Ok(done)
     }
 
+    pub(crate) fn require_single_link(&self) -> FsResult<()> {
+        if self.kind != Kind::File || self.remote_node().is_some() {
+            return Err(FsError::Unsupported);
+        }
+        // Local memory files have no hard-link operation.
+        if let Some(disk) = self.disk()
+            && !disk.volume().single_link(&disk.inode)?
+        {
+            return Err(FsError::Busy);
+        }
+        Ok(())
+    }
+
     pub(crate) fn content_revision(&self) -> FsResult<u64> {
         if self.kind != Kind::File {
             return Err(FsError::Unsupported);

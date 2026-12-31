@@ -62,6 +62,16 @@ static int copy_then_remove(const char *source, const char *target) {
     } else {
         output = open_regular(target, rights, &destination);
         existing = output >= 0;
+        if (existing) {
+            gultall_fs_metadata_desc check = {
+                sizeof check, 1, GULTALL_FS_STAT_SINGLE_LINK, output, PTR(&destination)
+            };
+            result = gultall_fs_stat(PTR(&check));
+            if (result < 0) {
+                gultall_handle_close(output);
+                output = result;
+            }
+        }
     }
     if (output < 0) {
         result = output;
