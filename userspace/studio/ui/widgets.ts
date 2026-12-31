@@ -372,6 +372,9 @@ export class TextBox extends Canvas {
         this.select(end,end);
         if (changed) this.change(this.onChange);
     }
+    // A specialized editor may map other single-scalar line separators
+    // to LF for navigation without changing the user's text or offsets.
+    protected get navigationText():string {return this.value;}
     protected get row():number { return this.fontSize+5; }
     protected get rows():number { return Math.max(1,Math.floor((this.bounds.height-4)/this.row)); }
     override preferredSize(measure:Measure):[number,number] {
@@ -381,7 +384,7 @@ export class TextBox extends Canvas {
         return [width+14,this.row*lines.length+4];
     }
     override onKeyDown=(e:KeyEvent)=>{
-        const a=Array.from(this.value),n=a.length,i=this.caret;
+        const text=this.navigationText,a=Array.from(text),n=a.length,i=this.caret;
         const start=a.slice(0,i).lastIndexOf("\n")+1;
         const next=a.indexOf("\n",i),end=next<0?n:next;
         const move=(to:number)=>this.select(e.shift?this.anchor:to,to);
@@ -392,7 +395,7 @@ export class TextBox extends Canvas {
             case 102:return move(e.ctrl?0:start);
             case 107:return move(e.ctrl?n:end);
             case 103:case 108:case 104:case 109: {
-                const lines=this.value.split("\n").map(s=>Array.from(s).length);
+                const lines=text.split("\n").map(s=>Array.from(s).length);
                 const line=a.slice(0,i).filter(s=>s==="\n").length;
                 const dest=navigate(e.code,line,lines.length,this.rows);
                 return move(lines.slice(0,dest).reduce((sum,l)=>sum+l+1,0)+Math.min(lines[dest],i-start));
@@ -425,7 +428,7 @@ export class TextBox extends Canvas {
     override onPointerUp=()=>{this.dragging=false;};
     override onPointerCancel=this.onPointerUp;
     override onWheel:Canvas["onWheel"]=e=>{
-        this.topLine=firstRow(this.topLine-e.code,this.value.split("\n").length,this.rows);
+        this.topLine=firstRow(this.topLine-e.code,this.navigationText.split("\n").length,this.rows);
         this.reveal=false;
         this.invalidate();
     };

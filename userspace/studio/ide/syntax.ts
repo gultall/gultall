@@ -64,12 +64,16 @@ export class SourceEditor extends Memo {
     execution=-1;
     caretRect() {return this.cursor;}
 
+    protected override get navigationText() {
+        return this.text.replace(/[\u2028\u2029]/g,"\n");
+    }
+
     private rowsForSource() {
         if (this.cached!==this.text) {
             this.cached=this.text;
             const {spans}=scan(this.text);
             let start=0,index=0,offset=0;
-            this.lines=this.text.split(/[\n\u2028\u2029]/).map(text=>{
+            this.lines=this.navigationText.split("\n").map(text=>{
                 const end=start+text.length,parts:Span[]=[];
                 while (index<spans.length && spans[index].end<=start) index++;
                 for (let i=index;i<spans.length && spans[i].start<end;i++) {
