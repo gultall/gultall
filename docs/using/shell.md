@@ -43,6 +43,10 @@ assigns the file to user. To take ownership as Administrator, use
 Only Administrator can assign ownership to itself. Mount roots, protected
 records and read-only volumes remain excluded.
 
+On a Linux-created file without a native ACL, Administrator `chmod` preserves
+the signed-in account when its numeric ID matches the Linux owner. For an
+unmapped ordinary Linux owner, assign ownership explicitly with `chown` first.
+
 ### Recover a folder on a USB disk
 
 A fresh installation can give the same username a different UUID. Check

@@ -91,6 +91,8 @@ def verify(image, out):
         expect('readable', b'untouched')
         command(guest, 'cat /mnt/Files/linux > ~/before')
         expect('before', b'mapped')
+        command(guest, 'chmod 644 /mnt/Files/linux || write ~/no-native-owner yes')
+        expect('no-native-owner')
         command(guest, 'runas Administrator chmod 600 /mnt/Files/linux && cat /mnt/Files/linux > ~/after')
         expect('after', b'mapped')
         command(guest, f'runas Administrator chmod 600 {outside} && write ~/restored yes')

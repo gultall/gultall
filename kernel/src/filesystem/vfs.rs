@@ -1732,10 +1732,10 @@ impl Place {
         let recovery = matches!(change, AclChange::TransferOwner { expected: None, .. });
         #[cfg(feature = "qualification")]
         let transfer_owner = false;
-        let masks_only = matches!(&change, AclChange::Merge(patch) if patch.masks_only());
         #[cfg(not(feature = "qualification"))]
-        let admin_masks =
-            masks_only && ctx.administers_ownership(self) && !ctx.administers_files(self);
+        let admin_masks = matches!(&change, AclChange::Merge(patch) if patch.masks_only())
+            && ctx.administers_ownership(self)
+            && !ctx.administers_files(self);
         #[cfg(feature = "qualification")]
         let admin_masks = false;
         let check_route = transfer_owner || admin_masks;
@@ -1809,17 +1809,14 @@ impl Place {
         let fallback = || {
             if let (AccessContext::Authenticated(subject), Some((uid, _))) =
                 (ctx, self.inode().linux_identity())
-                && masks_only
+                && admin_masks
                 && uid >= gultall_core::account::FIRST_ORDINARY_ID
             {
-                if let Some(owner) = self.linux_owner(Some(subject)) {
-                    return Ok(owner);
-                }
                 return subject
                     .session
                     .principal
                     .as_ref()
-                    .filter(|login| admin_masks && login.account == uid)
+                    .filter(|login| login.account == uid)
                     .map(|login| login.uuid)
                     .ok_or(FsError::AccessDenied);
             }
