@@ -220,6 +220,14 @@ restoration. This uses two HOME paths in one account and a fixture manifest
 identity in the restarted script. The window-policy suite also checks
 pre-publication placement and extreme saved dimensions.
 
+### USB ownership recovery
+
+Run `PYTHONPATH=.:tools python3 tests/storage/check_reclaim.py build/gultall-system.img build/reclaim-usb`
+with a fresh output directory. This boots a disposable image in QEMU TCG,
+attaches USB ext4 media with a private foreign project, opens Properties,
+cancels and then confirms Administrator recovery, and checks sibling isolation,
+permission edits and primary data rejection.
+
 ### App Studio packages and debugging
 
 Run `PYTHONPATH=.:tools python3 tests/applications/check_studio_debugger.py build/gultall-system.img build/studio-debugger-ui --accel tcg`

@@ -8,7 +8,7 @@ TOYBOX_APPLETS = {
     **{name: (name, ()) for name in
        ("which", "unlink", "base64", "strings", "rev", "uniq", "sort", "sha256sum", "file")},
 }
-COMMANDS = ("man pager disk format df du fsck ansidemo printenv cat dmesg echo ls write cp mv find grep ln rm mkdir rmdir head tail wc cmp stat sleep test true false clear now cal cowsay pwd pointerdemo shutdown reboot remount-root automatic-login repair-sign-in acl quarantine passwd useradd userdel tag administrator runas whoami id uptime".split()
+COMMANDS = ("man pager disk format df du fsck ansidemo printenv cat dmesg echo ls write cp mv find grep ln rm mkdir rmdir head tail wc cmp stat sleep test true false clear now cal cowsay pwd pointerdemo shutdown reboot remount-root automatic-login repair-sign-in acl chown chmod quarantine passwd useradd userdel tag administrator runas whoami id uptime".split()
             + list(TOYBOX_APPLETS))
 MAN_ALLOCATION_CASES = [0, 3, 4, 6, 7, 8, 12, 68]
 MAN_ALLOCATION_PAYLOADS = {f"man_alloc{n}" for n in MAN_ALLOCATION_CASES}

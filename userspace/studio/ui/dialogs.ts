@@ -1,4 +1,4 @@
-import {Form,MessageBox} from "./forms.js";
+import {Application,Form,MessageBox} from "./forms.js";
 import {Button,Label,ListBox,TextBox} from "./widgets.js";
 
 declare const NativeWindow:{
@@ -14,6 +14,7 @@ abstract class PathDialog {
     abstract readonly mode:Mode;
     title="";
     fileName="";
+    fileFilter?:(name:string)=>boolean;
 
     private prepare(initial?:string) {
         const folder=this.mode==="Folder";
@@ -34,20 +35,21 @@ abstract class PathDialog {
             info.text=message;
             if (form.visible) info.invalidate();
         };
-        function browse(target:string) {
+        const browse=(target:string)=>{
             if (!target.startsWith("/")) return warn("Enter an absolute path");
             while (target.length>1 && target.endsWith("/")) target=target.slice(0,-1);
             let entries:string[];
             try { entries=NativeWindow.directory(target); }
             catch { warn("Cannot list this directory"); return; }
-            list.items=entries.filter(s=>!folder||s.endsWith("/")).sort();
+            list.items=entries.filter(s=>s.endsWith("/") || (!folder && (!this.fileFilter || this.fileFilter(s)))).sort();
             current=target;
             path.text=target;
+            pending=undefined;
             list.topIndex=0;
             list.selectedIndex=-1;
             if (form.visible) list.invalidate();
             warn("");
-        }
+        };
         function selection() {
             const item=list.items[list.selectedIndex];
             if (item?.endsWith("/")) return join(current,item.slice(0,-1));
@@ -59,6 +61,8 @@ abstract class PathDialog {
             if (sub && !folder) { browse(sub); return; }
             if (!folder && (!name.text || name.text.includes("/") || [".",".."].includes(name.text)))
                 return warn("Enter a file name");
+            if (!folder && this.fileFilter && !this.fileFilter(name.text))
+                return warn("Choose a matching file");
             const target=folder?(sub??current):join(current,name.text);
             const kind=NativeWindow.pathKind(target);
             if (folder?kind!==2:this.mode==="Open"?kind!==1:kind!==0 && kind!==1)
@@ -70,6 +74,22 @@ abstract class PathDialog {
         };
         list.onChange=()=>{
             if (!selection()) name.text=list.items[list.selectedIndex]??"";
+        };
+        const pick=list.onPointerDown!;
+        let pending:{item:string}|undefined;
+        list.onPointerDown=e=>{
+            const row=Math.floor(e.y/(list.fontSize+7));
+            const item=list.items[list.topIndex+row];
+            if (e.code!==272 || !item || row>=Math.floor(list.height/(list.fontSize+7))) return;
+            pick(e);
+            if (pending?.item===item) {
+                pending=undefined;
+                if (selection()) enter();
+                else accept();
+            } else {
+                const current=pending={item};
+                Application.timer(form.peer,550,()=>{ if (pending===current) pending=undefined; });
+            }
         };
         go.onClick=()=>path.text===current?enter():browse(path.text);
         up.onClick=()=>browse(current.slice(0,current.lastIndexOf("/"))||"/");

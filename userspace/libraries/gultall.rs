@@ -1154,6 +1154,9 @@ pub const ACL_SET_DEFAULT_DIRECTORY: u64 = 4;
 pub const ACL_EDIT_ACCESS: u64 = 5;
 /// Transfer ownership on the selected handle to an enabled ordinary account.
 pub const ACL_TRANSFER_OWNER: u64 = 6;
+/// Administrator recovery on a secondary USB ext4 directory handle. Input is
+/// the account name, NUL, then the confirmed absolute path. Completed edits persist.
+pub const ACL_RECLAIM_TREE: u64 = 7;
 pub const ACL_OWNER_NAME_MAX: usize = 32;
 pub const ACL_NOFOLLOW: u64 = 1;
 pub const ACL_HANDLE: u64 = 2;

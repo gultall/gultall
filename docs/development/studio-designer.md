@@ -21,7 +21,7 @@ Form1 with a TypeScript module that already imports `MessageBox`.
 4. Press **F5** or choose **Run**. Type `Hello, Gultall!` in the new app
    and click its button. Dismiss the message, change the text and repeat.
 5. Close the running window. Choose **File → Close Project**, press Ctrl+O
-   and double-click the folder under **Recent**. Double-click the button
+   and double-click the project’s .studio file. Double-click the button
    to revisit the same method.
 
 Run saves the project first. It invokes `rad build` in a separate process

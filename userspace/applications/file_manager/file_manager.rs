@@ -1745,8 +1745,11 @@ impl Window {
             return self.button(Button::Extract(false));
         }
         self.popup = Some(Popup::for_entry(at, &path, kind, false));
-        if kind == p::FS_DIRECTORY_KIND {
-            let folder = Folder::open_for_browsing(&path)?;
+        // Optional action discovery must never block the standard menu.
+        // Opening the folder itself still reports the underlying failure.
+        if kind == p::FS_DIRECTORY_KIND
+            && let Ok(folder) = Folder::open_for_browsing(&path)
+        {
             let count = folder.actions().count();
             if count != 0 {
                 self.popup = self

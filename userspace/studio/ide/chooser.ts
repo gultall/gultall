@@ -1,8 +1,7 @@
 import {Application, Button, Canvas, Form, ListBox, SystemIcons, TextBox} from "./ui.js";
 import {Preferences} from "./services.js";
-import {FolderDialog} from "./dialogs.js";
-import {canonical, manifests} from "./project.js";
-import {scan} from "./recovery.js";
+import {FolderDialog,OpenDialog} from "./dialogs.js";
+import {canonical, isManifest} from "./project.js";
 import type {Shell} from "./contract.js";
 
 declare const Rad:{
@@ -42,7 +41,21 @@ export function doubleClick(form:Form,activate:()=>void) {
 }
 
 export function choose(shell:Shell,create:boolean) {
-    let page=create?0:1,root="",error="";
+    function open() {
+        const picker=new OpenDialog();
+        picker.title="Open Project";
+        picker.fileFilter=isManifest;
+        const folder=shell.workspace()?.root;
+        let initial=Rad.home;
+        if (folder) {
+            try { initial=Rad.location(folder); }
+            catch { /* The previous project may have moved. */ }
+        }
+        const file=picker.show(shell.owner,initial);
+        if (file) shell.load(file,false);
+    }
+    if (!create) return open();
+    let page=0,root="",error="";
     const dialog=new Form("App Studio",480,338);
     dialog.nativeMenu=false;
     const background=new Canvas(1,0,0,480,338,3);
@@ -54,9 +67,6 @@ export function choose(shell:Shell,create:boolean) {
     const location=new TextBox(3,112,220,253,30);
     location.accessibleName="Location";
     location.text=Rad.home;
-    const existing=new TextBox(4,18,159,347,30);
-    existing.accessibleName="Project folder";
-    existing.text=Rad.home;
     const recent=new ListBox(5,18,113,444,142);
     recent.accessibleName="Recent projects";
     try { recent.items=recents(Preferences.load({recentProjects:[]}).recentProjects); }
@@ -68,7 +78,7 @@ export function choose(shell:Shell,create:boolean) {
     const cancel=new Button(8,368,292,94,32,"Cancel");
     const template=new Button(9,18,101,444,64,"Blank Application");
     template.accessibleName="Blank Application";
-    const tabs=["New","Existing","Recent"].map((title,i)=>{
+    const tabs=["New","Open…","Recent"].map((title,i)=>{
         const tab=new Button(10+i,18+102*i,54,100,33,title);
         tab.accessibleName=title;
         tab.onPaint=({graphics:g,focused})=>{
@@ -90,9 +100,6 @@ export function choose(shell:Shell,create:boolean) {
         if (page===0) {
             g.text(18,199,"Name",0xf1f5fa);
             g.text(18,241,"Location",0xf1f5fa);
-        } else if (page===1) {
-            g.icon(18,114,SystemIcons.folder);
-            g.text(43,127,"Choose a project folder (.studio or project.json)",0xf1f5fa);
         } else if (!recent.items.length) g.text(18,128,"No recent projects yet.",0xd3e0ed);
         if (error) g.text(18,272,error,0xffb79d,14);
     };
@@ -109,12 +116,11 @@ export function choose(shell:Shell,create:boolean) {
         g.text(80,47,"One empty form and a TypeScript entry point",0xcbe0fa,14);
     };
     function select(index:number,focus:boolean) {
+        if (index===1) { dialog.close("open"); return; }
         page=index;
         name.visible=location.visible=template.visible=page===0;
-        existing.visible=page===1;
         recent.visible=page===2 && !!recent.items.length;
         browse.visible=page!==2;
-        browse.setBounds(372,page===0?220:159,90,30);
         accept.text=page===0?"Create":"Open";
         accept.enabled=page!==2 || !!recent.items.length;
         if (focus) {
@@ -134,11 +140,9 @@ export function choose(shell:Shell,create:boolean) {
                 root=location.text.replace(/\/+$/u,"")+"/"+name.text;
                 if (Rad.directory(root,false)) throw Error("That folder already exists. Choose another name.");
             } else {
-                root=page===1?existing.text:recent.items[recent.selectedIndex];
+                root=recent.items[recent.selectedIndex];
                 if (!root || !Rad.directory(root,false))
-                    throw Error("Project not found. Use Existing to locate its folder.");
-                if (manifests(scan(root)).length!==1)
-                    throw Error("Choose a folder with one .studio or project.json file.");
+                    throw Error("Project not found. Use Open to locate its file.");
             }
             dialog.close("ok");
         } catch(e) { error=String(e); background.invalidate(); }
@@ -153,10 +157,9 @@ export function choose(shell:Shell,create:boolean) {
         selectRecent(recent.items[recent.topIndex+Math.floor(e.y/(recent.fontSize+7))]);
     };
     browse.onClick=()=>{
-        const box=page===0?location:existing;
         try {
-            const folder=new FolderDialog().show(dialog,box.text);
-            if (folder) { box.text=folder; error=""; }
+            const folder=new FolderDialog().show(dialog,location.text);
+            if (folder) { location.text=folder; error=""; }
         } catch(e) { error=String(e); }
         background.invalidate();
     };
@@ -164,9 +167,10 @@ export function choose(shell:Shell,create:boolean) {
     cancel.onClick=()=>dialog.close();
     dialog.onKeyDown=e=>{
         if (e.code===1) dialog.close();
-        else if (e.ctrl && e.code===15 ||
-                 (tabs.some(t=>dialog.activeControl===t) && [105,106].includes(e.code))) {
-            select((page+(e.code===105 || e.shift?2:1))%3,true);
+        else if (e.ctrl && e.code===15) select(page===0?2:0,true);
+        else if (tabs.some(t=>dialog.activeControl===t) && [105,106].includes(e.code)) {
+            const index=tabs.findIndex(t=>dialog.activeControl===t);
+            tabs[(index+(e.code===105?2:1))%3].focus();
         } else if ((e.code===28 || e.code===96) &&
                    dialog.activeControl!==cancel && dialog.activeControl!==browse) {
             const tab=tabs.findIndex(t=>t===dialog.activeControl);
@@ -176,7 +180,9 @@ export function choose(shell:Shell,create:boolean) {
         return true;
     };
     // The default focus goes straight to the selected name or folder.
-    dialog.controls=[background,name,location,existing,recent,browse,accept,cancel,...tabs,template];
+    dialog.controls=[background,name,location,recent,browse,accept,cancel,...tabs,template];
     select(page,false);
-    if (dialog.showModal(shell.owner)==="ok") shell.load(root,page===0);
+    const result=dialog.showModal(shell.owner);
+    if (result==="open") open();
+    else if (result==="ok") shell.load(root,page===0);
 }

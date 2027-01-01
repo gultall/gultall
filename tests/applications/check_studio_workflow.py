@@ -185,10 +185,10 @@ def verify(guest, disk, out, appearance):
 
     run("running", "Hello, Studio!")
     screen.chord("ctrl", "o")
-    chooser("open")
-    screen.click(421, 190)
-    time.sleep(.3)
-    screen.key("ret")
+    wait("open", lambda im: dialog_active(im, (140, 112), (520, 352)))
+    # Hello.studio sorts before build/ and forms/. Double-click the manifest.
+    screen.click(206, 169)
+    screen.click(206, 169)
     workspace("reopened")
     run("rerun", "Reopened")
     data = data_snapshot(disk, out, "saved.img", guest)

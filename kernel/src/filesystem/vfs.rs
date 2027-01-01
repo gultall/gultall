@@ -192,7 +192,8 @@ pub(crate) enum AclChange<'a> {
     Merge(acl::Patch<'a>),
     #[cfg(not(feature = "qualification"))]
     TransferOwner {
-        expected: Uuid,
+        // Only the removable recovery walk may omit the prior owner.
+        expected: Option<Uuid>,
         owner: Uuid,
     },
 }
@@ -1647,6 +1648,36 @@ impl Place {
         self.with_acl(|acl| encode(acl, output))
     }
 
+    #[cfg(not(feature = "qualification"))]
+    fn check_recovery(&self, ctx: &AccessContext) -> FsResult<()> {
+        let volume = self
+            .inode()
+            .instance()
+            .volume()
+            .ok_or(FsError::Unsupported)?;
+        if !matches!(ctx, AccessContext::Authenticated(subject) if subject.active()
+            && subject.principal.grants & crate::login::ADMINISTER_DATA != 0)
+            || !volume.removable_attachment()
+            || crate::filesystem::is_primary_data(volume)
+            || crate::filesystem::is_system_root(volume)
+            || self.root
+            || !matches!(self.kind(), Kind::Directory | Kind::File)
+        {
+            return Err(FsError::AccessDenied);
+        }
+        let mut node = Some(self);
+        while let Some(place) = node {
+            if place.root {
+                break;
+            }
+            if place.is_volume_trash() || place.reserved_storage_cover() || !place.attached() {
+                return Err(FsError::AccessDenied);
+            }
+            node = place.parent.as_deref();
+        }
+        ctx.check_namespace(self, Access::Write)
+    }
+
     pub(crate) fn edit_acl(&self, ctx: &AccessContext, change: AclChange<'_>) -> FsResult<()> {
         if !self.has_native_acl() {
             return Err(FsError::Unsupported);
@@ -1656,6 +1687,10 @@ impl Place {
         }
         #[cfg(not(feature = "qualification"))]
         let transfer_owner = matches!(change, AclChange::TransferOwner { .. });
+        #[cfg(not(feature = "qualification"))]
+        let recovery = matches!(change, AclChange::TransferOwner { expected: None, .. });
+        #[cfg(feature = "qualification")]
+        let recovery = false;
         #[cfg(not(feature = "qualification"))]
         if self.root && transfer_owner {
             return Err(FsError::AccessDenied);
@@ -1700,6 +1735,12 @@ impl Place {
                 }
                 parent = directory.parent.as_deref();
             }
+            if recovery {
+                self.check_recovery(ctx)?;
+                if self.kind() == Kind::File {
+                    self.inode().require_single_link()?;
+                }
+            }
             if self.reserved_storage_cover() || self.is_volume_trash() {
                 return Err(FsError::AccessDenied);
             }
@@ -1716,7 +1757,7 @@ impl Place {
             None
         };
         let length = self.with_acl(|acl| {
-            if !matches!(ctx, AccessContext::Kernel)
+            if !recovery && !matches!(ctx, AccessContext::Kernel)
                 && !ctx.administers_files(self)
                 && !matches!(ctx, AccessContext::Authenticated(subject) if subject.active() && acl.owner == subject.principal.uuid)
             {
@@ -1725,7 +1766,7 @@ impl Place {
             let acl = match change {
                 #[cfg(not(feature = "qualification"))]
                 AclChange::TransferOwner { expected, owner } => {
-                    if acl.owner != expected {
+                    if expected.is_some_and(|id| acl.owner != id) {
                         return Err(FsError::Stale);
                     }
                     Acl { owner, ..acl }
@@ -4204,6 +4245,77 @@ impl Namespace {
         self.belongs(loc)?;
         loc.truncate(ctx, size)
     }
+    /// Postorder traversal using retained parents, never user-supplied child paths.
+    /// Each edit rechecks the route under the volume writer. Earlier edits persist
+    /// on cancellation or error. No directory guard spans an ACL transaction.
+    #[cfg(not(feature = "qualification"))]
+    pub(crate) fn reclaim_tree(
+        &self,
+        ctx: &AccessContext,
+        root: &Location,
+        confirmed: &[u8],
+        owner: Uuid,
+        live: impl Fn() -> bool,
+    ) -> FsResult<()> {
+        self.belongs(root)?;
+        if root.kind() != Kind::Directory {
+            return Err(FsError::NotDirectory);
+        }
+        root.check_recovery(ctx)?;
+        if !self
+            .resolved_native_path(root, |_| Ok(()))?
+            .cursor()
+            .equals(confirmed)
+        {
+            return Err(FsError::Stale);
+        }
+        let mut at = root.clone();
+        let mut cookie = 2;
+        loop {
+            if !live() {
+                return Err(FsError::Cancelled);
+            }
+            at.check_recovery(ctx)?;
+            if at.kind() == Kind::Directory {
+                let next = Self::directory(&at)?.successor(cookie);
+                if let Some(entry) = next {
+                    cookie = entry.cookie.load(Ordering::Relaxed);
+                    if !matches!(entry.inode().kind(), Kind::File | Kind::Directory) {
+                        continue;
+                    }
+                    let child = Self::child(&at, entry)?;
+                    if self.topology.lock()?.covering(&child).is_some() {
+                        return Err(FsError::CrossDevice);
+                    }
+                    if child.kind() == Kind::Directory {
+                        let mut ancestor = Some(&*at);
+                        while let Some(place) = ancestor {
+                            if place.identity() == child.identity() {
+                                return Err(FsError::Io);
+                            }
+                            ancestor = place.parent.as_deref();
+                        }
+                    }
+                    at = child;
+                    cookie = 2;
+                    continue;
+                }
+            }
+            at.edit_acl(
+                ctx,
+                AclChange::TransferOwner {
+                    expected: None,
+                    owner,
+                },
+            )?;
+            if at.same(root) {
+                return Ok(());
+            }
+            cookie = at.entry().cookie.load(Ordering::Relaxed);
+            at = at.parent.as_ref().ok_or(FsError::Stale)?.clone();
+        }
+    }
+
     /// Explicit cookie, one complete name. Range leaves output untouched.
     pub fn enumerate<O: Output + ?Sized>(
         &self,

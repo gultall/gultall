@@ -30,6 +30,30 @@ future children. A new file inherits its directory default. The built-in
 default grants the owner read and write and grants world read. Both receive
 metadata access. See `man acl` for rule syntax.
 
+Use `chmod 700 Hello` to give the owner full basic folder rights and clear
+world access. Named user and tag rules still apply. Use `chown alice Hello`
+to transfer a single item to an enabled local user. Neither command changes
+the children of a directory.
+
+### Recover a folder on a USB disk
+
+A fresh installation can give the same username a different UUID. Check
+the mount and account with `df` and `whoami`. For example, to reclaim
+the Hello folder for the live account on a writable secondary USB ext4 disk,
+open Terminal and run
+
+```sh
+runas Administrator chown --reclaim user /mnt/Files/Hello
+```
+
+Supply the requested login password, verify the displayed recipient and
+absolute path, then type `reclaim` and press Enter. Any other answer cancels.
+Close applications using the folder first. The command visits regular
+files and directories, skips links and special entries, and refuses multiply
+linked files. An error can leave some entries transferred. Check `acl get`
+on the folder and its contents. Permissions and quarantine stay in effect.
+Do not run untrusted project code just because you now own its files.
+
 Use `/data/shared` to create directories for sharing. On a secondary volume,
 owner and tag UUIDs determine access across installations. The optional
 virtio-fs export uses the host server's access for its mapped guest identity.

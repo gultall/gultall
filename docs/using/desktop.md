@@ -175,7 +175,9 @@ If the original window was minimized, click its task button to see a new tab.
 Open **File Manager** from Menu → Programs or search. Double-click folders
 to browse in the current window, or choose **New Window** to browse in
 parallel. Right-click an item to transfer it, inspect Properties, or
-choose an application with **Open With**. Properties shows ownership and
+choose an application with **Open With**. Properties remains available when folder actions cannot be read. See
+[recovering a USB folder](shell.md#recover-a-folder-on-a-usb-disk) for a folder
+owned by an account from another installation. Properties shows ownership and
 edits ACLs, including per-tag rules and folder defaults. Folders can also
 declare actions such as viewing an album. See the
 [Folder Actions guide](folder-actions.md).

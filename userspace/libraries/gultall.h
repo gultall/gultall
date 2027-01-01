@@ -1255,7 +1255,8 @@ _Static_assert(sizeof(gultall_fs_metadata_v2) == 40 && sizeof(gultall_fs_entry_v
  * path and policy must be readable. */
 typedef struct { gultall_fs_open_desc base; uint64_t authority, policy, policy_bytes; } gultall_fs_open_acl_desc;
 enum { GULTALL_ACL_INSPECT = 1, GULTALL_ACL_SET_ACCESS, GULTALL_ACL_SET_DEFAULT_FILE,
-       GULTALL_ACL_SET_DEFAULT_DIRECTORY, GULTALL_ACL_EDIT_ACCESS, GULTALL_ACL_TRANSFER_OWNER };
+       GULTALL_ACL_SET_DEFAULT_DIRECTORY, GULTALL_ACL_EDIT_ACCESS, GULTALL_ACL_TRANSFER_OWNER,
+       GULTALL_ACL_RECLAIM_TREE };
 enum { GULTALL_ACL_NOFOLLOW = 1, GULTALL_ACL_HANDLE = 2,
        GULTALL_ACL_TYPED = 4,
        GULTALL_ACL_OWNER_NAME_MAX = 32,
@@ -1275,6 +1276,9 @@ enum { GULTALL_ACL_NOFOLLOW = 1, GULTALL_ACL_HANDLE = 2,
  * mask and zero allow and deny to remove a principal. Edits return zero on success.
  * TRANSFER_OWNER requires ACL_HANDLE. Its input is a 16-byte expected owner
  * UUID followed by a 1–32 byte canonical name of an enabled ordinary account.
+ * RECLAIM_TREE takes name, NUL, confirmed absolute path on a directory handle.
+ * Administrator only,
+ * secondary USB ext4 only. Earlier transfers persist on failure.
  * The transfer preserves permission masks, principal rules and directory defaults.
  * Inputs must stay readable and inspection output must stay resident and
  * writable through return. See call 55 in docs/architecture/syscalls.md for path, handle,

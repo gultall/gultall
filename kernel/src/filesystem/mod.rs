@@ -2250,9 +2250,9 @@ fn acl_control(t: &Task, ctx: &Context, access: &AccessContext, address: u64) ->
         descriptor(t, address, NOFOLLOW | HANDLE | TYPED)?;
     let typed = flags & TYPED != 0;
     let flags = flags & !TYPED;
-    if !matches!(operation, 1..=6)
+    if !matches!(operation, 1..=7)
         || flags == (NOFOLLOW | HANDLE)
-        || operation == 6 && (flags != HANDLE || typed)
+        || operation >= 6 && (flags != HANDLE || typed)
     {
         return Err(-22);
     }
@@ -2287,7 +2287,7 @@ fn acl_control(t: &Task, ctx: &Context, access: &AccessContext, address: u64) ->
             .expect("pinned ACL output");
         return Ok(written as u64);
     }
-    if operation == 6 {
+    if operation >= 6 {
         #[cfg(feature = "qualification")]
         return Err(-95);
         #[cfg(not(feature = "qualification"))]
@@ -2297,6 +2297,25 @@ fn acl_control(t: &Task, ctx: &Context, access: &AccessContext, address: u64) ->
             let AccessContext::Authenticated(subject) = access else {
                 return Err(-13);
             };
+            if operation == 7 {
+                if !subject.active()
+                    || subject.principal.grants & crate::login::ADMINISTER_DATA == 0
+                {
+                    return Err(-13);
+                }
+                let input = policy_input(t, buffer, bytes)?;
+                let mut parts = input.as_slice().splitn(2, |byte| *byte == 0);
+                let name = parts.next().ok_or(-22)?;
+                let path = parts.next().ok_or(-22)?;
+                if !ordinary_name(name) || !path.starts_with(b"/") {
+                    return Err(-22);
+                }
+                let target = crate::login::pin_account_target(t, &subject.session, name)?;
+                ctx.namespace
+                    .reclaim_tree(access, &selected, path, target.uuid, || live(t).is_ok())
+                    .map_err(errno)?;
+                return Ok(0);
+            }
             let mut input = [0; 16 + NAME_BYTES];
             let bytes = usize::try_from(bytes).map_err(|_| -22)?;
             let input = input
@@ -2315,7 +2334,7 @@ fn acl_control(t: &Task, ctx: &Context, access: &AccessContext, address: u64) ->
                 .edit_acl(
                     access,
                     AclChange::TransferOwner {
-                        expected: expected.try_into().unwrap(),
+                        expected: Some(expected.try_into().unwrap()),
                         owner: target.uuid,
                     },
                 )

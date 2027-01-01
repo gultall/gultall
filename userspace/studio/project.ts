@@ -220,7 +220,7 @@ export function newManifest(name: string): string {
     return (name.startsWith(".") ? "project" : name) + ".studio";
 }
 
-function isManifest(path: string): boolean {
+export function isManifest(path: string): boolean {
     return path === "project.json" || (!path.includes("/") && !path.startsWith(".") && /\.studio$/i.test(path));
 }
 

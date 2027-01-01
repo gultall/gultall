@@ -4409,6 +4409,25 @@ previous owner is evaluated under the ordinary ACL rules, and children
 retain their existing owners and ACLs. Existing home boundaries still apply.
 Ext4 persists the change in the native ACL journal transaction.
 
+Operation 7 (`ACL_RECLAIM_TREE`) requires `ACL_HANDLE` alone and a directory
+handle. The input is the enabled ordinary account name, a NUL separator,
+and the exact visible absolute path without a terminator, together at most
+`ACL_MAX_BYTES`. The kernel checks the active Administrator file grant and
+matches the supplied path against the retained route before starting.
+The `chown --reclaim` client displays both values and requires interactive
+confirmation. The kernel independently enforces authority for every edit.
+
+Recovery is restricted to writable secondary USB ext4 folders. Volume roots,
+system and primary data volumes, reserved paths and cross-mount traversal
+are excluded. A postorder walk uses retained memberships, skips symlinks
+and special entries, and rejects multiply linked regular files. The selected
+account stays pinned. Each edit rechecks attachment and authority under the
+volume namespace writer. No directory guard spans the individual transactions.
+Concurrent changes may interrupt traversal or leave new entries unvisited.
+Failure or cancellation leaves earlier ownership changes in place. No ACL
+mask, named rule, directory default or quarantine mark is cleared.
+Both ownership operations return zero on success.
+
 The native value has version byte 1 (tag-only) or 2 (contains user rules), a directory byte (0 or 1), two reserved
 zero bytes, the 16-byte owner UUID and the access policy. Directory values
 then carry their default file followed by default directory policy. A policy

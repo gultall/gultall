@@ -409,10 +409,28 @@ static JSValue list_directory(JSContext *ctx, const char *path) {
             result = failure(ctx, -EOVERFLOW);
             break;
         }
-        struct stat st;
-        if (fstatat(dirfd(dir), name, &st, 0) < 0)
-            continue;
+        /* The hosted stat adapter supports absolute paths and AT_FDCWD,
+         * not a relative path against dirfd. Enumeration already gives the
+         * native kind. Follow links only for display, then recheck on Open. */
+        bool folder = entry->d_type == DT_DIR;
         size_t length = strlen(name);
+        if (entry->d_type == DT_LNK || entry->d_type == DT_UNKNOWN) {
+            size_t base = strlen(path);
+            char *full = js_malloc(ctx, base + length + 2);
+            if (!full) {
+                JS_FreeValue(ctx, result);
+                result = JS_EXCEPTION;
+                break;
+            }
+            memcpy(full, path, base);
+            full[base] = '/';
+            memcpy(full + base + 1, name, length + 1);
+            struct stat st;
+            int status = stat(full, &st);
+            js_free(ctx, full);
+            if (status < 0) continue;
+            folder = S_ISDIR(st.st_mode);
+        }
         char *item = js_malloc(ctx, length + 1);
         if (!item) {
             JS_FreeValue(ctx, result);
@@ -420,7 +438,7 @@ static JSValue list_directory(JSContext *ctx, const char *path) {
             break;
         }
         memcpy(item, name, length);
-        if (S_ISDIR(st.st_mode))
+        if (folder)
             item[length++] = '/';
         JSValue value = JS_NewStringLen(ctx, item, length);
         js_free(ctx, item);

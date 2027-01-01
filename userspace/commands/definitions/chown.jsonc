@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "default": "chown",
+  "commands": [
+    {
+      "id": "chown",
+      "kind": "program",
+      "parser": "documentation-only",
+      "summary": "Transfer ownership to a local account",
+      "arguments": [
+        {
+          "id": "user",
+          "metavar": "USER",
+          "summary": "user",
+          "type": "string",
+          "min": 1,
+          "max": 1
+        },
+        {
+          "id": "path",
+          "metavar": "PATH",
+          "summary": "path",
+          "type": "string",
+          "min": 1,
+          "max": null
+        }
+      ],
+      "options": [
+        {
+          "id": "reclaim",
+          "long": "reclaim",
+          "type": "flag",
+          "summary": "Confirm recovery of one USB ext4 folder tree as Administrator"
+        }
+      ],
+      "prose": [
+        {
+          "heading": "DESCRIPTION",
+          "path": "chown.md"
+        }
+      ]
+    }
+  ]
+}
