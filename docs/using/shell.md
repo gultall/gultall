@@ -50,9 +50,10 @@ the Hello folder for the live account on a writable secondary USB ext4 disk,
 open Terminal and run
 
 ```sh
-runas Administrator chown --reclaim user /mnt/Files/Hello
+runas Administrator chown -R user /mnt/Files/Hello
 ```
 
+The long option is `--recurse`. The older `--reclaim` spelling still works.
 Supply the requested login password, verify the displayed recipient and
 absolute path, then type `reclaim` and press Enter. Any other answer cancels.
 Close applications using the folder first. The command visits regular

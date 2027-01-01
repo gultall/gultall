@@ -4421,7 +4421,7 @@ handle. The input is the enabled ordinary account name, a NUL separator,
 and the exact visible absolute path without a terminator, together at most
 `ACL_MAX_BYTES`. The kernel checks the active Administrator file grant and
 matches the supplied path against the retained route before starting.
-The `chown --reclaim` client displays both values and requires interactive
+The `chown -R` client displays both values and requires interactive
 confirmation. The kernel independently enforces authority for every edit.
 
 Recovery is restricted to writable secondary USB ext4 folders. Volume roots,

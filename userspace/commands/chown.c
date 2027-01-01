@@ -74,10 +74,11 @@ static int64_t transfer(const char *path, const char *name, bool recovery) {
 
 int payload_main(const gultall_startup *s) {
     const char **args = (void *)s->argv;
-    bool recovery = s->argc > 1 && user_equal(args[1], "--reclaim");
+    bool recovery = s->argc > 1 && (user_equal(args[1], "-R") ||
+        user_equal(args[1], "--recurse") || user_equal(args[1], "--reclaim"));
     int64_t first = recovery ? 2 : operands(s->argc, args);
     if (first < 0 || (uint64_t)first + 1 >= s->argc || (recovery && s->argc != 4))
-        return usage("chown [--] USER PATH... | chown --reclaim USER /mnt/VOLUME/FOLDER");
+        return usage("chown [--] USER PATH... | chown -R|--recurse USER /mnt/VOLUME/FOLDER");
     const char *name = args[first];
     if (!*name || user_strlen(name) > GULTALL_ACL_OWNER_NAME_MAX) return usage("chown USER PATH...");
     for (const unsigned char *p = (const unsigned char *)name; *p; ++p)
@@ -85,7 +86,7 @@ int payload_main(const gultall_startup *s) {
     if (recovery) {
         gultall_login_desc self = {.size = sizeof self, .version = 1, .operation = GULTALL_LOGIN_SELF_ACCOUNT};
         if (gultall_login_control(&self) != GULTALL_LOGIN_ADMINISTRATOR_ACCOUNT)
-            return error("chown", "use runas Administrator chown --reclaim", -13);
+            return error("chown", "use runas Administrator chown -R", -13);
     }
     int status = 0;
     for (uint64_t i = first + 1; i < s->argc; ++i) {

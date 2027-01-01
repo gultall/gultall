@@ -7,8 +7,9 @@ Use `runas Administrator chown user /mnt/Files/notes.txt` to assign a
 file to user. Only Administrator can name itself as the new owner.
 Read-only volumes, mount roots and protected namespaces remain excluded.
 
-To reclaim a folder left by another installation on writable USB ext4 media,
-use `runas Administrator chown --reclaim user /mnt/Files/Hello`. Substitute
+The options `-R` and `--recurse` are equivalent. The older `--reclaim` spelling
+also works. To reclaim a folder left by another installation on writable USB ext4 media,
+use `runas Administrator chown -R user /mnt/Files/Hello`. Substitute
 the recipient and the absolute folder path. Check both before typing
 `reclaim` and pressing Enter in Terminal. Use the exact path without a
 trailing slash. Recovery excludes mount roots, system and primary data

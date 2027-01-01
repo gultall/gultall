@@ -49,7 +49,9 @@ def verify(image, out):
     shutil.copyfile(image, disk)
     folder = '/mnt/Files/Hello'
     source = folder + '/forms/main.ts'
-    reclaim = 'runas Administrator chown --reclaim user ' + folder
+    def recursive(flag):
+        return f'runas Administrator chown {flag} user {folder}'
+
     with boot(out, 'reclaim', disk, 'tcg', direct=True, other=media(out)) as guest:
         _, screen = terminal(guest, layout(disk).parts[2].identity, hub=False)
         guest.wait('mountd: mounted /mnt/Files read-write')
@@ -76,7 +78,7 @@ def verify(image, out):
         expect('private')
         command(guest, f'chown user {folder} || write ~/denied yes')
         expect('denied')
-        command(guest, reclaim + ' || write ~/cancel yes')
+        command(guest, recursive('--recurse') + ' || write ~/cancel yes')
         guest.wait('init: trusted runas prompt ready')
         command(guest, 'password')
         time.sleep(2)
@@ -85,7 +87,7 @@ def verify(image, out):
         expect('cancel')
         command(guest, f'cat {source} || write ~/still-private yes')
         expect('still-private')
-        command(guest, reclaim + ' && write ~/done yes')
+        command(guest, recursive('-R') + ' && write ~/done yes')
         time.sleep(1.5)
         command(guest, 'reclaim')
         expect('done')
