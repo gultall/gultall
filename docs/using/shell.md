@@ -35,8 +35,9 @@ world access. Named user and tag rules still apply. Use `chown alice Hello`
 to transfer a single item to an enabled local user. Neither command changes
 the children of a directory.
 
-Administrator can transfer a named file or folder even when its parent is
-private. For example, `runas Administrator chown user /mnt/Files/notes.txt`
+Administrator can change the permissions or ownership of a named item
+even when its parent is private. Use `runas Administrator chmod 700 /mnt/Files/Hello`
+to change the folder permissions without changing its owner. For example, `runas Administrator chown user /mnt/Files/notes.txt`
 assigns the file to user. To take ownership as Administrator, use
 `runas Administrator chown Administrator /mnt/Files/notes.txt`.
 Only Administrator can assign ownership to itself. Mount roots, protected
@@ -54,9 +55,9 @@ runas Administrator chown -R user /mnt/Files/Hello
 ```
 
 The long option is `--recurse`. The older `--reclaim` spelling still works.
-Supply the requested login password, verify the displayed recipient and
-absolute path, then type `reclaim` and press Enter. Any other answer cancels.
-Close applications using the folder first. The command visits regular
+Check the recipient and absolute paths before running the command.
+A trailing slash on a directory is fine. Once Administrator credentials
+are accepted, the changes start immediately. The command visits regular
 files and directories, skips links and special entries, and refuses multiply
 linked files. An error can leave some entries transferred. Check `acl get`
 on the folder and its contents. Permissions and quarantine stay in effect.

@@ -22,9 +22,9 @@ This refines M32's disabled-account rule specifically for the built-in Administr
 Administrator has a reserved identity and a reproducible set of grants. Give the built-in account machine-wide file administration on the installed data volume, including traversal of private homes and creation, replacement and removal of entries under service and machine directories. Check the relevant grant at the filesystem operation, including through public aliases such as /usr/local. Another principal with the same grant receives the same file authority. The owner's ordinary processes continue to use their existing ACLs and account-management grants.
 
 The protected account database, launch policy and audit store require service-mediated changes, including protection against replacement through their parent directories. This qualifies the broad data-volume access described in the filesystem layout. The file grant includes persistent service definitions and overrides under `/data/etc/init`. At boot init validates the effective definitions and starts services with the grants their configuration permits. Keep init's runtime service creation, system-root remount, raw-device access and M58a maintenance admission separately authorized. On writable native secondary volumes Administrator can search private
-directories by name, inspect metadata and transfer a selected item.
-The grant leaves directory listing, file contents, execution and ordinary
-ACL edits subject to stored permissions. Administrator can
+directories by name, inspect metadata, edit owner and world permission masks
+and transfer ownership. Directory listing, file contents, execution and
+named ACL rules remain subject to stored permissions. Administrator can
 explicitly [recover a selected USB ext4 folder](../using/shell.md#recover-a-folder-on-a-usb-disk).
 Single-item transfers use ACL operation 6 and recursive recovery uses operation 7. Protected launch checks account for both direct and potential ownership. [Filesystem layout](../architecture/filesystem-layout.md) · M37a scope
 

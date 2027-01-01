@@ -31,7 +31,7 @@
           "short": "R",
           "long": "recurse",
           "type": "flag",
-          "summary": "Confirm recovery of one USB ext4 folder tree as Administrator"
+          "summary": "Transfer USB ext4 trees as Administrator"
         },
         {
           "id": "reclaim",

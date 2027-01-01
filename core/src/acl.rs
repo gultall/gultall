@@ -250,6 +250,11 @@ impl<'a> Patch<'a> {
         })
     }
 
+    /// A chmod-style change leaves all named principals alone.
+    pub fn masks_only(&self) -> bool {
+        self.rules.is_empty()
+    }
+
     /// Whether this patch addresses any users, including removals.
     pub fn has_users(&self) -> bool {
         self.rules

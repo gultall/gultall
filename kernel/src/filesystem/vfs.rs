@@ -1602,6 +1602,17 @@ impl Place {
         subject: Option<&crate::login::Subject>,
         apply: impl FnOnce(Acl<'_>) -> FsResult<T>,
     ) -> FsResult<T> {
+        self.with_fallback_owner(
+            || Ok(self.linux_owner(subject).unwrap_or(acl::SYSTEM)),
+            apply,
+        )
+    }
+
+    fn with_fallback_owner<T>(
+        &self,
+        owner: impl FnOnce() -> FsResult<Uuid>,
+        apply: impl FnOnce(Acl<'_>) -> FsResult<T>,
+    ) -> FsResult<T> {
         self.inode().with_acl(|acl| {
             if let Some(acl) = acl {
                 return apply(acl);
@@ -1622,7 +1633,7 @@ impl Place {
                 Policy::DEFAULT_FILE
             };
             apply(Acl {
-                owner: self.linux_owner(subject).unwrap_or(acl::SYSTEM),
+                owner: owner()?,
                 access,
                 defaults: directory.then_some(Defaults::BUILTIN),
             })
@@ -1721,8 +1732,14 @@ impl Place {
         let recovery = matches!(change, AclChange::TransferOwner { expected: None, .. });
         #[cfg(feature = "qualification")]
         let transfer_owner = false;
+        let masks_only = matches!(&change, AclChange::Merge(patch) if patch.masks_only());
         #[cfg(not(feature = "qualification"))]
-        if self.root && transfer_owner {
+        let admin_masks =
+            masks_only && ctx.administers_ownership(self) && !ctx.administers_files(self);
+        #[cfg(feature = "qualification")]
+        let admin_masks = false;
+        let check_route = transfer_owner || admin_masks;
+        if self.root && check_route {
             return Err(FsError::AccessDenied);
         }
         let _writer = match self.inode().instance().volume() {
@@ -1730,7 +1747,7 @@ impl Place {
             None => None,
         };
         #[cfg(not(feature = "qualification"))]
-        let _parent = if transfer_owner && !self.disk_backed() {
+        let _parent = if check_route && !self.disk_backed() {
             self.parent
                 .as_ref()
                 .map(|parent| parent.inode().directory())
@@ -1754,8 +1771,8 @@ impl Place {
             return Err(FsError::NotFound);
         }
         #[cfg(not(feature = "qualification"))]
-        if transfer_owner {
-            // The displayed path may have moved with a directory while its
+        if check_route {
+            // The selected path may have moved with a directory while its
             // own membership stayed attached. Require the retained route
             // so the writer checks authority on the current namespace.
             let mut parent = self.parent.as_deref();
@@ -1786,8 +1803,30 @@ impl Place {
         } else {
             None
         };
-        let length = self.with_acl(|acl| {
-            let administers = if transfer_owner {
+        // A mode-only edit can be the first native ACL on Linux media.
+        // Preserve the matching login even when runas changed the effective
+        // principal. Never silently replace an unmapped user with SYSTEM.
+        let fallback = || {
+            if let (AccessContext::Authenticated(subject), Some((uid, _))) =
+                (ctx, self.inode().linux_identity())
+                && masks_only
+                && uid >= gultall_core::account::FIRST_ORDINARY_ID
+            {
+                if let Some(owner) = self.linux_owner(Some(subject)) {
+                    return Ok(owner);
+                }
+                return subject
+                    .session
+                    .principal
+                    .as_ref()
+                    .filter(|login| admin_masks && login.account == uid)
+                    .map(|login| login.uuid)
+                    .ok_or(FsError::AccessDenied);
+            }
+            Ok(acl::SYSTEM)
+        };
+        let length = self.with_fallback_owner(fallback, |acl| {
+            let administers = if check_route {
                 ctx.administers_ownership(self)
             } else {
                 ctx.administers_files(self)
@@ -4288,19 +4327,16 @@ impl Namespace {
         &self,
         ctx: &AccessContext,
         root: &Location,
-        confirmed: &[u8],
+        requested: &[u8],
         owner: Uuid,
         live: impl Fn() -> bool,
     ) -> FsResult<()> {
         self.belongs(root)?;
-        if root.kind() != Kind::Directory {
-            return Err(FsError::NotDirectory);
-        }
         root.check_recovery(ctx)?;
         if !self
             .resolved_native_path(root, |_| Ok(()))?
             .cursor()
-            .equals(confirmed)
+            .equals(requested)
         {
             return Err(FsError::Stale);
         }

@@ -225,7 +225,7 @@ pre-publication placement and extreme saved dimensions.
 Run `PYTHONPATH=.:tools python3 tests/storage/check_reclaim.py build/gultall-system.img build/reclaim-usb`
 with a fresh output directory. This boots a disposable image in QEMU TCG,
 attaches USB ext4 media with a UID 1000 private root and a foreign project, opens Properties,
-cancels and then confirms Administrator recovery, and checks sibling isolation,
+tests Administrator chmod and recursive chown with shell-completed paths, sibling isolation,
 single-file ownership transfers, permission edits and primary data rejection.
 
 ### App Studio packages and debugging

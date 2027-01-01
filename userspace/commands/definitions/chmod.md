@@ -5,3 +5,5 @@ Gultall uses owner and world masks. The middle digit must be zero or
 equal to the last. The owner keeps metadata access. World receives metadata
 access for a nonzero last digit. The command follows links and preserves
 named user and tag rules and directory defaults. See `man acl` for finer control.
+Administrator can change these permissions on a private file or directory
+on a writable native volume without first taking ownership.

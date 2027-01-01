@@ -4402,7 +4402,8 @@ the operation. Administrator may also name itself, using its pinned active
 principal even when direct sign-in is disabled. Other callers cannot name
 Administrator as a recipient. On writable native secondary volumes and ramfs,
 the active data administration grant permits directory search, metadata
-inspection and single-item transfers. It grants no general enumeration,
+inspection, single-item transfers and operation 5 patches that change only
+owner and world masks on eligible items. It grants no general enumeration,
 data access, execution or ACL replacement. The system volume still requires
 system file authority and a writable mount.
 An active inode owner or an active Administrator with file
@@ -4417,14 +4418,14 @@ retain their existing owners and ACLs. Existing home boundaries still apply.
 Ext4 persists the change in the native ACL journal transaction.
 
 Operation 7 (`ACL_RECLAIM_TREE`) requires `ACL_HANDLE` alone and a directory
-handle. The input is the enabled ordinary account name, a NUL separator,
+or regular file handle. The input is a recipient name as in operation 6, a NUL separator,
 and the exact visible absolute path without a terminator, together at most
 `ACL_MAX_BYTES`. The kernel checks the active Administrator file grant and
 matches the supplied path against the retained route before starting.
-The `chown -R` client displays both values and requires interactive
-confirmation. The kernel independently enforces authority for every edit.
+The `chown -R` client strips trailing directory separators and submits the
+operation directly. The kernel enforces authority for every edit.
 
-Recovery is restricted to writable secondary USB ext4 folders. Volume roots,
+Recursion is restricted to writable secondary USB ext4 media. Volume roots,
 system and primary data volumes, reserved paths and cross-mount traversal
 are excluded. A postorder walk uses retained memberships, skips symlinks
 and special entries, and rejects multiply linked regular files. The selected

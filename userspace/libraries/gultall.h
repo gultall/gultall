@@ -1277,9 +1277,8 @@ enum { GULTALL_ACL_NOFOLLOW = 1, GULTALL_ACL_HANDLE = 2,
  * TRANSFER_OWNER requires ACL_HANDLE. Its input is a 16-byte expected owner
  * UUID followed by a 1–32 byte canonical name of an enabled ordinary account.
  * Administrator may also name itself.
- * RECLAIM_TREE takes name, NUL, confirmed absolute path on a directory handle.
- * Administrator only,
- * secondary USB ext4 only. Earlier transfers persist on failure.
+ * RECLAIM_TREE takes a recipient as above, NUL, exact absolute path on a
+ * directory or regular file handle. Administrator only on secondary USB ext4. Earlier transfers persist on failure.
  * The transfer preserves permission masks, principal rules and directory defaults.
  * Inputs must stay readable and inspection output must stay resident and
  * writable through return. See call 55 in docs/architecture/syscalls.md for path, handle,
