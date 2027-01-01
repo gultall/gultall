@@ -68,7 +68,8 @@ export class SourceEditor extends Memo {
         this.onPointerDown=e=>{
             if (this.toggleBreakpoint && e.code===272 && e.x<this.gutter) {
                 const line=this.topLine+Math.floor((e.y-2)/this.row);
-                if (e.y>=2 && line<this.rowsForSource().length) this.toggleBreakpoint(line);
+                if (e.y>=2 && line<this.topLine+this.rows && line<this.rowsForSource().length)
+                    this.toggleBreakpoint(line);
                 return;
             }
             down?.(e);

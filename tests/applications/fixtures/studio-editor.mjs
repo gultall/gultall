@@ -76,6 +76,15 @@ for (const cell of [8,10]) {
     editor.select(0,0);
     paint();
 }
+// A partial row below the painted gutter must not toggle an off-screen line.
+const short=new SourceEditor(3,0,0,500,59);
+short.text="first\nsecond\nthird";
+let hit;
+short.toggleBreakpoint=line=>{hit=line;};
+short.onPointerDown({code:272,x:6,y:54});
+check(hit===undefined);
+short.onPointerDown({code:272,x:6,y:28});
+check(hit===1);
 const output=new Output(2,0,0,180,80);
 output.invalidate=()=>{};
 let jumped;
