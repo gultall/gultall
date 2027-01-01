@@ -38,23 +38,22 @@ export function chrome(shell:Shell):Chrome {
         {text:"Run",items:[run,command("trust","Project Trust"),
                             command("preview","Preview Component",undefined,ctrl(25,"Ctrl+Shift+P",true)),
             command("plain","Run Without Debugging",undefined,ctrl(63,"Ctrl+F5")),
-            command("stop","Stop",undefined,{code:63,shift:true,label:"Shift+F5"}),
-            command("pause","Pause",undefined,ctrl(119,"Ctrl+Break")),
+            command("stop","Stop",icon.stop,{code:63,shift:true,label:"Shift+F5"}),
+            command("pause","Pause",icon.pause,ctrl(119,"Ctrl+Break")),
             command("breakpoint","Toggle Breakpoint",undefined,{code:67,label:"F9"}),
-            command("over","Step Over",undefined,{code:68,label:"F10"}),
-            command("into","Step Into",undefined,{code:87,label:"F11"}),
-            command("out","Step Out",undefined,{code:87,shift:true,label:"Shift+F11"}),
+            command("over","Step Over",icon.stepOver,{code:68,label:"F10"}),
+            command("into","Step Into",icon.stepInto,{code:87,label:"F11"}),
+            command("out","Step Out",icon.stepOut,{code:87,shift:true,label:"Shift+F11"}),
             command("immediate","Immediate (Ctrl+G)")]},
     ]);
     // Keep the Run menu and its shortcuts independent of toolbar visibility.
     function tool(key:Command) {
         const action=commands.get(key)!;
-        return new Action({text:action.text,shortcut:action.shortcut,
+        return new Action({text:action.text,icon:action.icon,shortcut:action.shortcut,
             available:()=>action.enabled,execute:()=>action.execute()});
     }
     const launch=tool("run"),stop=tool("stop"),pause=tool("pause");
     const resume=tool("run"),steps=[tool("over"),tool("into"),tool("out")];
-    launch.icon=icon.run;
     resume.text="Continue";
     const toolbar=new ToolBar(101,0,24,1,33,[create,open,save,all,cut,copy,paste,undo,redo,
                                              launch,stop,pause,resume,...steps,code,design,form,unit]);

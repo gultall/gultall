@@ -14,6 +14,7 @@ export const SystemIcons=Object.freeze({
     generic:0,cut:1,copy:2,paste:3,folder:4,new:5,save:6,trash:7,exit:8,
     information:9,settings:10,undo:11,pointer:12,textBox:13,button:14,form:15,
     module:16,viewCode:17,viewDesigner:18,run:19,redo:20,saveAll:21,
+    stop:22,pause:23,stepOver:24,stepInto:25,stepOut:26,
 });
 export type SystemIcon=typeof SystemIcons[keyof typeof SystemIcons];
 

@@ -28,12 +28,17 @@ pub enum MenuIcon<'a> {
     Run,
     Redo,
     SaveAll,
+    Stop,
+    Pause,
+    StepOver,
+    StepInto,
+    StepOut,
     Custom(&'a [u8; ART_BYTES]),
 }
 
 impl MenuIcon<'_> {
     // Stable IDs shared by hosted C forms and tray messages.
-    const STANDARD: [Self; 22] = [
+    const STANDARD: [Self; 27] = [
         Self::Generic,
         Self::Cut,
         Self::Copy,
@@ -56,6 +61,11 @@ impl MenuIcon<'_> {
         Self::Run,
         Self::Redo,
         Self::SaveAll,
+        Self::Stop,
+        Self::Pause,
+        Self::StepOver,
+        Self::StepInto,
+        Self::StepOut,
     ];
     pub fn standard(id: u8) -> Option<Self> {
         Self::STANDARD.get(id as usize).copied()
@@ -244,6 +254,35 @@ pub fn draw(icon: MenuIcon<'_>, enabled: bool, mut r: impl FnMut(usize, usize, u
                 r(2, 12 - n, n * 2 + 1, 1, run);
             }
         }
+        MenuIcon::Stop => {
+            r(1, 1, 12, 12, if enabled { 0xff6068 } else { 0x8493a5 });
+        }
+        MenuIcon::Pause => {
+            for x in [2, 9] {
+                r(x, 1, 3, 12, gold);
+            }
+        }
+        MenuIcon::StepOver => {
+            // Arc over the current statement.
+            r(5, 10, 4, 4, gold);
+            r(0, 5, 2, 3, blue);
+            r(1, 3, 2, 3, blue);
+            r(2, 2, 2, 2, blue);
+            r(4, 1, 5, 2, blue);
+            r(9, 2, 2, 2, blue);
+            r(10, 3, 2, 3, blue);
+            for i in 0..3 {
+                r(8 + i, 5 + i, 6 - 2 * i, 1, blue);
+            }
+        }
+        MenuIcon::StepInto | MenuIcon::StepOut => {
+            let into = icon == MenuIcon::StepInto;
+            r(5, if into { 10 } else { 0 }, 4, 4, gold);
+            r(6, if into { 0 } else { 7 }, 2, 7, blue);
+            for i in 0..4 {
+                r(3 + i, if into { 5 + i } else { 8 - i }, 8 - 2 * i, 1, blue);
+            }
+        }
         MenuIcon::Redo => {
             for i in 0..5 {
                 r(11 - i, 6 - i, 2, 1, blue);
@@ -292,6 +331,8 @@ fn custom_art_is_bounded_masked_and_dimmed() {
 fn standard_icons_preserve_ids_clip_and_dim() {
     assert_eq!(MenuIcon::Undo.standard_id(), Some(11));
     assert_eq!(MenuIcon::Pointer.standard_id(), Some(12));
+    assert_eq!(MenuIcon::SaveAll.standard_id(), Some(21));
+    assert_eq!(MenuIcon::StepOut.standard_id(), Some(26));
     fn raster(icon: MenuIcon<'_>, enabled: bool) -> [[u32; 14]; 14] {
         let mut pixels = [[0; 14]; 14];
         draw(icon, enabled, |x, y, w, h, color| {

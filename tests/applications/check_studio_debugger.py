@@ -67,7 +67,17 @@ def verify(guest, disk, out):
     expect("method", lambda im: pixel(im, 550, 175) == amber and not visible("865411")(im))
     # Both std streams emit a long line. The breakpoint message is short.
     expect("streams", lambda im: sum(ink(im, y, 320, 390) for y in (432, 452, 472)) == 2)
-    screen.click(360, 73)  # Continue
+    # Stop, Continue, Step Over, Into and Out occupy consecutive 30px slots.
+    def toolbar_icons(im):
+        def has(slot, color):
+            left = 284 + slot * 30
+            return any(pixel(im, x, y) == bytes.fromhex(color)
+                       for x in range(left, left + 28) for y in range(62, 86))
+        return (has(0, "ff6068") and has(1, "52d494")
+                and all(has(i, "70baff") and has(i, "f1bf66") for i in (2, 3, 4)))
+
+    expect("debug-icons", toolbar_icons)
+    screen.click(328, 73)  # Continue
     expect("paused", lambda im: pixel(im, 550, 215) == amber and not visible("865411")(im))
     screen.key("home")
     screen.key("ret")
@@ -79,7 +89,7 @@ def verify(guest, disk, out):
     type_text(guest, "count=5\n")
     time.sleep(.8)
     guest.capture("mutation", display=1)
-    screen.click(440, 73)  # Step Over
+    screen.click(358, 73)  # Step Over
     time.sleep(1)
     expect("step", lambda im: pixel(im, 156, 377) == amber and not ink(im, 452, 140, 205))
     screen.key("f5")
