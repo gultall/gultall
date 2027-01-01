@@ -1276,6 +1276,7 @@ enum { GULTALL_ACL_NOFOLLOW = 1, GULTALL_ACL_HANDLE = 2,
  * mask and zero allow and deny to remove a principal. Edits return zero on success.
  * TRANSFER_OWNER requires ACL_HANDLE. Its input is a 16-byte expected owner
  * UUID followed by a 1–32 byte canonical name of an enabled ordinary account.
+ * Administrator may also name itself.
  * RECLAIM_TREE takes name, NUL, confirmed absolute path on a directory handle.
  * Administrator only,
  * secondary USB ext4 only. Earlier transfers persist on failure.

@@ -35,6 +35,13 @@ world access. Named user and tag rules still apply. Use `chown alice Hello`
 to transfer a single item to an enabled local user. Neither command changes
 the children of a directory.
 
+Administrator can transfer a named file or folder even when its parent is
+private. For example, `runas Administrator chown user /mnt/Files/notes.txt`
+assigns the file to user. To take ownership as Administrator, use
+`runas Administrator chown Administrator /mnt/Files/notes.txt`.
+Only Administrator can assign ownership to itself. Mount roots, protected
+records and read-only volumes remain excluded.
+
 ### Recover a folder on a USB disk
 
 A fresh installation can give the same username a different UUID. Check

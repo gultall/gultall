@@ -4398,7 +4398,14 @@ Operation 6 (`ACL_TRANSFER_OWNER`) requires `ACL_HANDLE` alone. The input begins
 with the expected 16-byte owner UUID followed by 1 to 32 bytes of canonical
 account name without a terminator. The enabled ordinary local account is
 resolved in the protected account store and pinned against retirement during
-the operation. An active inode owner or an active Administrator with file
+the operation. Administrator may also name itself, using its pinned active
+principal even when direct sign-in is disabled. Other callers cannot name
+Administrator as a recipient. On writable native secondary volumes and ramfs,
+the active data administration grant permits directory search, metadata
+inspection and single-item transfers. It grants no general enumeration,
+data access, execution or ACL replacement. The system volume still requires
+system file authority and a writable mount.
+An active inode owner or an active Administrator with file
 administration authority for the selected volume may transfer a reachable
 inode. The handle identifies the selected inode and requires no particular
 byte rights. Ext4 and ramfs use the same update ordering as ACL edits and

@@ -2325,10 +2325,22 @@ fn acl_control(t: &Task, ctx: &Context, access: &AccessContext, address: u64) ->
             // SAFETY: the private staging buffer is bounded and exclusively owned.
             unsafe { t.space.copy_user(buffer, input) }.map_err(copy_error)?;
             let (expected, name) = input.split_at(16);
-            if !ordinary_name(name) {
-                return Err(-22);
-            }
-            let target = crate::login::pin_account_target(t, &subject.session, name)?;
+            // The Administrator can take ownership directly, including from
+            // a delegated session with direct Administrator sign-in disabled.
+            let target = if name == gultall_core::account::ADMIN_NAME {
+                if !subject.active()
+                    || subject.principal.account != gultall_core::account::ADMIN_ID
+                    || subject.principal.grants & crate::login::ADMINISTER_DATA == 0
+                {
+                    return Err(-13);
+                }
+                subject.principal.clone()
+            } else {
+                if !ordinary_name(name) {
+                    return Err(-22);
+                }
+                crate::login::pin_account_target(t, &subject.session, name)?
+            };
             live(t)?;
             selected
                 .edit_acl(

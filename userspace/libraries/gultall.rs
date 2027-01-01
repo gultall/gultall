@@ -1152,7 +1152,7 @@ pub const ACL_SET_DEFAULT_FILE: u64 = 3;
 pub const ACL_SET_DEFAULT_DIRECTORY: u64 = 4;
 /// Atomically merge the input patch into the access policy.
 pub const ACL_EDIT_ACCESS: u64 = 5;
-/// Transfer ownership on the selected handle to an enabled ordinary account.
+/// Transfer to an enabled ordinary account. Administrator may also name itself.
 pub const ACL_TRANSFER_OWNER: u64 = 6;
 /// Administrator recovery on a secondary USB ext4 directory handle. Input is
 /// the account name, NUL, then the confirmed absolute path. Completed edits persist.

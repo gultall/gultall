@@ -1,7 +1,11 @@
 Use `chown USER PATH...` to transfer each named item to an enabled local
 account. The current owner or an authorized Administrator can transfer
 ownership. Named rules, permissions and defaults stay in place. Ordinary
-transfer follows links and leaves children alone.
+transfer follows links and leaves children alone. Administrator can reach
+a known path through private directories on writable native volumes.
+Use `runas Administrator chown user /mnt/Files/notes.txt` to assign a
+file to user. Only Administrator can name itself as the new owner.
+Read-only volumes, mount roots and protected namespaces remain excluded.
 
 To reclaim a folder left by another installation on writable USB ext4 media,
 use `runas Administrator chown --reclaim user /mnt/Files/Hello`. Substitute

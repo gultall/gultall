@@ -27,7 +27,8 @@ def media(out):
     subprocess.run(['mkfs.ext4', '-q', '-F', '-b', '4096', '-L', 'Files',
                     '-d', tree, vol, '65536'], check=True)
     owner = uuid4().bytes
-    commands = ['set_inode_field / mode 040777']
+    # A Linux-formatted private volume belongs to uid 1000, not Administrator.
+    commands = ['set_inode_field / mode 040700', 'set_inode_field / uid 1000']
     for i, path in enumerate(tree.rglob('*')):
         if path.is_symlink():
             continue
@@ -92,6 +93,19 @@ def verify(image, out):
         expect('result', b'recovered')
         command(guest, 'cat /mnt/Files/outside || write ~/isolated yes')
         expect('isolated')
+        # Single-item transfer must work through the private mount root too.
+        # Before a transfer Administrator can inspect, but cannot read a private file.
+        outside = '/mnt/Files/outside'
+        command(guest, f'runas Administrator cat {outside} || write ~/no-read yes')
+        expect('no-read')
+        command(guest, f'runas Administrator chown Administrator {outside} && write ~/taken yes')
+        expect('taken')
+        command(guest, f'runas Administrator cat {outside} > ~/as-admin')
+        expect('as-admin', b'untouched')
+        command(guest, f'runas Administrator chown user {outside} && cat {outside} > ~/returned')
+        expect('returned', b'untouched')
+        command(guest, f'chown Administrator {outside} || write ~/no-gift yes')
+        expect('no-gift')
         command(guest, f'chown user {source} && chmod 644 {source} && acl get {source} > ~/policy')
         time.sleep(1)
         command(guest, "grep 'owner=rwm world=rm' ~/policy && write ~/edited yes")

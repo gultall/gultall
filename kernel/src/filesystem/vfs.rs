@@ -305,6 +305,22 @@ impl AccessContext {
                     .is_some_and(crate::filesystem::is_system_root))
     }
 
+    // Ownership operations must reach a named item even if a private parent
+    // belongs to a different installation. Keep the system remount grant
+    // separate, and never override permissions on a server-backed mount.
+    fn administers_ownership(&self, place: &Place) -> bool {
+        self.administers_files(place)
+            || (matches!(self, Self::Authenticated(subject) if subject.active()
+                && subject.principal.grants & crate::login::ADMINISTER_DATA != 0)
+                && place.writable_data()
+                && place.has_native_acl()
+                && !place
+                    .inode()
+                    .instance()
+                    .volume()
+                    .is_some_and(crate::filesystem::is_system_root))
+    }
+
     fn check_rights(&self, place: &Place, mut rights: u8) -> FsResult<()> {
         if self.administers_files(place) {
             // Execution of regular files still requires an execute ACL.
@@ -313,6 +329,13 @@ impl AccessContext {
             } else {
                 0
             };
+        } else if self.administers_ownership(place) {
+            // Search and inspect a known path. Enumeration, file data, and
+            // execution still require their ordinary ACL rights.
+            rights &= !acl::METADATA;
+            if place.kind() == Kind::Directory && rights == acl::EXECUTE {
+                rights = 0;
+            }
         }
         if rights == 0 || !place.has_native_acl() {
             return Ok(());
@@ -1614,7 +1637,7 @@ impl Place {
         };
         ctx.check_path(self, Access::Lookup)?;
         if let AccessContext::Authenticated(subject) = ctx {
-            if ctx.administers_files(self) {
+            if ctx.administers_ownership(self) {
                 return self.with_acl(|acl| {
                     if acl.owner != subject.principal.uuid && handle_metadata == Some(false) {
                         Err(FsError::AccessDenied)
@@ -1690,7 +1713,7 @@ impl Place {
         #[cfg(not(feature = "qualification"))]
         let recovery = matches!(change, AclChange::TransferOwner { expected: None, .. });
         #[cfg(feature = "qualification")]
-        let recovery = false;
+        let transfer_owner = false;
         #[cfg(not(feature = "qualification"))]
         if self.root && transfer_owner {
             return Err(FsError::AccessDenied);
@@ -1757,8 +1780,13 @@ impl Place {
             None
         };
         let length = self.with_acl(|acl| {
-            if !recovery && !matches!(ctx, AccessContext::Kernel)
-                && !ctx.administers_files(self)
+            let administers = if transfer_owner {
+                ctx.administers_ownership(self)
+            } else {
+                ctx.administers_files(self)
+            };
+            if !matches!(ctx, AccessContext::Kernel)
+                && !administers
                 && !matches!(ctx, AccessContext::Authenticated(subject) if subject.active() && acl.owner == subject.principal.uuid)
             {
                 return Err(FsError::AccessDenied);
