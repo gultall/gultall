@@ -223,7 +223,8 @@ pre-publication placement and extreme saved dimensions.
 ### App Studio packages and debugging
 
 Run `PYTHONPATH=.:tools python3 tests/applications/check_studio_debugger.py build/gultall-system.img build/studio-debugger-ui --accel tcg`
-to exercise F9, F5, edits while stopped, Immediate, stepping, exceptions and
+to open a .studio project by double-clicking it in File Manager and exercise
+F9, F5, edits while stopped, Immediate, stepping, exceptions and
 restart in the installed IDE. The test adds a TypeScript input to the data
 partition on a disposable copy. See the [editor guide](../docs/development/studio-editor.md#debugging)
 for the corresponding hardware trial.

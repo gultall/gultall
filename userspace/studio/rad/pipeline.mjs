@@ -1,4 +1,4 @@
-import {parseProject, openProject, canonical} from "./project.js";
+import {parseProject, openProject, projectInput, canonical} from "./project.js";
 import {generate, registry} from "./generate.mjs";
 import {starter} from "./templates.mjs";
 import {originalLines} from "../typescript/source-map.mjs";
@@ -129,6 +129,8 @@ export async function execute(host, {operation, root = ".", console, release, ou
         const name = filename(root.split("/").at(-1));
         return host.create(root, [...starter(name, console, host.randomIdBytes)]);
     }
+    const input = projectInput(root, host);
+    root = input.root;
     const files = new Map(), assets = new Map();
     host.scan(root, (path, value) => {
         if (typeof value !== "string") {
@@ -137,6 +139,7 @@ export async function execute(host, {operation, root = ".", console, release, ou
         }
         files.set(path, value);
     });
+    if (input.leaf && !files.has(input.leaf)) throw Error("Missing project file " + input.leaf);
     if (operation === "clean") {
         const {manifest} = checked(parseProject(files, registry(palette)));
         if (host.directory(root + "/build", false))

@@ -36,7 +36,7 @@ offer restart. A worker must never obtain desktop-shell authority from the IDE.
 ## Project model
 
 Proposed version 1 uses UTF-8 JSON and ordinary relative paths. One project
-directory contains `.folder.jsonc`, `project.json`, developer-owned `main.ts`,
+directory contains `.folder.jsonc`, `NAME.studio` (formerly `project.json`), developer-owned `main.ts`,
 `forms/Document.form.json`, `forms/Document.ts`, optional `controls/*.control.json`
 and matching modules, `modules/`, `assets/` and disposable `build/` outputs.
 Console projects need only manifest and entry source. Keep generated declarations

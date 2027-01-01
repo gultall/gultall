@@ -56,6 +56,15 @@ const symbols = {
 };
 const files = new Map([...sources, ["project.json", JSON.stringify(manifest)],
     [path, JSON.stringify(design)], ["forms/Find.form.json", JSON.stringify(blank)]]);
+const named = new Map(files);
+named.set("My Notes.studio", named.get("project.json"));
+assert(!openProject(named, symbols).ok, "ambiguous legacy project");
+named.delete("project.json");
+named.set("assets/sample.studio", "");
+const saved = serialize(unwrap(openProject(named, symbols)));
+assert(saved.has("My Notes.studio") && !saved.has("project.json"), "keep manifest name");
+named.set("Other.studio", "{}");
+assert(!openProject(named, symbols).ok, "ambiguous named project");
 save(files);
 const read = () => new Map([...files.keys()].map(p => [p, std.loadFile(p)]));
 function edit(control, parent, index, copy) {

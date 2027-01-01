@@ -1,10 +1,11 @@
-import {canonical, freshId, parseProject, projectActions, type Design, type Project} from "./project.js";
+import {canonical, freshId, newManifest, manifests, projectInput, parseProject, projectActions, type Design, type Project} from "./project.js";
 import {palette} from "./palette.js";
 import {apply, changes, History, type Carets, type Files} from "./history.js";
 import {Recovery, scan, type Choice} from "./recovery.js";
 
 declare const Rad:{
     home:string;
+    regularFile(path:string):boolean;
     randomIdBytes():ArrayBuffer;
     create(root:string,files:[string,string][]):void;
 };
@@ -40,7 +41,7 @@ export function newProject(root:string):Files {
     const name=root.split("/").at(-1)!;
     if (!canonical(name) || !name.trim() || root.includes("\0")) throw Error("Enter a new folder path");
     const files=new Map([
-        ["project.json",json({format:1,id:id(),name,version:"1.0.0",type:"graphical",
+        [newManifest(name),json({format:1,id:id(),name,version:"1.0.0",type:"graphical",
                               entry:"main.ts",runtimeApi:1,dependencies:{}})],
         [".folder.jsonc",json({actions:projectActions})],
         ["main.ts",`import {Application} from "gultall/ui";
@@ -73,13 +74,17 @@ export class Session {
     private paired=new Map<string,string>();
 
     static open(root:string,choose:Choice):Session {
-        return new Session(root,choose);
+        const input=projectInput(root,Rad);
+        return new Session(input.root,choose,input.leaf);
     }
 
-    constructor(readonly root:string,choose:Choice=()=>"cancel") {
+    constructor(readonly root:string,choose:Choice=()=>"cancel",leaf?:string) {
         if (!root.trim() || /[\x00-\x1f]/.test(root)) throw Error("Enter a project folder path");
         const disk=scan(root);
-        this.recovery=new Recovery(root,disk.get("project.json")??"");
+        const paths=manifests(disk);
+        if (paths.length!==1 || (leaf && paths[0]!==leaf))
+            throw Error("Expected exactly one .studio or project.json manifest in "+root);
+        this.recovery=new Recovery(root,disk.get(paths[0])!);
         const {saved,files}=this.recovery.open(disk,choose);
         this.files=files;
         this.saved=saved;

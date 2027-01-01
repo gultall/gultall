@@ -1,5 +1,6 @@
 Launch App Studio from Programs or run `app-studio [PROJECT]` in a graphical
-session. A project argument skips the chooser. Otherwise, enter a name and
+session. Double-click a .studio file in File Manager to open its project.
+A project folder or manifest argument skips the chooser. Otherwise, enter a name and
 parent folder on New and choose Create. Browse for a project folder on
 Existing or reopen a project from Recent. Ctrl+N and Ctrl+O return to
 the chooser. Ctrl+S saves the active tab. Ctrl+Shift+S saves all.

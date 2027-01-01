@@ -67,7 +67,12 @@ to browse the project.
 Launch App Studio from Programs or run `app-studio`. On **New**, enter a
 project name and choose a parent folder. **Create** makes a new directory
 with Form1, an editable main.ts and a form module importing MessageBox.
-Choose **Existing** to browse to a folder containing project.json. **Recent**
+New projects store JSON in a file named after the project, such as `Notes.studio`.
+Double-click it in File Manager or choose **Existing** and browse to its folder.
+Older projects keep working with `project.json`. To enable double-click opening,
+rename that file to `Notes.studio` while Studio is closed. Keep exactly one
+manifest in the project folder. Form and control files keep their JSON names.
+**Recent**
 lists the last ten project folders opened by this user. If one has moved,
 use **Existing** to open its new location. Ctrl+Tab cycles chooser pages.
 Escape leaves the workspace open. Ctrl+N and Ctrl+O bring the chooser back.

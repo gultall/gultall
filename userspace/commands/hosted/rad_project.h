@@ -9,6 +9,7 @@
 #include <cpuid.h>
 #include <immintrin.h>
 #include <inttypes.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 static JSValue failure(JSContext *ctx, const char *path) {
@@ -117,6 +118,7 @@ static JSValue walk(JSContext *ctx, gultall_fs_metadata parent, uint64_t dir,
         list.cookie = entry.next_cookie;
         leaf[entry.name_bytes] = 0;
         if (!strcmp(leaf, ".") || !strcmp(leaf, "..")) continue;
+        const char *suffix = strrchr(leaf, '.');
         bool asset = !strncmp(prefix, "assets/", 7);
         if (!asset && (leaf[0] == '.' || (!depth && !strcmp(leaf, "build")))) continue;
         char *path;
@@ -142,6 +144,7 @@ static JSValue walk(JSContext *ctx, gultall_fs_metadata parent, uint64_t dir,
         } else if (entry.kind != GULTALL_FS_FILE_KIND) {
             value = JS_ThrowInternalError(ctx, "%s: expected regular file or directory", path);
         } else if (asset || !strcmp(path, "project.json") || ends(path, ".ts")
+                   || (!depth && suffix && !strcasecmp(suffix, ".studio"))
                    || ends(path, ".form.json") || ends(path, ".control.json")) {
             value = snapshot(ctx, dir, leaf, path, asset, callback, execute);
         }
@@ -192,6 +195,15 @@ static JSValue scan(JSContext *ctx, JSValueConst self, int argc, JSValueConst *a
     if (dir >= 0) gultall_handle_close(dir);
     JS_FreeCString(ctx, root);
     return value;
+}
+
+static JSValue regular_file(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    const char *path = JS_ToCString(ctx, args[0]);
+    if (!path) return JS_EXCEPTION;
+    struct stat info;
+    JSValue result = lstat(path, &info) ? failure(ctx, path) : JS_NewBool(ctx, S_ISREG(info.st_mode));
+    JS_FreeCString(ctx, path);
+    return result;
 }
 
 static JSValue directory(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
@@ -282,7 +294,7 @@ static int install_rad(JSContext *ctx, const JSCFunctionListEntry *extra, int co
     static const JSCFunctionListEntry methods[] = {
         JS_CFUNC_DEF("randomIdBytes", 0, random_id),
         JS_CFUNC_DEF("scan", 2, scan), JS_CFUNC_DEF("create", 2, create),
-        JS_CFUNC_DEF("directory", 2, directory),
+        JS_CFUNC_DEF("directory", 2, directory), JS_CFUNC_DEF("regularFile", 1, regular_file),
     };
     JSValue api = JS_NewObject(ctx);
     if (JS_IsException(api) ||

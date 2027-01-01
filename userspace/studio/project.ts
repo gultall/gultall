@@ -47,6 +47,7 @@ export interface Design {
 }
 
 export interface Project {
+    manifestPath: string;
     manifest: Manifest;
     designs: Map<string, Design>;
     modules: Set<string>;
@@ -215,6 +216,27 @@ function validateDesign(root: Field, modules: Set<string>, symbols: DesignSymbol
     return root.raw as Design;
 }
 
+export function newManifest(name: string): string {
+    return (name.startsWith(".") ? "project" : name) + ".studio";
+}
+
+function isManifest(path: string): boolean {
+    return path === "project.json" || (!path.includes("/") && !path.startsWith(".") && /\.studio$/i.test(path));
+}
+
+// A project directory may itself have a .studio suffix. Only unwrap a file,
+// then require that exact leaf in the checked snapshot of its parent.
+export function projectInput(path: string, host: {regularFile(path: string): boolean}) {
+    const slash = path.lastIndexOf("/");
+    const leaf = path.slice(slash + 1);
+    if (!isManifest(leaf) || !host.regularFile(path)) return {root: path};
+    return {root: slash < 0 ? "." : path.slice(0, slash) || "/", leaf};
+}
+
+export function manifests(files: ReadonlyMap<string, string>): string[] {
+    return [...files.keys()].filter(isManifest);
+}
+
 // Read a closed snapshot. Neither project code nor arbitrary filesystem
 // lookups are needed during graph traversal.
 export function openProject(files: ReadonlyMap<string, string>, symbols: Symbols): Result<Project> {
@@ -246,8 +268,10 @@ export function parseProject(files: ReadonlyMap<string, string>, events: Symbols
                 }
             }
         }
-        const source = new Source("project.json", files.get("project.json") ?? "");
-        if (!files.has("project.json")) source.fail("", "missing manifest");
+        const [manifestPath, extra] = manifests(files);
+        const source = new Source(manifestPath ?? "project.studio", files.get(manifestPath) ?? "");
+        if (!manifestPath) source.fail("", "missing manifest");
+        if (extra) source.fail("", "multiple project manifests including " + extra);
         const config = manifest(new Field(source, source.parse()), modules);
         const designs = new Map<string, Design>();
         const ids = new Set([config.id]);
@@ -292,7 +316,7 @@ export function parseProject(files: ReadonlyMap<string, string>, events: Symbols
                 stack.push({root: target, refs: references(target)});
             }
         }
-        return {ok: true, value: {manifest: config, designs, modules, assets}};
+        return {ok: true, value: {manifestPath, manifest: config, designs, modules, assets}};
     } catch (error) {
         if (error instanceof Invalid) return {ok: false, error: error.diagnostic};
         throw error;
@@ -302,7 +326,9 @@ export function parseProject(files: ReadonlyMap<string, string>, events: Symbols
 // Only these files are designer-owned. Validate pending writes by reopening
 // the overlaid snapshot before committing it through the caller's transaction.
 export function serialize(project: Project): Map<string, string> {
-    const writes = new Map([["project.json", JSON.stringify(project.manifest, null, 2) + "\n"]]);
+    if (!canonical(project.manifestPath) || !isManifest(project.manifestPath))
+        throw Error("invalid manifest output");
+    const writes = new Map([[project.manifestPath, JSON.stringify(project.manifest, null, 2) + "\n"]]);
     for (const [path, design] of project.designs) {
         if (!canonical(path) || !/^(forms\/.+\.form|controls\/.+\.control)\.json$/.test(path))
             throw Error("invalid design output " + path);

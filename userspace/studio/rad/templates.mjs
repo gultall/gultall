@@ -1,4 +1,4 @@
-import {freshId, projectActions} from "./project.js";
+import {freshId, newManifest, projectActions} from "./project.js";
 
 const main = `import {Application} from "gultall/ui";
 import Document from "./forms/Document.js";
@@ -22,7 +22,7 @@ function json(value) {
 export function starter(name, console, randomIdBytes) {
     const id = () => freshId(new Uint8Array(randomIdBytes()));
     const files = new Map([
-        ["project.json", json({
+        [newManifest(name), json({
             format:1, id:id(), name, version:"1.0.0", type:console ? "console" : "graphical",
             entry:"main.ts", runtimeApi:1, dependencies:{},
         })],

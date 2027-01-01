@@ -1,4 +1,6 @@
 {
   "name": "App Studio",
-  "executable": "/bin/app-studio"
+  "executable": "/bin/app-studio",
+  "file_types": ["studio"],
+  "mime_types": ["application/x-gultall-studio"]
 }

@@ -31,6 +31,8 @@ class FileAssociations(unittest.TestCase):
                   'ts cjs jsx tsx ini conf cfg toml yaml yml log csv tsv xml')
         for ext in editor.split():
             self.assertEqual(defaults[extensions[ext]], '/usr/launcher/editor.jsonc', ext)
+        self.assertEqual(defaults[extensions['studio']], '/usr/launcher/app-studio.jsonc')
+        self.assertEqual(defaults[extensions['json']], '/usr/launcher/json-editor.jsonc')
         self.assertEqual(defaults[extensions['bin']], '/usr/launcher/hex-editor.jsonc')
         self.assertEqual(defaults[extensions['png']], '/usr/launcher/image-viewer.jsonc')
         self.assertIn('png', launchers['/usr/launcher/paint.jsonc']['file_types'])

@@ -1,14 +1,14 @@
 import {Application, Button, Canvas, Form, ListBox, SystemIcons, TextBox} from "./ui.js";
 import {Preferences} from "./services.js";
 import {FolderDialog} from "./dialogs.js";
-import {canonical} from "./project.js";
+import {canonical, manifests} from "./project.js";
+import {scan} from "./recovery.js";
 import type {Shell} from "./contract.js";
 
 declare const Rad:{
     home:string;
     directory(path:string,ensure:boolean):boolean;
     location(path:string):string;
-    record(root:string,leaf:string):string|null;
 };
 
 // Keep a short per-user list of project locations, never executable actions
@@ -92,7 +92,7 @@ export function choose(shell:Shell,create:boolean) {
             g.text(18,241,"Location",0xf1f5fa);
         } else if (page===1) {
             g.icon(18,114,SystemIcons.folder);
-            g.text(43,127,"Choose a folder containing project.json",0xf1f5fa);
+            g.text(43,127,"Choose a project folder (.studio or project.json)",0xf1f5fa);
         } else if (!recent.items.length) g.text(18,128,"No recent projects yet.",0xd3e0ed);
         if (error) g.text(18,272,error,0xffb79d,14);
     };
@@ -135,8 +135,10 @@ export function choose(shell:Shell,create:boolean) {
                 if (Rad.directory(root,false)) throw Error("That folder already exists. Choose another name.");
             } else {
                 root=page===1?existing.text:recent.items[recent.selectedIndex];
-                if (!root || !Rad.directory(root,false) || Rad.record(root,"project.json")===null)
+                if (!root || !Rad.directory(root,false))
                     throw Error("Project not found. Use Existing to locate its folder.");
+                if (manifests(scan(root)).length!==1)
+                    throw Error("Choose a folder with one .studio or project.json file.");
             }
             dialog.close("ok");
         } catch(e) { error=String(e); background.invalidate(); }

@@ -4,6 +4,8 @@ modules in that directory. Use static imports with explicit .js extensions.
 Dynamic imports cannot be packaged. Creating a project requires RDRAND
 for fresh project and designer UUIDs.
 
+New projects store JSON in NAME.studio. Pass the folder or manifest path
+for an existing project. Legacy project.json files remain supported.
 The project defaults to the current directory. `rad check [PROJECT]` validates
 saved inputs without running them. `rad build [PROJECT]` checks and writes an
 executable to build/NAME. Use `--release` to omit source snapshots or

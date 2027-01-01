@@ -187,7 +187,7 @@ export function run(ws:Workspace,debug=true):void {
         ws.authorize();
         ws.report([]);
         const {revision,root,owner}=ws;
-        const {name}=JSON.parse(ws.files.get("project.json")!);
+        const name=ws.projectName;
         const path=root+"/build/"+name;
         building=ws;
         cancelled=false;

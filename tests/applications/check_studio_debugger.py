@@ -8,7 +8,7 @@ import time
 
 from tests.accounts.check_runas_administrator import command
 from tests.accounts.check_session_accounts import read
-from tests.applications.check_file_manager import dialog_active, launch_terminal
+from tests.applications.check_file_manager import Manager, dialog_active, launch_terminal
 from tests.applications.check_studio_forms import stage
 from tests.desktop.check_desktop_shell import close_welcome
 from tests.desktop.check_file_dialogs import active_application
@@ -26,7 +26,10 @@ def verify(guest, disk, out):
     launch_terminal(screen)
     active_application(screen, (512, 312), "terminal")
     time.sleep(.5)
-    command(guest, "cd ~ && rad new --console Probe && cat debug-run.ts > Probe/main.ts && app-studio Probe")
+    command(guest, "cd ~ && rad new --console Probe && cat debug-run.ts > Probe/main.ts && file-manager Probe")
+    manager = Manager(screen, launch=False)
+    manager.wait_rows("project-files", 2)
+    manager.double(1)  # main.ts, Probe.studio
 
     def expect(name, predicate):
         end = time.monotonic() + 150

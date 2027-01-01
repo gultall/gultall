@@ -5,7 +5,7 @@ write Pipe/assets/value A || exit 4
 echo 'import * as std from "std";' >> Pipe/main.ts
 echo 'print(std.in.getline(), Package.resource("assets/value")[0]);' >> Pipe/main.ts
 echo 'std.err.puts("child stderr"); Application.exit(23);' >> Pipe/main.ts
-echo stream | rad run Pipe -- 'two words' > output 2> diagnostic
+echo stream | rad run Pipe/Pipe.studio -- 'two words' > output 2> diagnostic
 echo $? > status
 echo 23 > expected && cmp expected status || exit 5
 echo 'Hello, two words' > expected
@@ -56,6 +56,7 @@ cp preserved/Pipe Foreign/build/Foreign || exit 40
 rad clean Foreign && exit 41
 cmp preserved/Pipe Foreign/build/Foreign || exit 42
 rad new Other || exit 43
+mv Other/Other.studio Other/project.json || exit 56
 cmp Other/forms/Document.form.json 'Projects/My Blank/forms/Document.form.json' && exit 44
 cp 'portable result' 'Projects/My Blank/build/My Blank' || exit 45
 rad clean 'Projects/My Blank' && exit 46
