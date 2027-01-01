@@ -114,3 +114,10 @@ mod form;
 
 #[cfg(all(ui_shared, not(test)))]
 use buffer as storage;
+
+// Hosted windows run the same owned modal loop as native applications.
+// Within the provider it uses the local picker implementation directly.
+#[cfg(all(ui_shared, not(test)))]
+extern crate self as gultall_ui;
+#[cfg(all(ui_shared, not(test)))]
+mod ui_dialogs;

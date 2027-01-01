@@ -2,10 +2,16 @@
 //! managed-window transport and watchdog.
 #![allow(dead_code)] // Applications pick the entry points they need.
 
+#[cfg(ui_shared)]
+pub(crate) use crate::dialog_paint;
+#[cfg(not(ui_shared))]
 #[path = "dialog_paint.rs"]
 pub(crate) mod dialog_paint;
 #[path = "file_ui/modal.rs"]
 pub(crate) mod modal;
+#[cfg(ui_shared)]
+pub(crate) use crate::textbox;
+#[cfg(not(ui_shared))]
 #[path = "textbox_clipboard.rs"]
 pub(crate) mod textbox;
 

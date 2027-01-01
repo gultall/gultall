@@ -332,6 +332,11 @@ typedef struct {
  * Both return 0 on success. Unknown or retired handles return -116, as
  * does pump with no session. Outputs must be writable and unaliased. */
 int64_t gultall_ui_v2_open(const gultall_ui_form_v2 *config, uint64_t *window);
+/* Run the owned system Open dialog. Inputs are borrowed for this call.
+ * Returns path bytes copied without a terminator, zero on cancel, or -errno. */
+int64_t gultall_ui_v2_open_file(uint64_t owner, gultall_ui_span_v1 title,
+    gultall_ui_span_v1 home, gultall_ui_span_v1 initial, uint8_t *output, size_t capacity);
+
 /* Owned stock message. Retain strings until close. event receives ID
  * zero and a CHOICE value. Dismissal always reports CHOICE_CANCEL. */
 int64_t gultall_ui_v2_message(uint64_t owner, const gultall_ui_message_config_v1 *,

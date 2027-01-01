@@ -185,10 +185,17 @@ def verify(guest, disk, out, appearance):
 
     run("running", "Hello, Studio!")
     screen.chord("ctrl", "o")
-    wait("open", lambda im: dialog_active(im, (140, 112), (520, 352)))
-    # Hello.studio sorts before build/ and forms/. Double-click the manifest.
-    screen.click(206, 193)
-    screen.click(206, 193)
+    def picker(name):
+        wait(name, lambda im: dialog_active(im, (75, 93), (650, 390)))
+    picker("open")
+    screen.key("esc")
+    workspace("cancelled")
+    screen.chord("ctrl", "o")
+    picker("open-again")
+    # Use the same filename field as Editor and Paint.
+    screen.click(255, 403)
+    screen.chord("ctrl", "a")
+    type_text(guest, "Hello.studio\n")
     workspace("reopened")
     run("rerun", "Reopened")
     data = data_snapshot(disk, out, "saved.img", guest)

@@ -507,7 +507,29 @@ static JSValue decode_image(JSContext *ctx, JSValueConst self, int argc, JSValue
     return result;
 }
 
+static JSValue open_file(JSContext *ctx, JSValueConst self, int argc, JSValueConst *args) {
+    uint32_t handle;
+    gultall_ui_span_v1 title, initial;
+    if (painting || argc != 3 || number(ctx, args[0], &handle) || !*lookup(handle)
+        || string(ctx, args[1], &title))
+        return failure(ctx, -EINVAL);
+    if (string(ctx, args[2], &initial)) {
+        JS_FreeCString(ctx, (const char *)title.data);
+        return failure(ctx, -EINVAL);
+    }
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = "/";
+    uint8_t path[4096];
+    int64_t rc = gultall_ui_v2_open_file(handle, title,
+        (gultall_ui_span_v1){(const uint8_t *)home, strlen(home)}, initial, path, sizeof path);
+    JS_FreeCString(ctx, (const char *)initial.data);
+    JS_FreeCString(ctx, (const char *)title.data);
+    if (rc < 0) return failure(ctx, rc);
+    return rc ? JS_NewStringLen(ctx, (const char *)path, rc) : JS_UNDEFINED;
+}
+
 static const JSCFunctionListEntry methods[] = {
+    JS_CFUNC_DEF("openFile", 3, open_file),
     JS_CFUNC_DEF("decodeImage", 1, decode_image),
     JS_CFUNC_DEF("clipboard", 0, clipboard),
     JS_CFUNC_DEF("home", 0, home_directory),

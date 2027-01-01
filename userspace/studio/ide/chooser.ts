@@ -1,6 +1,6 @@
 import {Application, Button, Canvas, Form, ListBox, SystemIcons, TextBox} from "./ui.js";
 import {Preferences} from "./services.js";
-import {FolderDialog,OpenDialog} from "./dialogs.js";
+import {FolderDialog} from "./dialogs.js";
 import {canonical, isManifest} from "./project.js";
 import type {Shell} from "./contract.js";
 
@@ -42,17 +42,17 @@ export function doubleClick(form:Form,activate:()=>void) {
 
 export function choose(shell:Shell,create:boolean) {
     function open() {
-        const picker=new OpenDialog();
-        picker.title="Open Project";
-        picker.fileFilter=isManifest;
         const folder=shell.workspace()?.root;
         let initial=Rad.home;
         if (folder) {
             try { initial=Rad.location(folder); }
             catch { /* The previous project may have moved. */ }
         }
-        const file=picker.show(shell.owner,initial);
-        if (file) shell.load(file,false);
+        const file=shell.owner.openFile("Open Project",initial);
+        if (!file) return;
+        if (!isManifest(file.slice(file.lastIndexOf("/")+1)))
+            throw new Error("Select a .studio file or project.json.");
+        shell.load(file,false);
     }
     if (!create) return open();
     let page=0,root="",error="";

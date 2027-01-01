@@ -18,6 +18,7 @@ type Listener = (id:number, event:WindowEvent|null)=>void;
 declare const NativeWindow:{
     open(title:string,width:number,height:number,owner:number,controls:Canvas[],callback:Listener,tool?:boolean,noMenu?:boolean):number;
     message(title:string,icon:number,buttons:number,owner:number,lines:string[],callback:Listener,choice:number):number;
+    openFile(handle:number,title:string,initial:string):string|undefined;
     placement(handle:number):Geometry;
     placement(handle:number,...bounds:Geometry):void;
     close(handle:number):void;
@@ -137,6 +138,12 @@ export class Form {
     get peer():number {
         if (!this.handle) throw new ReferenceError("form is not open");
         return this.receiver;
+    }
+
+    openFile(title:string, initial:string):string|undefined {
+        if (!this.handle || this.child || painting) throw new Error("form cannot open a dialog");
+        Application.updateDisplay();
+        return NativeWindow.openFile(this.handle,title,initial);
     }
 
     get visible():boolean { return this.handle !== 0; }

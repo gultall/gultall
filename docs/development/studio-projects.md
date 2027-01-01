@@ -68,7 +68,7 @@ Launch App Studio from Programs or run `app-studio`. On **New**, enter a
 project name and choose a parent folder. **Create** makes a new directory
 with Form1, an editable main.ts and a form module importing MessageBox.
 New projects store JSON in a file named after the project, such as `Notes.studio`.
-Double-click it in File Manager or press Ctrl+O and select the file in **Open Project**.
+Double-click it in File Manager or press Ctrl+O and select the file in the system **Open Project** dialog.
 Older projects keep working with `project.json`. To enable double-click opening,
 rename that file to `Notes.studio` while Studio is closed. Keep exactly one
 manifest in the project folder. Form and control files keep their JSON names.

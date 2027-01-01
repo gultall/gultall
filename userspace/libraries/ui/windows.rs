@@ -482,3 +482,43 @@ unsafe extern "C" fn gultall_ui_v2_placement(
         Ok(0)
     })
 }
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn gultall_ui_v2_open_file(
+    owner: u64,
+    title: Span<u8>,
+    home: Span<u8>,
+    initial: Span<u8>,
+    output: *mut u8,
+    capacity: usize,
+) -> i64 {
+    if output.is_null() {
+        return -22;
+    }
+    access(false, |session, _| {
+        let parent = &session.peers[session.index(owner)?].window.client;
+        // SAFETY: caller lends the input spans until the owned dialog closes.
+        let (title, home, initial) = unsafe { (title.utf8()?, home.option()?, initial.option()?) };
+        let Some(selection) = crate::ui_dialogs::pick(
+            parent,
+            &mut session.font,
+            title,
+            crate::Mode::Open,
+            home,
+            initial,
+            b"",
+        )?
+        else {
+            return Ok(0);
+        };
+        let path = selection.path();
+        // A lossy conversion could identify a different project in the caller.
+        core::str::from_utf8(path).map_err(|_| -84i64)?;
+        if path.len() > capacity {
+            return Err(-34);
+        }
+        // SAFETY: caller supplies a separate writable buffer of capacity bytes.
+        unsafe { core::ptr::copy_nonoverlapping(path.as_ptr(), output, path.len()) };
+        Ok(path.len() as i64)
+    })
+}
