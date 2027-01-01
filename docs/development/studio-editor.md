@@ -151,7 +151,9 @@ as well to verify normal input, popup placement and readable details.
 
 ## Debugging
 
-Use **F9** in Code to toggle a breakpoint at the caret. **F5** saves all
+Click a line number in Code or press **F9** at the caret to toggle a
+breakpoint. A breakpoint on a method or function declaration stops when
+it is called, before its first statement. **F5** saves all
 documents, checks the project, publishes the ordinary executable and
 launches a private instrumented copy in another process. **Ctrl+F5**
 runs an ordinary copy without probes. Both use the project's development
@@ -165,6 +167,11 @@ preferences. A restricted project cannot launch either way.
 | F11 / Shift+F11 | Step into / out |
 | Ctrl+G | Focus Immediate while paused |
 | Shift+F5 | Stop, including during a blocked evaluation |
+
+The Run button becomes **Stop** during execution. Use **Pause** to interrupt
+a debug run. While paused, the toolbar offers **Continue**, **Step Over**,
+**Step Into** and **Step Out**. The editor highlights the current line.
+A read-only copy appears only if that source differs from the running version.
 
 The Run menu also offers these commands. Output shows print messages, standard output and errors,
 unmapped breakpoints, exceptions and expression results. Type JavaScript

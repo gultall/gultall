@@ -61,6 +61,19 @@ export class SourceEditor extends Memo {
     private cursor={x:0,y:0,height:20};
     marks:Mark[]=[];
     breakpoint?:(line:number)=>boolean;
+    toggleBreakpoint?:(line:number)=>void;
+    constructor(...args:ConstructorParameters<typeof Memo>) {
+        super(...args);
+        const down=this.onPointerDown;
+        this.onPointerDown=e=>{
+            if (this.toggleBreakpoint && e.code===272 && e.x<this.gutter) {
+                const line=this.topLine+Math.floor((e.y-2)/this.row);
+                if (e.y>=2 && line<this.rowsForSource().length) this.toggleBreakpoint(line);
+                return;
+            }
+            down?.(e);
+        };
+    }
     execution=-1;
     caretRect() {return this.cursor;}
 

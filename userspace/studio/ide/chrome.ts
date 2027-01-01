@@ -1,3 +1,4 @@
+import {running} from "./run.js";
 import {Action,MenuBar,PopupMenu,ToolBar,StatusBar,SystemIcons as icon,editingActions,
         type SystemIcon,type Shortcut} from "./ui.js";
 import type {Chrome,Command,Shell} from "./contract.js";
@@ -23,7 +24,7 @@ export function chrome(shell:Shell):Chrome {
     const design=command("design","View Designer",icon.viewDesigner);
     const form=command("addForm","Add Form",icon.form);
     const unit=command("addUnit","Add Module",icon.module);
-    const run=command("run","Debug / Continue",icon.run,{code:63,label:"F5"});
+    const run=command("run","Debug",icon.run,{code:63,label:"F5"});
     const menu=new MenuBar(100,0,0,1,24,[
         {text:"File",items:[create,open,save,all,
             command("closeTab","Close Tab",undefined,ctrl(17,"Ctrl+W")),
@@ -45,8 +46,18 @@ export function chrome(shell:Shell):Chrome {
             command("out","Step Out",undefined,{code:87,shift:true,label:"Shift+F11"}),
             command("immediate","Immediate (Ctrl+G)")]},
     ]);
+    // Keep the Run menu and its shortcuts independent of toolbar visibility.
+    function tool(key:Command) {
+        const action=commands.get(key)!;
+        return new Action({text:action.text,shortcut:action.shortcut,
+            available:()=>action.enabled,execute:()=>action.execute()});
+    }
+    const launch=tool("run"),stop=tool("stop"),pause=tool("pause");
+    const resume=tool("run"),steps=[tool("over"),tool("into"),tool("out")];
+    launch.icon=icon.run;
+    resume.text="Continue";
     const toolbar=new ToolBar(101,0,24,1,33,[create,open,save,all,cut,copy,paste,undo,redo,
-                                             run,code,design,form,unit]);
+                                             launch,stop,pause,resume,...steps,code,design,form,unit]);
     const context=new PopupMenu(102,[save,all,code,design,run]);
     toolbar.contextMenu=context;
     const status=new StatusBar(103,0,0,1,22);
@@ -58,6 +69,13 @@ export function chrome(shell:Shell):Chrome {
             status.setBounds(0,h-22,w,22);
         },
         update(text) {
+            const target=running(),paused=!!target?.paused;
+            launch.visible=!target;
+            stop.visible=!!target;
+            pause.visible=!!target?.debug && !paused;
+            resume.visible=paused;
+            for (const step of steps) step.visible=paused;
+            run.text=paused?"Continue":"Debug";
             status.text=text;
             for (const [key,a] of commands) a.checked=shell.checked(key);
         },

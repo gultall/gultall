@@ -17,7 +17,7 @@ export function instrument(ts, runtime, probes, sources) {
                 id, undefined, undefined, value)], ts.NodeFlags.Const));
         let frame = name("__activation");
 
-        function point(node) {
+        function point(node, entry = false) {
             const offset = node.getStart(file);
             const {line, character} = file.getLineAndCharacterOfPosition(offset);
             const location = {path, line, column: character, offset, length: node.end - offset};
@@ -35,7 +35,7 @@ export function instrument(ts, runtime, probes, sources) {
             return statement("point", frame, f.createObjectLiteralExpression(
                 Object.entries(location).map(([key, value]) => f.createPropertyAssignment(key,
                     typeof value === "number" ? f.createNumericLiteral(value) : f.createStringLiteral(value)))
-            ), bool(handled), evaluate);
+            ), bool(handled), evaluate, ...(entry ? [bool(true)] : []));
         }
 
         function guard(body, cleanup) {
@@ -75,6 +75,16 @@ export function instrument(ts, runtime, probes, sources) {
             frame = name("__activation");
             const content = ts.isBlock(node) ? statements(node.statements)
                 : [point(node), f.createReturnStatement(visit(node))];
+            // A named declaration can be a breakpoint before the first
+            // statement (even in an empty handler). Don't stop twice when
+            // the first statement shares its line.
+            const owner = node.parent;
+            if (ts.isMethodDeclaration(owner) || ts.isFunctionDeclaration(owner)) {
+                const header = owner.name ?? owner;
+                const first = node.statements.find(eligible);
+                const line = n => file.getLineAndCharacterOfPosition(n.getStart(file)).line;
+                if (!first || line(first) !== line(header)) content.unshift(point(header, true));
+            }
             const result = block([
                 declare(frame, call("enter", bool(async))),
                 guard(block(content), block([statement("leave", frame)])),

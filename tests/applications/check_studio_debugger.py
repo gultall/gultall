@@ -51,18 +51,24 @@ def verify(guest, disk, out):
         return any(pixel(im, x, row) != bytes.fromhex("161f2c")
                    for row in range(y, y + 16) for x in range(start, end))
 
+    # Click the method declaration in the gutter and use F9 on print.
+    screen.click(136, 175)
+    expect("method-breakpoint", visible("ff4866"))
     screen.chord("ctrl", "home")
-    screen.key("down")
-    screen.key("down")
+    for _ in range(3):
+        screen.key("down")
     screen.key("f9")
-    expect("breakpoint", visible("ff4866"))
+    expect("breakpoints", lambda im: im[2].count(bytes.fromhex("ff4866")) >= 140)
     screen.key("f5")
     amber = bytes.fromhex("685121")
-    expect("paused", lambda im: pixel(im, 550, 357) == amber)
+    expect("method", lambda im: pixel(im, 550, 175) == amber and not visible("865411")(im))
     # Both std streams emit a long line. The breakpoint message is short.
     expect("streams", lambda im: sum(ink(im, y, 320, 390) for y in (432, 452, 472)) == 2)
+    screen.click(360, 73)  # Continue
+    expect("paused", lambda im: pixel(im, 550, 215) == amber and not visible("865411")(im))
     screen.key("home")
     screen.key("ret")
+    expect("diverged", lambda im: visible("865411")(im) and pixel(im, 550, 377) == amber)
     screen.chord("ctrl", "g")
     type_text(guest, "count+\n")
     time.sleep(.8)
@@ -70,22 +76,22 @@ def verify(guest, disk, out):
     type_text(guest, "count=5\n")
     time.sleep(.8)
     guest.capture("mutation", display=1)
-    screen.key("f10")
+    screen.click(440, 73)  # Step Over
     time.sleep(1)
-    expect("step", lambda im: pixel(im, 550, 357) != amber and pixel(im, 156, 377) == amber)
+    expect("step", lambda im: pixel(im, 156, 377) == amber and not ink(im, 452, 140, 205))
     screen.key("f5")
     time.sleep(1)
     # Only the mutation reaches the throw. Without it, Continue exits.
     expect("exception", lambda im: visible("865411")(im) and any(
         pixel(im, x, y) != bytes.fromhex("263447")
         for x in range(370, 394) for y in range(527, 537)))
-    screen.chord("shift", "f5")
+    screen.click(300, 73)  # Stop occupies the original Run slot
     expect("stop", lambda im: not visible("865411")(im))
     screen.chord("ctrl", "f5")
     deadline = time.monotonic() + 150
     while time.monotonic() < deadline:
         data = data_snapshot(disk, out, 'saved.img', guest)
-        if b"\n\n    print(count)" in read(data, "/home/user/Probe/main.ts"):
+        if b"\n\n        print(count)" in read(data, "/home/user/Probe/main.ts"):
             break
         time.sleep(1)
     else:

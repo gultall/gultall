@@ -21,6 +21,7 @@ let building:Workspace|undefined;
 let cancelled=false;
 let session:Run|undefined;
 
+export function buildingProject() {return !!building && !cancelled;}
 export function running() {return session;}
 export function stop(reset=false) {
     if (building) {
@@ -33,9 +34,9 @@ export function stop(reset=false) {
 export function marked(path:string,line:number) {
     return points.has(key({path,line}));
 }
-export function toggle(ws:Workspace,path:string,line:number) {
+export function toggle(ws:Workspace,path:string,line:number,snapshot=false) {
     const point={path,line},id=key(point),clear=points.has(id);
-    if (session?.debug && session.snapshot.get(path)!==ws.files.get(path))
+    if (!snapshot && session?.debug && session.snapshot.get(path)!==ws.files.get(path))
         throw Error("Source changed. Set breakpoints after Stop or undo the edits.");
     if (session?.debug) {
         if (!session.ready) throw Error("Waiting for debugger startup");
@@ -188,9 +189,9 @@ export function run(ws:Workspace,debug=true):void {
         const {revision,root,owner}=ws;
         const {name}=JSON.parse(ws.files.get("project.json")!);
         const path=root+"/build/"+name;
-        ws.status("Building "+name+"...");
         building=ws;
         cancelled=false;
+        ws.status("Building "+name+"...");
         host.request(owner.peer,(debug?"\x1c":"")+root,(error,output)=>{
             building=undefined;
             if (cancelled) return;

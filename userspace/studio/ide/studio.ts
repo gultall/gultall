@@ -1,4 +1,4 @@
-import {marked,run,running,stop,toggle} from "./run.js";
+import {buildingProject,marked,run,running,stop,toggle} from "./run.js";
 import {SourceEditor,scalar} from "./syntax.js";
 import {menuEditor} from "./commands.js";
 import {manageResources,chooseProperty} from "./resources.js";
@@ -58,7 +58,9 @@ function update() {
     }
     const target=running(),site=target?.paused;
     promptLabel.visible=immediate.visible=!!site && panels.shown("output");
-    frozen.visible=caption.visible=!!site && !!target?.snapshot.has(site.path);
+    // Reuse the editable tab until it diverges from the launched source.
+    frozen.visible=caption.visible=!!site && !!target?.snapshot.has(site.path) &&
+        current?.files.get(site.path)!==target.snapshot.get(site.path);
     if (site && target && frozen.visible && site!==shown) {
         const source=target.snapshot.get(site.path)!;
         frozen.text=source;
@@ -66,7 +68,8 @@ function update() {
         frozen.select(scalar(source,site.offset),scalar(source,site.offset));
         shown=site;
     }
-    if (!site && shown) {shown=undefined;frozen.text="";immediate.text="";}
+    if (!frozen.visible && shown) {shown=undefined;frozen.text="";}
+    if (!site && immediate.text) immediate.text="";
     const name=current?.session.project.manifest.name;
     bar.update(name?(current?.trust.trusted?"":"Restricted • ")+name+(current?.session.dirty?" *":"")+(site?" • Paused":target?" • Running":"")+"   •   "+message:message);
     nav.update();
@@ -334,7 +337,7 @@ function enabled(action:Command):boolean {
     case "new": case "open": case "project": case "toolbox": case "properties": case "output": return true;
     case "addForm": return current?.session.project.manifest.type==="graphical";
     case "plain": return !!current && !running();
-    case "stop": return !!current;
+    case "stop": return !!running() || buildingProject();
     case "pause": return !!running()?.debug && !running()?.paused;
     case "over": case "into": case "out": case "immediate": return !!running()?.paused;
     case "breakpoint": return current?.tab?.view==="code";
@@ -462,6 +465,9 @@ const caption=new Canvas(17,0,0,1,1);
 caption.tabStop=false;
 let shown:import("./run.js").Location|undefined;
 frozen.breakpoint=line=>!!shown && marked(shown.path,line);
+frozen.toggleBreakpoint=line=>attempt(()=>{
+    if (shown) toggle(active(),shown.path,line,true);
+});
 caption.onPaint=({graphics:g,width,height})=>{
     g.fillRect(0,0,width,height,0x865411);
     if (shown) g.text(5,16,"Running • "+shown.path+":"+(shown.line+1)+" • Read only",0xffffff,14);

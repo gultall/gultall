@@ -1,4 +1,4 @@
-import {marked,running} from "./run.js";
+import {marked,running,toggle} from "./run.js";
 import {compilerFiles} from "./assets.js";
 import {Button,ComboBox,TextBox,MessageBox,palette,type Canvas,type KeyEvent} from "./ui.js";
 import type {Workspace,CodeEditor,Diagnostic,EventChoice} from "./contract.js";
@@ -113,6 +113,12 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
     editor.breakpoint=line=>{
         const target=running();
         return (!target || target.snapshot.get(path)===host()?.files.get(path)) && marked(path,line);
+    };
+    editor.toggleBreakpoint=line=>{
+        const ws=host();
+        if (!ws || !path) return;
+        try {toggle(ws,path,line);}
+        catch (e) {ws.status(String(e));}
     };
     const hints=completion(editor,host,()=>path,suggest);
     function remember() {
@@ -382,6 +388,8 @@ export function codeEditor(host:()=>Workspace|undefined):CodeEditor {
         return false;
     }
     function layout(x:number,y:number,w:number,h:number) {
+        const target=running(),site=target?.paused;
+        editor.execution=site?.path===path && target?.snapshot.get(path)===host()?.files.get(path)?site.line:-1;
         const a=Math.floor(w*.35),b=Math.floor(w*.4);
         const c=Math.max(0,w-a-b-30);
         objects.setBounds(x,y,a,24);

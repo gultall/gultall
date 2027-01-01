@@ -127,7 +127,7 @@ export function leave(frame) {
     if (!paused) host.capture(frame.failure ?? current?.site);
 }
 
-export function point(frame, location, handled, evaluate) {
+export function point(frame, location, handled, evaluate, entry = false) {
     if (frame.suspended) resume(frame);
     current = frame;
     frame.failure = undefined;
@@ -136,7 +136,7 @@ export function point(frame, location, handled, evaluate) {
     host.capture(site);
     receive();
     if (breaks.has(location.path + ":" + location.line)) stop("breakpoint", site);
-    else if (step && (step.op === "into" || step.op === "pause" || step.frame === frame))
+    else if (!entry && step && (step.op === "into" || step.op === "pause" || step.frame === frame))
         stop(step.op, site);
 }
 

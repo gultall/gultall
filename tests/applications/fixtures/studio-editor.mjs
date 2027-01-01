@@ -61,6 +61,10 @@ for (const cell of [8,10]) {
     check(draws.some(d=>d[0]===8 && d[10]==="13"));
     check(draws.some(d=>d[0]===0 && d[1]===0x22549b && d[4]===2*cell));
     check(draws.some(d=>d[0]===1 && d[1]===0xff6675 && d[2]===x-2*cell));
+    let clicked;
+    editor.toggleBreakpoint=line=>{clicked=line;};
+    editor.onPointerDown({code:272,x:15,y});
+    check(clicked===12 && editor.selectionCaret===16);
     editor.onPointerDown({code:272,x:x-cell,y});
     check(editor.selectionCaret===15);
     editor.select(46,46);
