@@ -26,7 +26,7 @@ directories by name, inspect metadata and transfer a selected item.
 The grant leaves directory listing, file contents, execution and ordinary
 ACL edits subject to stored permissions. Administrator can
 explicitly [recover a selected USB ext4 folder](../using/shell.md#recover-a-folder-on-a-usb-disk).
-The override is limited to ownership changes through ACL operation 7. [Filesystem layout](../architecture/filesystem-layout.md) · M37a scope
+Single-item transfers use ACL operation 6 and recursive recovery uses operation 7. Protected launch checks account for both direct and potential ownership. [Filesystem layout](../architecture/filesystem-layout.md) · M37a scope
 
 ## Authorization across a delegated launch
 

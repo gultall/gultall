@@ -1402,6 +1402,11 @@ impl Place {
         if !self.may_change(caller, Access::Mutate)? {
             return Ok(());
         }
+        // A caller who can take the selected entry can satisfy the sticky
+        // ownership check later, even if that check would fail right now.
+        if caller.administers_ownership(entry) {
+            return Err(FsError::AccessDenied);
+        }
         let name = entry.name();
         let name_check = match name {
             Name::Small(bytes) => caller.check_name(self, bytes.as_slice()),
@@ -1435,6 +1440,8 @@ impl Place {
             Ok(())
         });
         match edit {
+            // Taking ownership permits a subsequent ACL edit.
+            Ok(()) if caller.administers_ownership(self) => Ok(true),
             Ok(()) => self.with_acl(|acl| Ok(acl.owner == caller.owner())),
             Err(FsError::AccessDenied) => Ok(false),
             Err(error) => Err(error),
