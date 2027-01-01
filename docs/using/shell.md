@@ -1,5 +1,15 @@
 # Terminal and shell
 
+## Check network connectivity
+
+Run `cat /sys/network` to inspect automatic configuration and find
+the interface ID. With QEMU user networking and an IPv4 lease, try
+`ping -4 -c 3 10.0.2.2` to probe the virtual gateway. Use a numeric
+IPv6 peer such as `ping -6 -c 3 2001:db8:1::42` on a test network.
+Append the interface ID for link-local peers, as in `ping fe80::42%1`.
+Without `-c`, press Ctrl+C to stop. See `man ping` for exit codes
+and [Network Activity](desktop.md#check-network-activity) for live rates.
+
 ## Use symbolic links
 
 Run `ln -s TARGET LINK` in the shell to create a link on writable ext4.

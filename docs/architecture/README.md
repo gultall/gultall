@@ -19,3 +19,7 @@ Processes exchange messages and handles through [IPC](../../kernel/src/ipc/mod.r
 ## Open and save files
 
 The [virtual filesystem](vfs.md) resolves paths in the [mounted namespace](filesystem-layout.md) and checks access using the caller's credentials. [Ext4 I/O](ext4-io.md) backs the system and data volumes. Other paths may refer to [removable media](removable-media.md), [USB storage](usb-storage.md) or a [shared host directory](host-sharing.md). The backing store determines when changes become durable.
+
+## Connect to a network
+
+The [virtio-net driver](virtio-net.md) supplies Ethernet frames to the [network stack](../../kernel/src/network/) on QEMU.

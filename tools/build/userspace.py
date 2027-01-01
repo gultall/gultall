@@ -261,13 +261,13 @@ def stage_payloads(qualification, system, jobs, kernel=None, *, profile):
             programs.append((name, text_objects))
         if system:
             programs.extend([("greeter", text_objects), ("login_actions", ()), ("runasd", ()),
-                             ("mountd", ()),
+                             ("mountd", ()), ("network_status", text_objects),
                              ("crashd", ()), ("welcome", text_objects),
                              ("bitblast", (*text_objects, *password_objects))])
     programs.extend([("fetch", ()), ("folder_action", ())])
     payload_tool(PIC_C_FLAGS + ["userspace/commands/error_text.c", "-o", BUILD / "command_error_text.o"])
     syscall = hosted_rust.syscall_library(compiler)
-    for stem in ("lspci", "lsusb"):
+    for stem in ("lspci", "lsusb", "ping"):
         prepare_command(stem)
         elf = BUILD / f"{stem}.elf"
         hosted_rust.compile_program(compiler, sysroot, ROOT / f"userspace/commands/{stem}.rs", elf,

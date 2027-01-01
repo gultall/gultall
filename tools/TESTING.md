@@ -15,6 +15,12 @@ Run `just test --list` to discover suites. `python3 tools/test.py` accepts
 the same arguments. Both start from the repository root and make the
 build tools and test helpers available to the selected scenario.
 
+- `just test network-activity build/gultall-system.img build/network-activity`
+  boots two disposable installed copies under TCG. With no NIC and with
+  QEMU user networking it checks the tray, window, menu stability, report
+  and numeric ping. It drops carrier after probing the user-mode gateway,
+  logs out with the window open and checks the next login.
+  Pass `--mode none` or `--mode user` to run just one case.
 - `just test desktop`, `applications`, `storage`, `userspace` and `hardware`
   group focused host checks. Hardware checks here use simulated inputs.
 - `just test fmt` and `just test lint` run formatting and compiler checks.
@@ -226,3 +232,77 @@ just test interpreters --only rad --accel tcg --output build/rad-run
 just test interpreters --only package-ui --only packages --accel tcg --output build/studio-packages
 just test interpreters --only debugger --accel tcg --output build/studio-debugger
 ```
+
+## Virtio-net
+
+Run `just build` and then `just test network --output build/net-run` to exercise
+the production image under Q35 with four virtual CPUs, TCG and 2 GiB of RAM.
+Use a fresh directory. Each case copies the disk and boots the ordinary live
+desktop. The test launches Terminal, runs the installed shell and saves
+`/sys/network`, ping output and exit statuses in the guest home directory.
+The harness checks these files in snapshots of the data volume. It also saves
+the final terminal screen, serial log and peer observations. The peer uses a
+private Unix datagram socket. No TAP device or network privileges are needed.
+
+Select individual cases with repeatable `--mode dual`, `--mode v4`,
+`--mode slaac`, `--mode managed`, `--mode local`, `--mode none`, `--mode access`,
+`--mode unknown`, `--mode late-servers` or `--mode late-other`.
+The late-servers peer waits for the fifth DISCOVER and Solicit, then
+offers a ten-second lease in each family. Both discovery exchanges have
+already taken longer than ten seconds. The peer grants longer leases
+for the ping checks. The late-other peer waits for fallback DHCPv6
+before advertising SLAAC with the other-configuration flag. It answers
+the Information-request and checks the reported DNS server.
+Pass `--accel kvm` on hosts with KVM access. The Ethernet peer checks outgoing
+checksums and destinations, answers ARP and Neighbor Solicitation, supplies
+the selected configuration, duplicates replies and sends independent echo
+challenges. Dual stack also exercises simultaneous callers, lost replies,
+Ctrl+C, router withdrawal and IPv4 conflict. The `none` case omits the NIC.
+The `access` case offers ACCESS_PLATFORM and requires the driver to decline
+the NIC. The `unknown` case disables STATUS and exercises link-local echo.
+The IPv4 case delays a response beyond a second to check probe spacing.
+The host tests include split-ring ownership, wrapping indices, malformed
+completions and launcher options.
+
+Run `just test network-authority --output build/net-authority --accel kvm`
+after building the image. This test installs a native probe in a disposable
+root volume. The guest first calls both families directly and through
+children, grandchildren and the installed ping command. The peer checks
+the number and destinations of requests. Sixteen children then compete
+for twelve session slots while the peer withholds replies to a selected
+sequence. The guest checks for four immediate resource errors, twelve
+timeouts and successful probes after capacity returns. It repeats the
+permission comparison through authenticated Administrator delegation and
+logs out during ARP resolution.
+
+Use `just test network-authority --outside --output build/net-outside --accel kvm`
+for an independent installed-mode boot. This copy runs the probe in the
+greeter and crash service roles. Both must return a marker only after
+both families fail with EACCES. Neither test modifies the original image.
+Run these cases serially because they compile different versions of the
+same probe. Omit `--accel kvm` for software emulation.
+
+`cargo test -p gultall-core --test network` runs the kernel protocols
+and mailbox against a fake clock, task and frame transport. It forces
+TX backpressure before logout, cancellation, timeout and device failure.
+The synchronous worker completes before the waiter registers. The test
+checks for one wake claim and an empty queue, including after a duplicate
+reply. This checks ordering independently of the guest scheduler.
+
+### M49a test evidence
+
+On QEMU 11.1.4 with KVM and an AMD Ryzen AI 9 HX PRO 370, all ten
+network profiles passed with Q35, four vCPUs and 2 GiB. Both clients
+bound leases when servers answered on the fifth discovery attempt.
+A late O-only router advertisement prompted an Information-request
+and the guest reported 2001:db8:1::42 as its DNS server. The dual-stack
+fixture assigned 192.0.2.37/24 and a SLAAC address in 2001:db8:1::/64.
+The managed case assigned 2001:db8:1::37 via DHCPv6. The independent
+peer verified echo in both directions. The authority tests passed with
+the same VM configuration. The activity suite used 1 GiB and four vCPUs.
+It observed three replies from 10.0.2.2, carrier loss and a fresh tray
+client after login. The no-NIC case showed an empty report.
+
+These runs did not inject a device reset timeout, resource allocation
+failure, an interrupt at each park boundary or sustained RX during disk
+I/O. Forced TX backpressure during logout was tested on the host.

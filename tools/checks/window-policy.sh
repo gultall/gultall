@@ -28,3 +28,7 @@ rustc --edition=2024 --test -L dependency=build/ui-test --extern gultall_syscall
 build/lspci-test
 rustc --edition=2024 --test -L dependency=build/ui-test --extern gultall_syscall=build/ui-test/libgultall_syscall.rlib --extern gultall_text=build/ui-test/libgultall_text.rlib --extern gultall_settings=build/ui-test/libgultall_settings.rlib --extern gultall_ui=build/ui-test/libgultall_ui.rlib userspace/desktop/terminal/terminal.rs -o build/terminal-policy-test
 build/terminal-policy-test
+rustc --edition=2024 --test -L dependency=build/ui-test --extern gultall_syscall=build/ui-test/libgultall_syscall.rlib --extern gultall_text=build/ui-test/libgultall_text.rlib --extern gultall_settings=build/ui-test/libgultall_settings.rlib userspace/desktop/network_status/network_status.rs -o build/network-status-test
+build/network-status-test
+rustc --edition=2024 --test --extern gultall_syscall=build/ui-test/libgultall_syscall.rlib userspace/commands/ping.rs -o build/ping-test
+build/ping-test

@@ -191,7 +191,7 @@ def assemble(compiler, kernel, legacy_desktop, sysroot, system):
                                or file.name in {"desktop.jsonc", "shell.jsonc", "crashd.jsonc",
                                                 "runasd.jsonc", "greeter.jsonc", "desktop-shell.jsonc",
                                                 "login-actions.jsonc", "maintenance-shell.jsonc",
-                                                "mountd.jsonc"}):
+                                                "mountd.jsonc", "network-status.jsonc"}):
             if not re.fullmatch(r"[A-Za-z0-9_.-]+", file.name):
                 raise ValueError("unsupported packaged config filename")
             system_files[f"/etc/init/services/{file.name}"] = file

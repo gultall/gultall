@@ -653,6 +653,7 @@ pub fn discover() {
             continue;
         }
         let (kind, result) = match function.word(2) {
+            0x1041 => ("NETWORK", crate::virtio_net::probe(function)),
             0x1042 => ("BLOCK", crate::virtio_blk::probe(function)),
             0x105a => ("FILESYSTEM", crate::virtio_fs::probe(function)),
             0x1052 => ("INPUT", crate::virtio_input::probe(function)),

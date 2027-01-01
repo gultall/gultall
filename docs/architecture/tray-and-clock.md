@@ -66,6 +66,23 @@ session retains its tray connections. Logout retires the compositor, shell,
 clients and session directory. Shutdown and Restart use the existing
 [authenticated power policy](shutdown.md).
 
+## Network Activity
+
+The login target starts `/usr/libexec/network-status` at desktop readiness.
+It uses ordinary session lookup, the public tray protocol and read-only
+access to `/sys/network`. A sampler hands off owned interface data to the UI
+through a single slot. The tray thread maintains its own two-second heartbeat
+and reconnects if the transport closes. Only changes in status replace
+the icon, so routine counter updates leave an open menu alone.
+
+Rates use report timestamps and byte deltas per interface ID. A failed
+read, a decrease in a counter, a nonpositive interval or a gap over
+2.5 seconds breaks continuity. The first new sample shows totals with
+unavailable rates. A snapshot older than 2.5 seconds is hidden. The
+window can close independently of the tray. Repeated activation reopens
+the view at its previous size and scroll position using normal window
+publication to bring it forward.
+
 ## Public tray protocol
 
 Open `gultall.tray` with SEND in the active session's IPC directory. The

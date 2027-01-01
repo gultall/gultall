@@ -116,6 +116,7 @@ mod login;
 #[path = "tests/mapping_tests.rs"]
 mod mapping_tests;
 mod memory;
+mod network;
 #[path = "filesystem/node.rs"]
 mod node;
 #[cfg(not(feature = "qualification"))]
@@ -205,6 +206,8 @@ mod virtio_fs;
 mod virtio_gpu;
 #[path = "drivers/input/virtio_input.rs"]
 mod virtio_input;
+#[path = "drivers/network/virtio_net.rs"]
+mod virtio_net;
 #[path = "drivers/virtio_pci.rs"]
 mod virtio_pci;
 #[cfg(feature = "qualification")]

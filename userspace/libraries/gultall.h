@@ -657,6 +657,18 @@ typedef struct { uint64_t size, version, index, process_id, kind, status, detail
  * The interpreter reopens the source with the child's ordinary authority.
  * A local endpoint RECEIVE startup grant returns EACCES.
  * See call 38 for header bounds, layouts, registers and input lifetimes. */
+#define GULTALL_NETWORK_ECHO 1ULL
+#define GULTALL_SPAWN_DROP_NETWORK_ECHO 4ULL
+typedef struct {
+    uint32_t version, family;
+    uint64_t interface;
+    uint8_t destination[16];
+    uint32_t timeout_ms;
+    uint16_t sequence;
+    uint8_t ttl, reserved;
+    uint64_t rtt_ns;
+} gultall_icmp_echo_desc;
+static inline int64_t gultall_icmp_echo(gultall_icmp_echo_desc *d) { return gultall_raw(77,(uint64_t)d,0,0); }
 static inline int64_t gultall_process_spawn(uint64_t descriptor) { return gultall_raw(38,descriptor,0,0); }
 /* A finite wait with count zero requires a writable result but allocates no
  * wait backing. See SYSCALLS.md call 39 for deadlines and errors. */

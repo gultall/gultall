@@ -17,7 +17,7 @@ class Guest:
     def __init__(self, cpus, name, keyboards=2, root=None, debug_exit=True, ps2=False, hpet=True, keyboard_display_offset=0, image=None, resolution=None, graphics=False, frontend="none", graphics_size=None, extra_devices=(), ram=128, text_profile=False, extra_options=(), usb=False, system_image=None,
                  host_share_socket=None, share_tag=None, accel=None, allow_reboot=False, system_blkdebug=None, system_usb=False,
                  system_usb_port=1, system_usb_superspeed_ports=4, data_image=None, data_blkdebug=None,
-                 ps2_only=False, command_transform=None):
+                 ps2_only=False, command_transform=None, network=None):
         self.directory = (root or gultall.BUILD / 'm11c') / name
         self.directory.mkdir(parents=True, exist_ok=True)
         self.log = self.directory / 'serial.log'
@@ -28,7 +28,7 @@ class Guest:
         base = gultall.command(cpus, ram, f'file:{self.log}', ps2=ps2 or ps2_only or text_profile,
                              graphics=graphics, display=frontend, keyboard=text_profile,
                              system_image=system_image, host_share_socket=host_share_socket,
-                             share_tag=share_tag, data_image=data_image, fixture_image=image)
+                             share_tag=share_tag, data_image=data_image, fixture_image=image, network=network)
         if system_usb:
             if system_image is None or not text_profile or graphics:
                 raise ValueError('restricted USB root requires a system image and programmed-I/O console')

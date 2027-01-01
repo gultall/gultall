@@ -1862,6 +1862,16 @@ and 168/8. All layouts share the version-2 field prefix described under
 retired or unknown size/version pair returns EINVAL before the descriptor body
 is read. An unreadable 16-byte header returns EFAULT.
 
+All layouts accept `SPAWN_DROP_NETWORK_ECHO` (4) at offset 16 in
+addition to the flags described below. Zero preserves the parent’s
+network rights. Setting this bit removes the only current permission,
+`NETWORK_ECHO` (1), for the child and its descendants. It works without
+a job or console. Bootstrap admission to a signed-in login grants echo
+unless dropped. Maintenance, greeter and unsigned processes have no
+default. A brokered launch inherits the initiating client’s effective
+rights even when changing principal. The effective set belongs to the
+process and applies to every thread and executable.
+
 A counted path follows existing VFS rules;
 relative paths use a retained snapshot of caller cwd. Child cwd is independent.
 Each argument entry is two u64 words `address, bytes`; embedded NUL is EINVAL.
@@ -2523,7 +2533,7 @@ clobbers, errors and C/Rust wrapper layouts remain unchanged.
 ## Process environments (M13b)
 
 The base Call 38 layout is an **88-byte version-2 descriptor**, consecutive u64 words:
-`size=88, version=2, flags=0, path, path_bytes, arguments, argument_count,
+`size=88, version=2, flags, path, path_bytes, arguments, argument_count,
 grants, grant_count, environment, environment_count`. Offset 72 is the environment array address and offset 80 is its count.
 Each entry is the 16-byte counted-string pair `{address, bytes}`, containing the
 complete `NAME=value` without NUL. Zero count explicitly means empty and ignores
@@ -4797,7 +4807,7 @@ classification are unknown. The same metadata authority as other storage modes
 applies. No space accounting or disk-name lookup occurs.
 
 **Call 38, version 7** takes 96 bytes. The first eleven words match the v2
-environment descriptor, with `size=96`, `version=7`, and `flags=0`.
+environment descriptor, with `size=96`, `version=7`, and optional echo restriction.
 The final word is a retained open directory handle with FS_METADATA. The
 child inherits login membership, the current job and standard streams, and
 receives that location as its initial working directory. Absolute commands
@@ -4980,7 +4990,7 @@ entry advances the shared cursor. An unqualified description returns
 EOPNOTSUPP. The previous versions retain their explicit cookie behavior.
 
 **Call 38 v8.** The 168-byte descriptor keeps the first 152 bytes of v4.
-Flags, the ordinary grant vector and its count, and words at offsets 96
+Flags other than the echo restriction, the ordinary grant vector and its count, and words at offsets 96
 through 120 must be zero. The word at offset 88 may specify a retained hosted
 cwd with current native traversal authority. Zero snapshots the caller's
 cwd in the ordinary way. The three explicit native standard bindings are
@@ -5046,3 +5056,43 @@ Successful publication returns zero. Returns EACCES (-13) outside the
 instrumented process names, EINVAL (-22) for an invalid size or record,
 EFAULT (-14) for inaccessible input, or ENOMEM (-12) if copying input
 exhausts its backing.
+
+## Call 77 · ICMP echo
+
+Set RAX to 77 and RDI to the address of a resident, readable and writable
+48-byte descriptor. RSI and RDX are ignored. The C binding uses
+`gultall_icmp_echo_desc` and `gultall_icmp_echo`. Rust uses `IcmpEcho` and
+`icmp_echo`. All integers except the address use native byte order.
+
+| Offset | Type | Meaning |
+| --- | --- | --- |
+| 0 | u32 | Version 1 |
+| 4 | u32 | Family 4 or 6 |
+| 8 | u64 | Boot-local interface ID, or zero for automatic selection. IPv6 link-local requires an explicit ID. |
+| 16 | 16 bytes | Unicast destination in network byte order. Pad IPv4 on the right with twelve zeros. |
+| 32 | u32 | Timeout in milliseconds, 1 through 60000, including resolution |
+| 36 | u16 | Sequence |
+| 38 | u8 | Initially zero. Receives TTL or hop limit. |
+| 39 | u8 | Reserved, zero |
+| 40 | u64 | Initially zero. Receives round-trip nanoseconds from TX submission. |
+
+Zero means a matching reply. Destination and sequence identify the peer
+and returned sequence. The kernel chooses the source, identifier and
+nonce. It copies the entire input before queuing and retains no VM guard
+or pointer to user storage while waiting. Keep the descriptor mapped and
+exclusive through return. Only the returning caller copies out on success.
+A copyout failure can follow a completed exchange.
+
+An active, admitted signed-in process with `NETWORK_ECHO` is required.
+Denial returns EACCES (-13) before routing. Other errors include EFAULT
+(-14), EINVAL (-22), EOVERFLOW (-75), ENODEV (-19), ENETDOWN (-100),
+ENETUNREACH (-101), ETIMEDOUT (-110), EINTR (-4), ENOMEM (-12),
+ENOBUFS (-105) and EAGAIN (-11) for exhausted budgets or entropy.
+Process cancellation can retire the caller before userspace sees the
+result. Console interruption retains job status 130.
+
+The process, login and interface admit at most 4, 12 and 16 outstanding
+requests respectively, and 8, 24 and 32 starts per monotonic second.
+Both families share those limits. Cancellation releases outstanding
+capacity and leaves the rate charge in place. See the
+[network stack](virtio-net.md) for worker and report lifetimes.

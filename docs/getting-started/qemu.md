@@ -31,3 +31,17 @@ python3 tools/gultall.py run --system --system-image build/split-system.img --sp
 ```
 
 For a headless check without KVM, see [testing](../testing/README.md).
+
+## Attach a network
+
+To attach a modern [virtio-net device](../architecture/virtio-net.md) with QEMU user networking, run the following command.
+
+```sh
+python3 tools/gultall.py run --network user
+```
+
+In Terminal, inspect `cat /sys/network`. Once IPv4 is bound, try `ping -4 -c 3 10.0.2.2` for QEMU's default gateway. User networking filters unsolicited inbound traffic. A lease alone does not establish Internet reachability.
+
+Use `--network none` to disable the emulated NIC explicitly. Omitting both options preserves QEMU's existing defaults.
+
+For two-way Ethernet tests, a host peer can bind a Unix datagram socket at `H` and send frames to `G`. Use distinct short paths in a private temporary directory. Start the peer first and pass `--network-dgram G H` to the launcher with the actual paths. QEMU binds the unused guest path. Each datagram carries one Ethernet frame without an FCS. The Python launcher accepts `network=(guest_path, peer_path)`. Both system and fixture boots expose RDRAND with these profiles.

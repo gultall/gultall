@@ -1209,7 +1209,7 @@ pub(crate) fn spawn_brokered(
 
 fn spawn_prepared(
     t: &Task,
-    d: [u64; 21],
+    mut d: [u64; 21],
     mut broker: Option<crate::login::BrokerLaunch>,
 ) -> Result<u64, i64> {
     use crate::process_observation::SystemService;
@@ -1256,6 +1256,25 @@ fn spawn_prepared(
         login.as_ref().and_then(|s| s.principal.clone())
     } else {
         t.space.principal.clone()
+    };
+    // Bit 2 drops the only M49a right, including on hosted and folder launches.
+    let drop_echo = d[2] & 4 != 0;
+    d[2] &= !4;
+    let permissions = if drop_echo {
+        0
+    } else if let Some(b) = &broker {
+        b.client.network_permissions
+    } else if explicit_login {
+        if login
+            .as_ref()
+            .is_some_and(|s| s.signed_in() && !s.maintenance())
+        {
+            crate::network::NETWORK_ECHO
+        } else {
+            0
+        }
+    } else {
+        t.space.network_permissions
     };
     let folder_action = d[1] == 7;
     let hosted = d[1] == 8;
@@ -1628,6 +1647,7 @@ fn spawn_prepared(
                     Some(crate::block::admin::StorageFixture::resolve()?);
                 child_ref.space.startup_reporter = false;
             }
+            child_ref.space.network_permissions = permissions;
             child_ref.space.login = login;
             child_ref.space.principal = principal;
             #[cfg(feature = "qualification")]

@@ -1,5 +1,6 @@
 """QEMU hardware, display and disk configuration."""
 import argparse
+from pathlib import Path
 import re
 import subprocess
 from build.common import BUILD, FIRMWARE, FIXTURE_IMAGE, FIXTURE_PORT
@@ -15,14 +16,29 @@ def ext4_disk_options(image):
 
 def command(cpus, ram, log, debug=False, display="none", keyboard=False, ps2=False, graphics=False,
             ext4_image=None, system_image=None, host_share_socket=None, share_tag=None, data_image=None,
-            fixture_image=None):
+            fixture_image=None, network=None):
     args = ["qemu-system-x86_64", "-machine", "q35" if ps2 else "q35,i8042=off", "-accel", "kvm", "-cpu", "qemu64,+nx,+fxsr,+sse,+sse2", "-smp", str(cpus), "-m", str(ram),
             "-drive", f"if=pflash,format=raw,readonly=on,file={FIRMWARE}",
             "-display", display, "-serial", log, "-monitor", "none", "-no-reboot",
             "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04"]
-    if system_image is not None:
-        # Native GPT installation generates new disk and partition identities.
+    if system_image is not None or network is not None:
+        # Installation identities and automatic network configuration need entropy.
         args[args.index("-cpu") + 1] += ",+rdrand"
+    if network == "none":
+        args += ["-nic", "none"]
+    elif network is not None:
+        if network == "user":
+            backend = "user,id=n0"
+        elif isinstance(network, tuple) and len(network) == 2:
+            guest, peer = (str(Path(path).resolve()).replace(",", ",,") for path in network)
+            if guest == peer:
+                raise ValueError("guest and peer datagram paths must be distinct")
+            backend = (f"dgram,id=n0,local.type=unix,local.path={guest},"
+                       f"remote.type=unix,remote.path={peer}")
+        else:
+            raise ValueError("expected 'none', 'user' or a pair of datagram paths")
+        args += ["-netdev", backend, "-device", "virtio-net-pci,disable-legacy=on,netdev=n0"]
+    if system_image is not None:
         filename = str(system_image.resolve()).replace(",", ",,")
         args += ["-drive", f"if=none,id=system,format=raw,cache=writeback,file={filename}",
                  "-device", "virtio-blk-pci,disable-legacy=on,drive=system,addr=07.0,bootindex=1"]

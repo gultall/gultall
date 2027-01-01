@@ -658,6 +658,7 @@ pub fn boot_workloads() -> Result<(), Error> {
 fn start_boot_devices() -> bool {
     let virtio_keyboard = crate::virtio_input::activate();
     let virtio_display = crate::virtio_gpu::activate();
+    crate::virtio_net::activate();
     if crate::boot::profile() == crate::boot::Profile::FirmwareDesktop
         || (!cfg!(feature = "qualification")
             && crate::boot::profile() == crate::boot::Profile::Default
@@ -1069,6 +1070,7 @@ extern "C" fn interrupt_dispatch(ctx: u64) -> u64 {
         || (t.vector == 66 && crate::i8042::interrupt())
         || ((67..255).contains(&t.vector)
             && (crate::virtio_input::interrupt(t.vector as usize)
+                || crate::virtio_net::interrupt(t.vector as usize)
                 || crate::graphics::interrupt(t.vector as usize)
                 || crate::virtio_blk::interrupt(t.vector as usize)
                 || crate::i2c_trackpad::interrupt(t.vector as usize)
@@ -1518,6 +1520,7 @@ extern "C" fn syscall_dispatch(ctx: u64) -> u64 {
                 t.rax =
                     crate::surface::control(task, t.rdi, t.rsi, t.rdx).unwrap_or_else(|e| e as u64);
             }
+            77 => t.rax = crate::network::echo(task, t.rdi).unwrap_or_else(|e| e as u64),
             53 => {
                 t.rax = crate::login::control(task, t.rdi).unwrap_or_else(|e| e as u64);
             }
@@ -1965,8 +1968,10 @@ pub fn grant(p: *mut Task, commit: impl FnOnce()) -> bool {
 pub fn cancel(p: *mut Task) {
     // SAFETY: caller holds membership, pinning p until the request is recorded.
     let t = unsafe { &*p };
-    let _park = t.park.lock();
-    t.cancelled.store(true, Ordering::Relaxed);
+    crate::network::barrier(|| {
+        let _park = t.park.lock();
+        t.cancelled.store(true, Ordering::Release);
+    });
 }
 pub fn close_ownership(p: *mut Task) {
     // SAFETY: retirement owns p. This terminal flag is never reset by parking.

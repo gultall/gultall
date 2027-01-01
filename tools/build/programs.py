@@ -53,7 +53,7 @@ DESKTOP_APPS = {"checkers": "checkers", "minesweeper": "minesweeper",
                "control_panel": "control-panel", "system_properties": "system-properties",
                "keyboard_settings": "keyboard-settings", "mouse_settings": "mouse-settings",
                "automatic_login_settings": "automatic-login-settings", "power_settings": "power-settings"}
-DOCUMENTED_PAYLOADS = set(COMMANDS) | {"fetch", "lspci", "lsusb", "folder_action", "open", "command_fixture", "shell", "terminal", "editor", "bitblast", "surfacedemo"} | MAN_TEST_PAYLOADS | set(MLIBC_PROBES) | HOSTED_TOOLS.keys() | CARD_GAMES.keys() | DESKTOP_APPS.keys()
+DOCUMENTED_PAYLOADS = set(COMMANDS) | {"fetch", "lspci", "lsusb", "ping", "folder_action", "open", "command_fixture", "shell", "terminal", "editor", "bitblast", "surfacedemo"} | MAN_TEST_PAYLOADS | set(MLIBC_PROBES) | HOSTED_TOOLS.keys() | CARD_GAMES.keys() | DESKTOP_APPS.keys()
 FONT_ASSETS = {
     "JetBrainsMonoNL-BoldItalic.ttf": "vendor/jetbrains-mono/JetBrainsMonoNL-BoldItalic.ttf",
     "JetBrainsMonoNL-Italic.ttf": "vendor/jetbrains-mono/JetBrainsMonoNL-Italic.ttf",
@@ -75,9 +75,9 @@ FONT_ASSETS = {
     "DejaVuSerif.ttf": "vendor/dejavu-sans/DejaVuSerif.ttf",
     "DejaVuSans-LICENSE.txt": "vendor/dejavu-sans/LICENSE",
 }
-NORMAL_PAYLOADS = set(COMMANDS) | HOSTED_TOOLS.keys() | {"fetch", "lspci", "lsusb", "folder_action", "open", "shell", "ipc_coordinator", "ipc_worker", "filesystem", "filesystem_rust", "keyboard", "init", "compositor", "desktop_shell", "terminal", "editor", "find_window", "greeter"} | CARD_GAMES.keys() | DESKTOP_APPS.keys()
+NORMAL_PAYLOADS = set(COMMANDS) | HOSTED_TOOLS.keys() | {"fetch", "lspci", "lsusb", "ping", "folder_action", "open", "shell", "ipc_coordinator", "ipc_worker", "filesystem", "filesystem_rust", "keyboard", "init", "compositor", "desktop_shell", "terminal", "editor", "find_window", "greeter"} | CARD_GAMES.keys() | DESKTOP_APPS.keys()
 SESSION_PAYLOADS = {"login_actions": "/usr/libexec/login-actions", "runasd": "/usr/libexec/runasd",
-                    "mountd": "/usr/libexec/mountd",
+                    "mountd": "/usr/libexec/mountd", "network_status": "/usr/libexec/network-status",
                     "fat_volume": "/usr/libexec/fat-volume",
                     "crashd": "/usr/libexec/crashd", "welcome": "/etc/login.d/welcome"}
 INSTALLER_FILES = {"/bin/bitblast"}

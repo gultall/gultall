@@ -68,6 +68,8 @@ pub struct Process {
     pub fs: Option<crate::filesystem::Context>,
     #[cfg(not(feature = "qualification"))]
     pub(crate) volume_worker: Option<crate::fs_ref::Strong<crate::userfs::Channel>>,
+    pub(crate) network_permissions: u64,
+    pub(crate) echo_rate: crate::network::Rate,
     pub terminating: AtomicBool,
     pub critical: AtomicBool,
     #[cfg(not(feature = "qualification"))]
@@ -141,6 +143,8 @@ impl Process {
                 volume_worker: None,
                 space: Space::empty(),
                 observation: crate::process_observation::Observation::new(),
+                network_permissions: 0,
+                echo_rate: crate::network::Rate::new(),
                 terminating: AtomicBool::new(false),
                 critical: AtomicBool::new(false),
                 #[cfg(not(feature = "qualification"))]
@@ -233,7 +237,7 @@ impl Process {
                 self.terminal([4, 0, 2]);
             }
             self.life.0.store(false, Ordering::Release);
-            self.terminating.store(true, Ordering::Release);
+            crate::network::barrier(|| self.terminating.store(true, Ordering::Release));
             delegations.take()
         };
         if let Some(members) = delegated {

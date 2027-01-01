@@ -194,6 +194,7 @@ pub(crate) enum Report {
     AcpiTable(&'static crate::acpi::export::Table),
     IoPorts,
     Interrupts,
+    Network,
     Processes,
     Usb,
     #[cfg(not(feature = "qualification"))]
@@ -256,6 +257,7 @@ pub(crate) fn mount(namespace: &Namespace, root: &Location) -> FsResult<()> {
     }
     add(namespace, &base, b"ioports", Report::IoPorts)?;
     add(namespace, &base, b"interrupts", Report::Interrupts)?;
+    add(namespace, &base, b"network", Report::Network)?;
     add(namespace, &base, b"processes", Report::Processes)?;
     add(namespace, &base, b"usb", Report::Usb)?;
     #[cfg(not(feature = "qualification"))]
@@ -505,6 +507,7 @@ pub struct Reader {
 }
 struct Cursor {
     text: Text<1536>,
+    network: Option<Owned<Text<3968>>>,
     delivered: usize,
     stage: u8,
     index: usize,
@@ -525,6 +528,13 @@ impl Reader {
         let mut cursor = Cursor {
             platform_range,
             platform_loss,
+            network: if matches!(report, Report::Network) {
+                let mut text = Owned::new(Text::new()).map_err(|_| -12)?;
+                crate::network::report(&mut *text).map_err(|_| -75)?;
+                Some(text)
+            } else {
+                None
+            },
             text: Text::new(),
             delivered: 0,
             stage: 0,
@@ -627,6 +637,15 @@ impl Reader {
 }
 impl Cursor {
     fn advance(&mut self, report: &Report) -> fmt::Result {
+        if let Some(snapshot) = &self.network {
+            let remaining = &snapshot.as_bytes()[self.index..];
+            let n = remaining.len().min(self.text.bytes.len());
+            self.text.bytes[..n].copy_from_slice(&remaining[..n]);
+            self.text.len = n;
+            self.index += n;
+            self.delivered = 0;
+            return Ok(());
+        }
         self.text.len = 0;
         self.delivered = 0;
         let out = &mut self.text;
@@ -820,6 +839,7 @@ impl Cursor {
                 Report::Ungrouped => {
                     return writeln!(out, "{{\"version\":{VERSION},\"logical_cpus\":[");
                 }
+                Report::Network => unreachable!(),
                 Report::Processes => {
                     return writeln!(out, "{{\"version\":{VERSION},\"processes\":[");
                 }

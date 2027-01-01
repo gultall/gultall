@@ -42,6 +42,21 @@ Font Viewer's left pane, then select **Emoticons** in the alphabetical
 middle pane. The right pane shows the glyphs.
 [Terminal and Editor font settings](../../config/README.md#terminal-and-editor-fonts)
 
+## Check network activity
+
+Click the monitor icon beside the clock, or right-click it and choose
+**Network Activity**. The icon shows a red cross when disconnected,
+yellow dots while configuring, a blue L for link-local connectivity,
+a green check for an assigned non-link-local address, or a question
+mark when status is unavailable. A green check describes the local
+configuration. It does not guarantee Internet access.
+
+The window shows each interface's IPv4 and IPv6 addresses, family states,
+upload and download speeds, and byte totals. Rates need two consecutive
+samples and include network control traffic. Use the mouse wheel or arrow
+keys to scroll. Escape closes the window and keeps the tray icon.
+See [numeric ping](shell.md#check-network-connectivity) for a reachability test.
+
 ## Make a picture with Stickers
 
 Open **Stickers** from Programs or type `stickers` in Terminal. Drag a

@@ -2698,6 +2698,28 @@ pub struct StartupConsole {
 /// Flags at byte 16 of the 128-byte console spawn descriptor. Creating a job
 /// requires a lending endpoint and u64::MAX in output_grant.
 pub const SPAWN_JOB: u64 = 1;
+pub const SPAWN_DROP_NETWORK_ECHO: u64 = 4;
+pub const NETWORK_ECHO: u64 = 1;
+
+#[repr(C)]
+#[derive(Default, Clone, Copy)]
+pub struct IcmpEcho {
+    pub version: u32,
+    pub family: u32,
+    pub interface: u64,
+    pub destination: [u8; 16],
+    pub timeout_ms: u32,
+    pub sequence: u16,
+    pub ttl: u8,
+    pub reserved: u8,
+    pub rtt_ns: u64,
+}
+/// # Safety
+/// Keep the descriptor resident and exclusively writable during call 77.
+pub unsafe fn icmp_echo(desc: &mut IcmpEcho) -> i64 {
+    // SAFETY: the caller provides the resident input/output descriptor.
+    unsafe { raw(77, desc as *mut _ as u64, 0, 0) }
+}
 pub const SPAWN_BACKGROUND: u64 = 2;
 /// Console launch plan. output_grant is a one-based descriptor grant slot, or
 /// u64::MAX for a new loan endpoint. Zero means no output. A background job

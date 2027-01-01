@@ -337,6 +337,7 @@ pub(crate) struct Session {
     pub(crate) account: u32,
     pub(crate) principal: Option<Strong<Principal>>,
     unlock_greeter: bool,
+    pub(crate) echo_rate: crate::network::Rate,
     active: AtomicBool,
     state: Lock<State>,
 }
@@ -459,6 +460,7 @@ impl Session {
             account,
             principal,
             unlock_greeter,
+            echo_rate: crate::network::Rate::new(),
             active: AtomicBool::new(true),
             state: Lock::new(State {
                 head: NULL,
@@ -913,7 +915,7 @@ impl Session {
             if state.power {
                 return Err(-16);
             }
-            if self.active.swap(false, Ordering::AcqRel) {
+            if crate::network::barrier(|| self.active.swap(false, Ordering::AcqRel)) {
                 state.stop = state.head;
             }
         }

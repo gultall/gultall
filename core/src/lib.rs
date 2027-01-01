@@ -23,6 +23,7 @@ pub mod runas_audit;
 pub mod sha256;
 pub mod tags;
 pub mod usb_hid;
+pub mod virtio_net;
 
 pub const PAGE: u64 = 4096;
 pub const USER_END: u64 = 0x6000_0000_0000;

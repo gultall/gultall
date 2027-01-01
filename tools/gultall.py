@@ -52,6 +52,10 @@ def main():
     parser.add_argument("--display", choices=["auto", "gtk", "sdl"], default="auto",
                         help="interactive QEMU frontend (run only)")
     parser.add_argument("--ext4-image", type=Path, help="attach a read-only ext4 disk at 00:07.0 (run only)")
+    net = parser.add_mutually_exclusive_group()
+    net.add_argument("--network", choices=["user", "none"], help="virtio-net user mode or no NIC (run only)")
+    net.add_argument("--network-dgram", nargs=2, type=Path, metavar=("GUEST", "PEER"),
+                     help="attach virtio-net to a Unix datagram peer (run only)")
     media = parser.add_mutually_exclusive_group()
     media.add_argument("--profile", choices=list(Profile), type=Profile,
                        help="select a system, test or fixture disk")
@@ -71,6 +75,13 @@ def main():
     parser.add_argument("--system-image", type=Path, help="alternate production disk image")
     parser.add_argument("--replacement", type=Path, help="boot image for replace-system")
     args = parser.parse_args()
+    network = tuple(args.network_dgram) if args.network_dgram else args.network
+    if network is not None and args.action != "run":
+        parser.error("network options require run")
+    if args.network_dgram:
+        guest, peer = args.network_dgram
+        if guest.exists() or guest.is_symlink() or not peer.is_socket():
+            parser.error("--network-dgram requires an unused guest path and a bound peer socket")
     if args.profile is not None and args.action not in {"build", "run"}:
         parser.error("--profile requires build or run")
     selected = args.profile or (Profile.FIXTURE if args.fixture else Profile.SYSTEM)
@@ -138,7 +149,8 @@ def main():
         launch = command(args.cpus, args.ram, "stdio", args.debug, display=display,
                          keyboard=True, ps2=not graphics, graphics=graphics,
                          ext4_image=args.ext4_image, system_image=image if args.system else None,
-                         host_share_socket=args.host_share_socket, data_image=args.split_data)
+                         host_share_socket=args.host_share_socket, data_image=args.split_data,
+                         network=network)
         launch.remove("-no-reboot")
         call(launch, env=env)
         return

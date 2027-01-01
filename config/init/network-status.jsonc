@@ -1,0 +1,9 @@
+{
+  "version": 2,
+  "path": "/usr/libexec/network-status",
+  "args": ["network-status"],
+  "scope": "login",
+  "start": "desktop-ready",
+  "wait": "respawn",
+  "grants": []
+}
